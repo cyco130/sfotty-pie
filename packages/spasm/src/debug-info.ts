@@ -323,9 +323,12 @@ function foldDebugExpr(expr: Expression, env: EvalEnv): DebugExpr {
 		case "cpu-expression": {
 			const name = expr.member.text.toLowerCase();
 			if (CPU_KEYS.has(name)) return [name];
+			const condition = CPU_CONDITIONS[name];
+			if (condition) return condition;
 			env.report(
 				Codes.UnknownCpuKey,
-				`Unknown CPU key "${expr.member.text}" - a register (a/x/y/s/p/pc) or a flag (n/z/c/v/d/i/b)`,
+				`Unknown CPU key "${expr.member.text}" - a register (a/x/y/s/p/pc), ` +
+					`a flag (n/z/c/v/d/i/b), or a condition (eq/ne/cs/cc/mi/pl/vs/vc)`,
 				getExpressionLocation(expr),
 				expr.cpuToken.origin,
 			);
@@ -375,6 +378,20 @@ function foldDebugExpr(expr: Expression, env: EvalEnv): DebugExpr {
 const CPU_KEYS: ReadonlySet<string> = new Set(
 	["a", "x", "y", "s", "p", "pc"].concat(["n", "z", "c", "v", "d", "i", "b"]),
 );
+
+// Branch-mnemonic condition codes, folded as flag aliases (`.cpu::eq` is
+// what BEQ would take) - pure sugar over the flag operators, so the runtime
+// evaluator never sees them.
+const CPU_CONDITIONS: Record<string, DebugExpr> = {
+	eq: ["z"],
+	ne: ["not", ["z"]],
+	cs: ["c"],
+	cc: ["not", ["c"]],
+	mi: ["n"],
+	pl: ["not", ["n"]],
+	vs: ["v"],
+	vc: ["not", ["v"]],
+};
 
 /** A folded constant: exact as a JSON number, or a decimal-string node. */
 function constant(value: bigint): DebugExpr {

@@ -72,10 +72,49 @@ export function buildCompletions(
 
 	const statement = STATEMENT_PREFIX.test(linePrefix);
 	const path = PATH_PREFIX.exec(linePrefix);
-	if (path) return pathCompletions(inputs, path[1]!.split("::"), statement);
+	if (path) {
+		// `.cpu::` - the debug pseudovariable's fixed key set (the leading dot
+		// sits just before the matched root, which the path regex can't see).
+		if (
+			path[1]!.toLowerCase() === "cpu" &&
+			linePrefix[path.index - 1] === "."
+		) {
+			return CPU_KEY_COMPLETIONS;
+		}
+		return pathCompletions(inputs, path[1]!.split("::"), statement);
+	}
 	if (statement) return statementCompletions(inputs);
 	return expressionCompletions(inputs);
 }
+
+// The `.cpu::` members: registers, flags, and branch-mnemonic condition
+// aliases - a fixed vocabulary, valid only inside `.dbgtrace`/`.dbgassert`.
+const CPU_KEY_COMPLETIONS: CompletionCandidate[] = [
+	...["a", "x", "y", "s", "p", "pc"].map((name) => ({
+		label: name,
+		kind: KIND.variable,
+		detail: "register",
+	})),
+	...["n", "z", "c", "v", "d", "i", "b"].map((name) => ({
+		label: name,
+		kind: KIND.field,
+		detail: "flag",
+	})),
+	...Object.entries({
+		eq: "Z set",
+		ne: "Z clear",
+		cs: "C set",
+		cc: "C clear",
+		mi: "N set",
+		pl: "N clear",
+		vs: "V set",
+		vc: "V clear",
+	}).map(([name, detail]) => ({
+		label: name,
+		kind: KIND.enumMember,
+		detail: `condition (${detail})`,
+	})),
+];
 
 function inComment(linePrefix: string): boolean {
 	// A ; outside a string starts a comment; strings are single-line, so
@@ -149,6 +188,10 @@ function expressionCompletions(
 	out.set(".segment", { label: ".segment", kind: KIND.keyword });
 	out.set(".pop", { label: ".pop", kind: KIND.keyword });
 	out.set(".null", { label: ".null", kind: KIND.keyword });
+	// The debug runtime terms (`.peek`/`.dpeek`/`.dump` arrive via
+	// BUILTIN_NAMES above) and the ambient-channel reader.
+	out.set(".cpu", { label: ".cpu", kind: KIND.keyword });
+	out.set(".dbgchannel", { label: ".dbgchannel", kind: KIND.keyword });
 	if (ASSIGNMENT_RHS.test(inputs.linePrefix)) {
 		out.set(".import", { label: ".import", kind: KIND.keyword });
 	}
@@ -211,6 +254,7 @@ const EXPRESSION_KEYWORDS: ReadonlySet<string> = new Set([
 	...BUILTIN_NAMES,
 	"pop",
 	"null",
+	"cpu",
 ]);
 
 /**

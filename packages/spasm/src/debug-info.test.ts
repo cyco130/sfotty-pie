@@ -79,10 +79,24 @@ describe(".dbgtrace", () => {
 		]);
 	});
 
+	test("condition codes fold as flag aliases", () => {
+		const { messages, debug } = asm(
+			".org $0600\n.dbgtrace .cpu::eq, .cpu::ne, .cpu::cs, .cpu::pl\nrts\n",
+		);
+		expect(messages).toEqual([]);
+		expect(debug.records[0]!.items).toEqual([
+			["z"],
+			["not", ["z"]],
+			["c"],
+			["not", ["n"]],
+		]);
+	});
+
 	test("unknown .cpu:: key is rejected", () => {
 		const { messages } = asm(".org $0600\n.dbgtrace .cpu::q\nrts\n");
 		expect(messages).toEqual([
-			'Unknown CPU key "q" - a register (a/x/y/s/p/pc) or a flag (n/z/c/v/d/i/b)',
+			'Unknown CPU key "q" - a register (a/x/y/s/p/pc), a flag ' +
+				"(n/z/c/v/d/i/b), or a condition (eq/ne/cs/cc/mi/pl/vs/vc)",
 		]);
 	});
 

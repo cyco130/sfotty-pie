@@ -76,9 +76,11 @@ export {
 } from "./palette.ts";
 export * from "./timing-constants.ts";
 export {
+	ATASCII_GLYPHS,
 	attachDebugInfo,
 	evaluateDebugExpr,
 	formatDebugValue,
+	hexdumpLines,
 	parseDebugInfo,
 	type DebugController,
 	type DebugExpr,

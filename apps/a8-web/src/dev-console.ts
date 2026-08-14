@@ -1,7 +1,7 @@
 /* eslint-disable no-console -- this module's whole job is to print to the console */
-import { canonicalize } from "@sfotty-pie/a8";
+import { canonicalize, hexdumpLines } from "@sfotty-pie/a8";
 import { disassemble, ReadOptions, traceLine } from "@sfotty-pie/sfotty";
-import { setCommandTrace } from "./commands.ts";
+import { commands, setCommandTrace, type Command } from "./commands.ts";
 import { PALETTE_PRESETS, type PaletteSettings } from "./display-settings.ts";
 import {
 	type CalibrationSample,
@@ -57,6 +57,16 @@ export function installDevConsole(host: EmulatorHost): void {
 		get cpu() {
 			return host.emulator.cpu;
 		},
+		// The application host itself - the full command surface lives here
+		// (host.press/release for sustained holds, plus everything else).
+		get host() {
+			return host;
+		},
+		// Dispatch a command by name, like a palette pick or a key binding's
+		// tap: press plus timed release (a8.command("POWER_CYCLE")). The
+		// names: a8.commandNames.
+		command: (name: Command) => host.dispatch(name),
+		commandNames: Object.keys(commands) as Command[],
 		peek,
 		poke: (address: number, value: number) =>
 			host.emulator.machine.mmu.write(
@@ -78,17 +88,12 @@ export function installDevConsole(host: EmulatorHost): void {
 				ReadOptions.NONE,
 			);
 		},
-		// Hex-dump `count` bytes (default 128) in 16-byte rows.
+		// Hex-dump `count` bytes (default 128) in 16-byte rows, with the
+		// glyph column showing what an Atari would display (spift hexdump
+		// style; high-bit/inverse bytes show as their base glyph - reverse
+		// video isn't portable across browser consoles).
 		dump: (address: number, count = 128) => {
-			const lines: string[] = [];
-			for (let row = 0; row < count; row += 16) {
-				const bytes: string[] = [];
-				for (let i = row; i < Math.min(row + 16, count); i++) {
-					bytes.push(hex(peek((address + i) & 0xffff), 2));
-				}
-				lines.push(`${hex((address + row) & 0xffff, 4)}  ${bytes.join(" ")}`);
-			}
-			console.log(lines.join("\n"));
+			console.log(hexdumpLines(peek, address, count).join("\n"));
 		},
 		// Type text into the machine through the OS K: trap (a8.paste("LIST\n")).
 		paste: (text: string) =>

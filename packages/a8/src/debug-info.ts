@@ -350,7 +350,14 @@ function fireRecord(
 		log(lines.join("\n"));
 		return;
 	}
-	log([`dbg ${where}:`, ...formatItems(record.items, target)].join(" "));
+	// The first item line rides the header; a `.dump`'s rows keep their own
+	// lines.
+	const [first, ...rest] = formatItems(record.items, target);
+	log(
+		[`dbg ${where}:${first === undefined ? "" : ` ${first}`}`, ...rest].join(
+			"\n",
+		),
+	);
 }
 
 /** Evaluate a folded debug expression against the live machine. */
@@ -506,7 +513,7 @@ function formatItems(
 				typeof sizeExpr === "string" || sizeExpr === undefined
 					? 0
 					: Number(evaluateDebugExpr(sizeExpr, target));
-			lines.push(...dumpLines(target, address, size));
+			lines.push(...hexdumpLines((a) => peek(target, a), address, size));
 			continue;
 		}
 		current += formatDebugValue(evaluateDebugExpr(item, target));
@@ -515,23 +522,51 @@ function formatItems(
 	return lines;
 }
 
-function dumpLines(
-	target: DebugTarget,
+// Glyph per ATASCII code $00-$7F, for hexdump text columns (the high half
+// is the same glyphs in inverse video, which browser consoles can't show
+// portably - high-bit bytes render as their base glyph). Mirrors spift's
+// text.ts table.
+export const ATASCII_GLYPHS =
+	// $00
+	"♥├▕┘┤┐╱╲◢▗◣▝▘▔▁▖" +
+	// $10
+	"♣┌─┼•▄▏┬┴▌└␛↑↓←→" +
+	// $20
+	" !\"#$%&'()*+,-./" +
+	// $30
+	"0123456789:;<=>?" +
+	// $40
+	"@ABCDEFGHIJKLMNO" +
+	// $50
+	"PQRSTUVWXYZ[\\]^_" +
+	// $60
+	"♦abcdefghijklmno" +
+	// $70
+	"pqrstuvwxyz♠|↖◀▶";
+
+/**
+ * Format `count` bytes read via `read` as 16-byte hexdump rows - address,
+ * hex with a mid-row gap, and an ATASCII glyph column, spift-hexdump style.
+ * Serves the sidecar `.dump` item and the dev console's `a8.dump`.
+ */
+export function hexdumpLines(
+	read: (address: number) => number,
 	address: number,
-	size: number,
+	count: number,
 ): string[] {
 	const lines: string[] = [];
-	for (let row = 0; row < size; row += 16) {
-		const bytes: string[] = [];
-		for (let i = row; i < Math.min(row + 16, size); i++) {
-			bytes.push(
-				peek(target, (address + i) & 0xffff)
-					.toString(16)
-					.padStart(2, "0"),
-			);
+	for (let row = 0; row < count; row += 16) {
+		let bytes = "";
+		let glyphs = "";
+		for (let i = 0; i < 16; i++) {
+			const present = row + i < count;
+			const value = present ? read((address + row + i) & 0xffff) : 0;
+			bytes += present ? value.toString(16).padStart(2, "0") : "  ";
+			bytes += i === 7 ? "  " : " ";
+			if (present) glyphs += ATASCII_GLYPHS[value & 0x7f];
 		}
 		lines.push(
-			`$${((address + row) & 0xffff).toString(16).padStart(4, "0")}: ${bytes.join(" ")}`,
+			`${((address + row) & 0xffff).toString(16).padStart(4, "0")}  ${bytes}|${glyphs}|`,
 		);
 	}
 	return lines;

@@ -240,9 +240,12 @@ describe("attachDebugInfo", () => {
 
 		machine.step(0x0600);
 		expect(logged).toEqual([
-			"dbg t.s:3: buffer: " +
-				"$0400: 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f " +
-				"$0410: 10 11 12 13",
+			"dbg t.s:3: buffer:\n" +
+				"0400  00 01 02 03 04 05 06 07  08 09 0a 0b 0c 0d 0e 0f " +
+				"|♥├▕┘┤┐╱╲◢▗◣▝▘▔▁▖|\n" +
+				"0410  10 11 12 13 " +
+				" ".repeat(37) +
+				"|♣┌─┼|",
 		]);
 	});
 

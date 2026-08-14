@@ -1,0 +1,276 @@
+import { describe, test, expect } from "vitest";
+import { assemble } from "./assemble.ts";
+import { mergeDebugInfo, type DebugInfo } from "./debug-info.ts";
+
+function asm(src: string): {
+	bytes: number[];
+	messages: string[];
+	debug: DebugInfo;
+} {
+	const result = assemble(src, "t");
+	return {
+		bytes: [...result.output],
+		messages: result.diagnostics.map((d) => d.message),
+		debug: result.debugInfo,
+	};
+}
+
+describe(".dbgtrace", () => {
+	test("binds to the location counter and emits no bytes", () => {
+		const { bytes, messages, debug } = asm(
+			'.org $0600\nlda #1\n.dbgtrace "here"\nrts\n',
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([0xa9, 0x01, 0x60]);
+		expect(debug.version).toBe(1);
+		expect(debug.files).toEqual(["t"]);
+		expect(debug.records).toEqual([
+			{
+				address: 0x0602,
+				kind: "trace",
+				items: ["here"],
+				file: 0,
+				line: 3,
+				text: '.dbgtrace "here"',
+			},
+		]);
+	});
+
+	test("static expressions fold to constants; labels resolve forward", () => {
+		const { messages, debug } = asm(
+			'.org $0600\n.dbgtrace "at ", later + 1\nlater: rts\n',
+		);
+		expect(messages).toEqual([]);
+		expect(debug.records[0]!.items).toEqual(["at ", 0x0601]);
+	});
+
+	test("registers, flags, peeks, and operators fold to residuals", () => {
+		const { messages, debug } = asm(
+			"vx = $80\n" +
+				".org $0600\n" +
+				".dbgtrace a, X, .cpu::pc, .cpu::z, .cpu::b, .peek(vx), .dpeek(vx + 1), a + 1\n" +
+				"rts\n",
+		);
+		expect(messages).toEqual([]);
+		expect(debug.records[0]!.items).toEqual([
+			["a"],
+			["x"],
+			["pc"],
+			["z"],
+			["b"],
+			["peek", 0x80],
+			["dpeek", 0x81],
+			["+", ["a"], 1],
+		]);
+	});
+
+	test(".dump is a whole item with explicit size", () => {
+		const { messages, debug } = asm(
+			"buf = $0400\n.org $0600\n.dbgtrace .dump(buf, 16)\nrts\n",
+		);
+		expect(messages).toEqual([]);
+		expect(debug.records[0]!.items).toEqual([["dump", 0x0400, 16]]);
+	});
+
+	test(".dump inside an expression is rejected", () => {
+		const { messages } = asm(".org $0600\n.dbgtrace .dump($400, 1) + 1\nrts\n");
+		expect(messages).toEqual([
+			"`.dump` is a whole trace item, not a value - it can't appear inside an expression",
+		]);
+	});
+
+	test("unknown .cpu:: key is rejected", () => {
+		const { messages } = asm(".org $0600\n.dbgtrace .cpu::q\nrts\n");
+		expect(messages).toEqual([
+			'Unknown CPU key "q" - a register (a/x/y/s/p/pc) or a flag (n/z/c/v/d/i/b)',
+		]);
+	});
+
+	test("runtime terms can't pass through an expression-macro call", () => {
+		const { messages } = asm(
+			"DOUBLE(v) = v * 2\n.org $0600\n.dbgtrace DOUBLE(a)\nrts\n",
+		);
+		expect(messages).toEqual([
+			"Runtime terms can only appear under operators, `.peek`/`.dpeek`, and grouping - not inside calls or other constructs",
+		]);
+	});
+
+	test("a static expression-macro call still folds", () => {
+		const { messages, debug } = asm(
+			"DOUBLE(v) = v * 2\n.org $0600\n.dbgtrace .peek(DOUBLE($40))\nrts\n",
+		);
+		expect(messages).toEqual([]);
+		expect(debug.records[0]!.items).toEqual([["peek", 0x80]]);
+	});
+});
+
+describe(".dbgassert", () => {
+	test("first element is the condition, the rest are items", () => {
+		const { messages, debug } = asm(
+			'sp = $90\n.org $0600\n.dbgassert .peek(sp) = .cpu::s, "imbalance at ", .cpu::pc\nrts\n',
+		);
+		expect(messages).toEqual([]);
+		expect(debug.files).toEqual(["t"]);
+		expect(debug.records).toEqual([
+			{
+				address: 0x0600,
+				kind: "assert",
+				expr: ["=", ["peek", 0x90], ["s"]],
+				items: ["imbalance at ", ["pc"]],
+				file: 0,
+				line: 3,
+				text: '.dbgassert .peek(sp) = .cpu::s, "imbalance at ", .cpu::pc',
+			},
+		]);
+	});
+
+	test("a constant condition is legal (a poor man's .dbgbreak)", () => {
+		const { messages, debug } = asm('.org $0600\n.dbgassert 0, "stop"\nrts\n');
+		expect(messages).toEqual([]);
+		expect(debug.records[0]!.expr).toBe(0);
+	});
+});
+
+describe("staging", () => {
+	test("runtime terms outside .dbg* directives are errors", () => {
+		expect(asm(".byte .peek($80)\n").messages).toEqual([
+			"`.peek` is only available inside `.dbgtrace`/`.dbgassert`",
+		]);
+		expect(asm("lda #a\n").messages).toEqual([
+			"Runtime CPU state is only available inside `.dbgtrace`/`.dbgassert`",
+		]);
+		// The definition errors; the undefined FOO in `.byte` is the knock-on.
+		expect(asm("FOO = .cpu::pc\n.byte FOO\n").messages).toEqual([
+			"Runtime CPU state is only available inside `.dbgtrace`/`.dbgassert`",
+			'Undefined symbol "FOO"',
+		]);
+	});
+});
+
+describe("macros", () => {
+	test("a body directive substitutes params and records the body line", () => {
+		const { messages, debug } = asm(
+			".macro watch addr\n" +
+				'.dbgtrace "w=", .peek(addr)\n' +
+				".endmacro\n" +
+				".org $0600\n" +
+				"watch $1234\n" +
+				"rts\n",
+		);
+		expect(messages).toEqual([]);
+		expect(debug.records).toHaveLength(1);
+		expect(debug.records[0]).toMatchObject({
+			address: 0x0600,
+			items: ["w=", ["peek", 0x1234]],
+			line: 2,
+			text: '.dbgtrace "w=", .peek(addr)',
+		});
+	});
+});
+
+describe("mergeDebugInfo", () => {
+	test("concatenates record lists, deduplicating shared file paths", () => {
+		const one = asm('.org $0600\n.dbgtrace "one"\nrts\n').debug;
+		const two = asm('.org $0700\n.dbgtrace "two"\nrts\n').debug;
+		const merged = mergeDebugInfo([one, two]);
+		expect(merged.version).toBe(1);
+		expect(merged.records.map((r) => r.address)).toEqual([0x0600, 0x0700]);
+		// Both assembled as "t": one shared files entry, both records on it.
+		expect(merged.files).toEqual(["t"]);
+		expect(merged.records.map((r) => r.file)).toEqual([0, 0]);
+	});
+
+	test("remaps file and channel indices into the merged tables", () => {
+		const record = (
+			file: number,
+			channel?: number,
+		): DebugInfo["records"][number] => ({
+			address: 0x0600,
+			kind: "trace",
+			items: [],
+			file,
+			...(channel !== undefined && { channel }),
+			line: 1,
+			text: "",
+		});
+		const merged = mergeDebugInfo([
+			{
+				version: 1,
+				files: ["boot.s"],
+				channels: ["sio"],
+				records: [record(0, 0)],
+			},
+			{
+				version: 1,
+				files: ["dos.s", "boot.s"],
+				channels: ["fs", "sio"],
+				records: [record(0, 0), record(1, 1), record(1)],
+			},
+		]);
+		expect(merged.files).toEqual(["boot.s", "dos.s"]);
+		expect(merged.records.map((r) => r.file)).toEqual([0, 1, 0, 0]);
+		expect(merged.channels).toEqual(["sio", "fs"]);
+		expect(merged.records.map((r) => r.channel)).toEqual([0, 1, 0, undefined]);
+	});
+
+	test("rejects unknown versions", () => {
+		const bad = {
+			version: 2,
+			files: [],
+			channels: [],
+			records: [],
+		} as unknown as DebugInfo;
+		expect(() => mergeDebugInfo([bad])).toThrow("version 2");
+	});
+});
+
+describe(".dbgchannel", () => {
+	test('sets the ambient channel; "" returns to unnamed', () => {
+		const { messages, debug } = asm(
+			".org $0600\n" +
+				'.dbgtrace "before"\n' +
+				'.dbgchannel "sio:read"\n' +
+				'.dbgtrace "during"\n' +
+				'.dbgchannel ""\n' +
+				'.dbgtrace "after"\n' +
+				"rts\n",
+		);
+		expect(messages).toEqual([]);
+		expect(debug.channels).toEqual(["sio:read"]);
+		expect(debug.records.map((r) => r.channel)).toEqual([
+			undefined,
+			0,
+			undefined,
+		]);
+	});
+
+	test("pinned names keep their ! prefix", () => {
+		const { messages, debug } = asm(
+			'.dbgchannel "!boot:fatal"\n.org $0600\n.dbgtrace "x"\nrts\n',
+		);
+		expect(messages).toEqual([]);
+		expect(debug.channels).toEqual(["!boot:fatal"]);
+		expect(debug.records[0]!.channel).toBe(0);
+	});
+
+	test(".dbgchannel() reads the ambient channel (push/pop restore)", () => {
+		const { messages, debug } = asm(
+			'.dbgchannel "outer"\n' +
+				".push .dbgchannel()\n" +
+				'.dbgchannel "inner"\n' +
+				".org $0600\n" +
+				'.dbgtrace "in"\n' +
+				".dbgchannel .pop()\n" +
+				'.dbgtrace "out"\n' +
+				"rts\n",
+		);
+		expect(messages).toEqual([]);
+		expect(debug.channels).toEqual(["inner", "outer"]);
+		expect(debug.records.map((r) => r.channel)).toEqual([0, 1]);
+	});
+
+	test("a non-string channel name is rejected", () => {
+		const { messages } = asm(".dbgchannel 5\n");
+		expect(messages).toEqual(["`.dbgchannel` requires a string name"]);
+	});
+});

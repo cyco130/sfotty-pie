@@ -62,6 +62,11 @@ export interface EvalEnv {
 	 */
 	currentSegment?: () => string;
 	/**
+	 * `.dbgchannel()` support: the ambient debug channel at this evaluation
+	 * point. Absent where there is no collect context (reported as an error).
+	 */
+	currentDebugChannel?: () => string;
+	/**
 	 * `.pop` support: pop the module's value stack; an `undefined` result
 	 * means the stack was empty (the evaluator reports it). Absent where
 	 * `.pop` is banned - expression-macro bodies (pure, evaluated per
@@ -145,6 +150,18 @@ export function evaluate(expr: Expression, env: EvalEnv): Value | undefined {
 			}
 			return env.currentSegment();
 		}
+		case "dbgchannel-expression": {
+			if (!env.currentDebugChannel) {
+				env.report(
+					Codes.NoDebugChannel,
+					"`.dbgchannel()` is not available here",
+					getExpressionLocation(expr),
+					expr.keywordToken.origin,
+				);
+				return undefined;
+			}
+			return env.currentDebugChannel();
+		}
 		case "operand-literal": {
 			// Synthesized by macro substitution for a shaped argument in
 			// expression position; a simple operand never gets here (its
@@ -198,6 +215,21 @@ export function evaluate(expr: Expression, env: EvalEnv): Value | undefined {
 		}
 		case "null-literal":
 			return NULL;
+		// Runtime terms: the emulator's business, meaningless at assembly
+		// time. The `.dbg*` directives never route their expressions through
+		// here (they fold, see debug-info.ts), so reaching one is a staging
+		// error - a runtime term outside a debug directive.
+		case "cpu-expression":
+		case "register-expression":
+			env.report(
+				Codes.RuntimeOnlyTerm,
+				"Runtime CPU state is only available inside `.dbgtrace`/`.dbgassert`",
+				getExpressionLocation(expr),
+				expr.type === "cpu-expression"
+					? expr.cpuToken.origin
+					: expr.token.origin,
+			);
+			return undefined;
 		case "builtin-call":
 			return evaluateBuiltin(expr, env);
 		case "pop-expression": {
@@ -291,10 +323,11 @@ export function evaluate(expr: Expression, env: EvalEnv): Value | undefined {
 				report: env.report,
 				strict: env.strict,
 				depth,
-				// `.segment()` reads ambient state like `*`; `.pop` is
-				// deliberately NOT forwarded - bodies are pure and evaluate
-				// once per application.
+				// `.segment()`/`.dbgchannel()` read ambient state like `*`;
+				// `.pop` is deliberately NOT forwarded - bodies are pure and
+				// evaluate once per application.
 				currentSegment: env.currentSegment,
+				currentDebugChannel: env.currentDebugChannel,
 			};
 			fn.params.forEach((param, i) => {
 				const provided = expr.args[i];
@@ -386,6 +419,17 @@ function evaluateBuiltin(
 	const name = expr.nameToken.type;
 	const span = getExpressionLocation(expr);
 	const origin = expr.nameToken.origin;
+	// The memory-access builtins are runtime terms like the register
+	// expressions above - same staging error outside `.dbg*` directives.
+	if (name === "peek" || name === "dpeek" || name === "dump") {
+		env.report(
+			Codes.RuntimeOnlyTerm,
+			`\`.${name}\` is only available inside \`.dbgtrace\`/\`.dbgassert\``,
+			span,
+			origin,
+		);
+		return undefined;
+	}
 	const constructed = CONSTRUCTOR_SHAPES[name];
 	const arity =
 		constructed !== undefined && REGISTER_SHAPES.has(constructed) ? 0 : 1;

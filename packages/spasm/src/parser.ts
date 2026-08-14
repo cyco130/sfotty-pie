@@ -352,6 +352,41 @@ class Parser {
 				};
 			}
 
+			// `.dbgtrace item, ...` / `.dbgassert cond, item...` - runtime debug
+			// directives. Zero bytes; the emulator evaluates them (see the
+			// debug-info module). Same list shape as `.byte`; for `.dbgassert`
+			// the first element is the condition, the rest are message items.
+			case "dbgtrace": {
+				this.#consume();
+				return {
+					type: "dbgtrace",
+					keywordToken: token,
+					list: this.#expressionList(),
+				};
+			}
+
+			case "dbgassert": {
+				this.#consume();
+				return {
+					type: "dbgassert",
+					keywordToken: token,
+					list: this.#expressionList(),
+				};
+			}
+
+			// `.dbgchannel expr` - set the ambient debug channel (a string; ""
+			// returns to the unnamed channel). Mirrors `.segment`'s statement/
+			// expression split: the parenless statement sets, `.dbgchannel()`
+			// in expression position reads.
+			case "dbgchannel": {
+				this.#consume();
+				return {
+					type: "dbgchannel",
+					keywordToken: token,
+					expression: this.#expression(1),
+				};
+			}
+
 			// An arm/end keyword only appears inside `#ifBlock`'s body loop; in
 			// statement position it's stray (or carries a label, which arms and
 			// `.endif` can't).
@@ -855,6 +890,20 @@ class Parser {
 				};
 			}
 
+			// `.dbgchannel()` - the current ambient debug channel (so macros
+			// can save/restore it through `.push`/`.pop`, like the segment).
+			case "dbgchannel": {
+				this.#consume();
+				const openingBracketToken = this.#expect("(");
+				const closingBracketToken = this.#expect(")");
+				return {
+					type: "dbgchannel-expression",
+					keywordToken: token,
+					openingBracketToken,
+					closingBracketToken,
+				};
+			}
+
 			case "a_operand":
 			case "x_operand":
 			case "y_operand":
@@ -880,6 +929,9 @@ class Parser {
 			case "is_function":
 			case "is_operand":
 			case "is_null":
+			case "peek":
+			case "dpeek":
+			case "dump":
 			case "operand_value": {
 				this.#consume();
 				const openingBracketToken = this.#expect("(");
@@ -907,6 +959,41 @@ class Parser {
 			case "null": {
 				this.#consume();
 				return { type: "null-literal", nullToken: token };
+			}
+
+			// Runtime terms, legal only inside the `.dbg*` directives (a
+			// binding-time restriction the evaluator enforces, not the parser).
+			// `.cpu::name` - a CPU register or flag; the member may be one of
+			// the reserved register tokens (`.cpu::a`), so it can't ride the
+			// ordinary `::` path machinery. The name is validated at fold time.
+			case "cpu": {
+				this.#consume();
+				const colonColonToken = this.#expect("::");
+				const member = this.#token;
+				if (
+					member.type !== "identifier" &&
+					member.type !== "a" &&
+					member.type !== "x" &&
+					member.type !== "y"
+				) {
+					throw new ParseError(member, ["a register or flag name"]);
+				}
+				this.#consume();
+				return {
+					type: "cpu-expression",
+					cpuToken: token,
+					colonColonToken,
+					member,
+				};
+			}
+
+			// Bare `a`/`x`/`y` - the registers are already reserved words, so in
+			// expression position they can only mean the live register value.
+			case "a":
+			case "x":
+			case "y": {
+				this.#consume();
+				return { type: "register-expression", token };
 			}
 
 			// `.pop()` - the value on top of the module's `.push` stack.
@@ -1274,6 +1361,15 @@ export function getExpressionLocation(
 			return getOperandLocation(expression.operand);
 		case "null-literal":
 			return [expression.nullToken.start, expression.nullToken.end];
+		case "cpu-expression":
+			return [expression.cpuToken.start, expression.member.end];
+		case "register-expression":
+			return [expression.token.start, expression.token.end];
+		case "dbgchannel-expression":
+			return [
+				expression.keywordToken.start,
+				expression.closingBracketToken.end,
+			];
 		case "prefix-expression":
 			return [
 				expression.operator.start,
@@ -1342,6 +1438,12 @@ export function getExpressionAnchorToken(
 			return expression.nameToken;
 		case "null-literal":
 			return expression.nullToken;
+		case "cpu-expression":
+			return expression.cpuToken;
+		case "register-expression":
+			return expression.token;
+		case "dbgchannel-expression":
+			return expression.keywordToken;
 		case "operand-literal": {
 			const operand = expression.operand;
 			if (operand.type === "accumulator-operand") {
@@ -1531,7 +1633,10 @@ export type StatementContent =
 	| Macro
 	| IfBlock
 	| ErrorDirective
-	| Push;
+	| Push
+	| DbgTrace
+	| DbgAssert
+	| DbgChannel;
 
 /**
  * One arm of an `.if` block: the opening keyword, its condition (null for
@@ -1569,6 +1674,46 @@ export interface ErrorDirective {
 	 * argument at the call site. Location-only, never evaluated.
 	 */
 	anchor: Expression | null;
+}
+
+/**
+ * `.dbgtrace item, ...` - a runtime trace point. Emits no bytes; the record
+ * (address + folded items) lands in the debug info for the emulator to fire
+ * at the committed opcode fetch of the bound address.
+ */
+export interface DbgTrace {
+	type: "dbgtrace";
+	keywordToken: Token<"dbgtrace">;
+	list: [Expression, Token<",">?][];
+}
+
+/**
+ * `.dbgassert cond[, item, ...]` - a runtime assertion. The first element is
+ * the condition, the rest are announcement items. Emits no bytes.
+ */
+export interface DbgAssert {
+	type: "dbgassert";
+	keywordToken: Token<"dbgassert">;
+	list: [Expression, Token<",">?][];
+}
+
+/**
+ * `.dbgchannel expr` - set the ambient debug channel for subsequent `.dbg*`
+ * directives (per module, reset to the unnamed channel at module start; ""
+ * returns to it). A `!` name prefix pins the channel's records always-on.
+ */
+export interface DbgChannel {
+	type: "dbgchannel";
+	keywordToken: Token<"dbgchannel">;
+	expression: Expression;
+}
+
+/** `.dbgchannel()` in expression position: the current ambient channel. */
+export interface DbgChannelExpression {
+	type: "dbgchannel-expression";
+	keywordToken: Token<"dbgchannel">;
+	openingBracketToken: Token<"(">;
+	closingBracketToken: Token<")">;
 }
 
 /**
@@ -1771,6 +1916,9 @@ export const BUILTIN_NAMES = [
 	"is_operand",
 	"operand_value",
 	"is_null",
+	"peek",
+	"dpeek",
+	"dump",
 ] as const;
 
 export type BuiltinName = (typeof BUILTIN_NAMES)[number];
@@ -1892,7 +2040,32 @@ export type Expression =
 	| PopExpression
 	| BuiltinCall
 	| OperandLiteral
-	| NullLiteral;
+	| NullLiteral
+	| CpuExpression
+	| RegisterExpression
+	| DbgChannelExpression;
+
+/**
+ * `.cpu::name` - a live CPU register (`a/x/y/s/p/pc`) or flag
+ * (`n/z/c/v/d/i`). A runtime term: legal only inside `.dbg*` directives,
+ * where it survives folding into the debug info; anywhere else the evaluator
+ * rejects it. The member name is validated at fold time.
+ */
+export interface CpuExpression {
+	type: "cpu-expression";
+	cpuToken: Token<"cpu">;
+	colonColonToken: Token<"::">;
+	member: Token<"identifier" | "a" | "x" | "y">;
+}
+
+/**
+ * A bare `a`/`x`/`y` in expression position - the live register value.
+ * A runtime term like {@link CpuExpression}.
+ */
+export interface RegisterExpression {
+	type: "register-expression";
+	token: Token<"a" | "x" | "y">;
+}
 
 /** Function application: `DOUBLE(2)`, `lib::DOUBLE(2)`. */
 export interface CallExpression {

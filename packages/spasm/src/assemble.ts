@@ -1,4 +1,10 @@
 import { Codes } from "./codes.ts";
+import {
+	collectDebugRecord,
+	finalizeDebugInfo,
+	type DebugInfo,
+	type PendingDebugRecord,
+} from "./debug-info.ts";
 import { encodeInstruction } from "./encode.ts";
 import { evaluate, type EvalEnv } from "./evaluate.ts";
 import { render, Segment } from "./layout.ts";
@@ -58,6 +64,8 @@ export interface AssembleResult {
 	 * tooling like completion. */
 	moduleScopes: Map<string, ModuleScope>;
 	diagnostics: Message[];
+	/** Runtime debug records (`.dbgtrace`/`.dbgassert`), for the sidecar. */
+	debugInfo: DebugInfo;
 }
 
 type Reporter = (
@@ -208,6 +216,7 @@ function assembleModules(
 	const scopes = new Scopes(modules);
 	let output: number[] = [];
 	let diagnostics: Message[] = [];
+	let debugRecords: PendingDebugRecord[] = [];
 	let bases = new Map<string, bigint>(); // segment bases from the previous render
 	let resSizes = new Map<string, bigint>(); // `res` sizes from the previous render
 	let sizes = new Map<string, bigint>(); // segment sizes from the previous render
@@ -240,6 +249,7 @@ function assembleModules(
 		const snapshot = scopes.snapshot();
 		scopes.beginPass();
 		diagnostics = [];
+		debugRecords = []; // collect replays per pass; the converged pass's win
 		// Dedup on identity: a definition-site error in a macro body fires
 		// once per expansion; distinct problems always differ in span or file.
 		const seen = new Set<string>();
@@ -269,6 +279,7 @@ function assembleModules(
 			bases,
 			resSizes,
 			sizes,
+			debugRecords,
 		);
 		finalSegments = segments;
 		finalDiscards = discards;
@@ -562,6 +573,7 @@ function assembleModules(
 		references,
 		moduleScopes: scopes.moduleScopes(macroNav.exports),
 		diagnostics: all,
+		debugInfo: finalizeDebugInfo(debugRecords, sourceFiles),
 	};
 }
 
@@ -593,6 +605,7 @@ function collect(
 	bases: Map<string, bigint>,
 	resSizes: Map<string, bigint>,
 	sizes: Map<string, bigint>,
+	debugRecords: PendingDebugRecord[],
 ): CollectResult {
 	const segments = new Map<string, Segment>();
 	const firstSeen = new Map<string, SegmentSite>();
@@ -625,8 +638,13 @@ function collect(
 			span: readonly [number, number];
 			file: string;
 		}[] = [];
+		// The ambient debug channel - per module, lexical, reset per pass;
+		// "" is the unnamed channel. Set by `.dbgchannel`, read by the debug
+		// directives and the `.dbgchannel()` expression.
+		let debugChannel = "";
 		const hooks: StackHooks = {
 			currentSegment: () => current.name,
+			currentDebugChannel: () => debugChannel,
 			popValue: () => {
 				const entry = valueStack.pop();
 				return entry && { value: entry.value };
@@ -849,14 +867,60 @@ function collect(
 						scopes,
 						locationOf(current.name),
 						report,
-						// `.segment()` reads fine in a condition; `.pop` does not -
-						// later arms evaluate only when earlier ones fail, so the
-						// pop count would depend on arm selection.
-						{ currentSegment: hooks.currentSegment },
+						// `.segment()`/`.dbgchannel()` read fine in a condition;
+						// `.pop` does not - later arms evaluate only when earlier
+						// ones fail, so the pop count would depend on arm selection.
+						{
+							currentSegment: hooks.currentSegment,
+							currentDebugChannel: hooks.currentDebugChannel,
+						},
 					);
 					for (const armStatement of arm?.body ?? []) {
 						collectStatement(armStatement);
 					}
+					break;
+				}
+				case "dbgtrace":
+				case "dbgassert": {
+					// Zero bytes, no location advance: fold the expressions
+					// against this pass's env and record the run address. The
+					// records array was reset for this pass, so only the
+					// converged pass's fold survives.
+					const location = locationOf(current.name);
+					debugRecords.push(
+						collectDebugRecord(
+							content,
+							statement,
+							moduleEnv(moduleId, scopes, location, report, hooks),
+							location,
+							moduleId,
+							debugChannel,
+						),
+					);
+					break;
+				}
+				case "dbgchannel": {
+					const env = moduleEnv(
+						moduleId,
+						scopes,
+						locationOf(current.name),
+						report,
+						hooks,
+					);
+					const value = evaluate(content.expression, env);
+					// Unresolved this pass: leave the channel as-is; by the
+					// converged pass it has settled or been strict-reported.
+					if (value === undefined) break;
+					if (typeof value !== "string") {
+						env.report(
+							Codes.DbgChannelType,
+							"`.dbgchannel` requires a string name",
+							getExpressionLocation(content.expression),
+							getExpressionOrigin(content.expression) ?? moduleId,
+						);
+						break;
+					}
+					debugChannel = value;
 					break;
 				}
 				case "error-directive": {
@@ -1043,9 +1107,11 @@ function segmentName(
 	);
 }
 
-/** The `.segment()`/`.pop` hooks a collect-time env carries; see `EvalEnv`. */
+/** The `.segment()`/`.dbgchannel()`/`.pop` hooks a collect-time env carries;
+ *  see `EvalEnv`. */
 interface StackHooks {
 	currentSegment?: () => string;
+	currentDebugChannel?: () => string;
 	popValue?: () => { value: Value | undefined } | undefined;
 }
 
@@ -1066,6 +1132,7 @@ function moduleEnv(
 			report(code, message, span, file ?? moduleId, options),
 		strict: true,
 		currentSegment: hooks?.currentSegment,
+		currentDebugChannel: hooks?.currentDebugChannel,
 		popValue: hooks?.popValue,
 	};
 }

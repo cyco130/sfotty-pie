@@ -196,6 +196,16 @@ export class Sfotty {
 		return this.#core.crashed;
 	}
 
+	/**
+	 * Recover from a CIM crash and resume with the instruction after the CIM
+	 * opcode (PC already points there). A debug facility - real hardware
+	 * leaves a jam only via RES - so a planted CIM works as a poor man's
+	 * breakpoint: jam, inspect, uncrash(). No-op when not crashed.
+	 */
+	uncrash(): void {
+		this.#core.uncrash();
+	}
+
 	/** Describe a microstate (defaults to the current one) for debugging. */
 	describeState(state: number = this.state): string {
 		return this.#core.describeState(state);

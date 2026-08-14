@@ -96,6 +96,13 @@ export const DOT_KEYWORDS = [
 	"else",
 	"endif",
 	"error",
+	"dbgtrace",
+	"dbgassert",
+	"dbgchannel",
+	"peek",
+	"dpeek",
+	"dump",
+	"cpu",
 ] as const;
 
 const REGISTER_NAMES = ["a", "x", "y"] as const;

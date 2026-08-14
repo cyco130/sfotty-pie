@@ -37,6 +37,12 @@ function expr(e: Expression): string {
 			return `.${e.nameToken.type}(${e.args.map(expr).join(", ")})`;
 		case "operand-literal":
 			return `<${operand(e.operand)}>`;
+		case "cpu-expression":
+			return `.cpu::${e.member.text}`;
+		case "register-expression":
+			return `reg(${e.token.text})`;
+		case "dbgchannel-expression":
+			return ".dbgchannel()";
 		default:
 			return e.text;
 	}
@@ -128,6 +134,12 @@ function content(c: StatementContent): string {
 			);
 		case "error-directive":
 			return `.error ${expr(c.message)}`;
+		case "dbgtrace":
+			return `.dbgtrace ${list(c.list)}`;
+		case "dbgassert":
+			return `.dbgassert ${list(c.list)}`;
+		case "dbgchannel":
+			return `.dbgchannel ${expr(c.expression)}`;
 	}
 }
 

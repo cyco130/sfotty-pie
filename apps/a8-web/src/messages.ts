@@ -664,6 +664,11 @@ export const messages = {
 		keyboardAttached: (attached: boolean): string =>
 			attached ? "Keyboard attached" : "Keyboard detached",
 		keyBindingsReset: "Key bindings reset to defaults",
+		debugInfoAttached: (name: string, count: number) =>
+			`Attached ${count} debug record${count === 1 ? "" : "s"} (${name}) - output on the browser console`,
+		debugInfoDetached: "Debug records detached",
+		debugInfoInvalid: (name: string, reason: string) =>
+			`Not a debug info file (${name}): ${reason}`,
 		pasted: (count: number): string =>
 			`Pasting ${count} character${count === 1 ? "" : "s"}`,
 		pasteMode: (ch: boolean): string =>

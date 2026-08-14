@@ -8,3 +8,11 @@ export { DOT_KEYWORDS } from "./lexer.ts";
 export { BUILTIN_NAMES } from "./parser.ts";
 export { OPCODES } from "./opcodes.ts";
 export type { Value } from "./value.ts";
+export {
+	mergeDebugInfo,
+	type DebugInfo,
+	type DebugRecord,
+	type DebugItem,
+	type DebugExpr,
+	type DebugOp,
+} from "./debug-info.ts";

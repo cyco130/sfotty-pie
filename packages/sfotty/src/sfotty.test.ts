@@ -122,6 +122,38 @@ describe("withoutUndocumented", () => {
 
 		expect(cpu.crashed).toBe(true);
 	});
+
+	test("uncrash resumes with the instruction after the CIM", () => {
+		const ram = new Ram();
+		load(ram, 0x0200, 0x02, 0xa9, 0x55); // CIM, then LDA #$55
+		const cpu = new Sfotty(ram);
+		jumpTo(cpu, 0x0200);
+
+		for (let i = 0; i < 10 && !cpu.crashed; i++) cpu.cycle();
+		expect(cpu.crashed).toBe(true);
+
+		cpu.uncrash();
+		expect(cpu.crashed).toBe(false);
+		expect(cpu.state).toBe(DECODE);
+
+		runInstruction(cpu); // the LDA right after the jammed CIM
+		expect(cpu.A).toBe(0x55);
+		expect(cpu.crashed).toBe(false);
+	});
+
+	test("uncrash is a no-op when not crashed", () => {
+		const ram = new Ram();
+		load(ram, 0x0200, 0xa9, 0x55); // LDA #$55
+		const cpu = new Sfotty(ram);
+		jumpTo(cpu, 0x0200);
+		cpu.cycle(); // mid-instruction, not at a boundary
+
+		cpu.uncrash();
+
+		expect(cpu.state).not.toBe(DECODE); // the in-flight LDA wasn't abandoned
+		cpu.cycle();
+		expect(cpu.A).toBe(0x55);
+	});
 });
 
 describe("RDY", () => {

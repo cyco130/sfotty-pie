@@ -6,13 +6,16 @@ import { assemble, type Host } from "./index.ts";
 
 async function main(): Promise<void> {
 	const { values, positionals } = parseArgs({
-		options: { output: { type: "string", short: "o" } },
+		options: {
+			output: { type: "string", short: "o" },
+			"debug-info": { type: "boolean", short: "g" },
+		},
 		allowPositionals: true,
 	});
 
 	const [input, ...extra] = positionals;
 	if (!input || extra.length > 0 || !values.output) {
-		process.stderr.write("usage: spasm INPUT_FILE -o OUTPUT_FILE\n");
+		process.stderr.write("usage: spasm INPUT_FILE -o OUTPUT_FILE [-g]\n");
 		process.exit(2);
 	}
 
@@ -45,6 +48,14 @@ async function main(): Promise<void> {
 	}
 
 	await writeFile(values.output, result.output);
+	if (values["debug-info"]) {
+		// The sidecar rides the artifact's full name (`foo.xex.debug.json`),
+		// so pairing is "strip the suffix" and xex/atr twins can't collide.
+		await writeFile(
+			values.output + ".debug.json",
+			JSON.stringify(result.debugInfo, null, "\t") + "\n",
+		);
+	}
 }
 
 main().catch((error: unknown) => {

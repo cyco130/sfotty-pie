@@ -763,6 +763,8 @@ function recordParamUses(
 			switch (content?.type) {
 				case "byte":
 				case "word":
+				case "dbgtrace":
+				case "dbgassert":
 					for (const [expression] of content.list) walkExpr(expression);
 					break;
 				case "org":
@@ -804,6 +806,7 @@ function recordParamUses(
 					break;
 				case "segment":
 				case "push":
+				case "dbgchannel":
 					walkExpr(content.expression);
 					break;
 				default:
@@ -1005,6 +1008,16 @@ function substituteContent(
 				comma,
 			]);
 			break;
+		case "dbgtrace":
+		case "dbgassert":
+			// Stamped like `.error`: a body directive's record and diagnostics
+			// attribute to the macro's file.
+			content.keywordToken.origin = content.keywordToken.origin ?? origin;
+			content.list = content.list.map(([e, comma]) => [
+				substituteExpr(e, subst, origin, report),
+				comma,
+			]);
+			break;
 		case "org":
 			content.expression = substituteExpr(
 				content.expression,
@@ -1076,6 +1089,15 @@ function substituteContent(
 			}
 			break;
 		case "segment":
+			content.expression = substituteExpr(
+				content.expression,
+				subst,
+				origin,
+				report,
+			);
+			break;
+		case "dbgchannel":
+			content.keywordToken.origin = content.keywordToken.origin ?? origin;
 			content.expression = substituteExpr(
 				content.expression,
 				subst,
@@ -1242,6 +1264,26 @@ function substituteExpr(
 			// Only ever synthesized from an already-substituted call-site
 			// operand - nothing left to substitute.
 			return expr;
+		case "dbgchannel-expression":
+			return {
+				...expr,
+				keywordToken: {
+					...expr.keywordToken,
+					origin: expr.keywordToken.origin ?? origin,
+				},
+			};
+		// Runtime terms: no names to substitute, but stamped so their
+		// staging/fold diagnostics attribute to the macro's file.
+		case "cpu-expression":
+			return {
+				...expr,
+				cpuToken: { ...expr.cpuToken, origin: expr.cpuToken.origin ?? origin },
+			};
+		case "register-expression":
+			return {
+				...expr,
+				token: { ...expr.token, origin: expr.token.origin ?? origin },
+			};
 		case "null-literal":
 			return {
 				...expr,
@@ -1372,6 +1414,8 @@ function validateBody(
 			switch (content.type) {
 				case "byte":
 				case "word":
+				case "dbgtrace":
+				case "dbgassert":
 					for (const [e] of content.list) check(e);
 					break;
 				case "org":
@@ -1411,6 +1455,9 @@ function validateBody(
 					break;
 				case "error-directive":
 					check(content.message);
+					break;
+				case "dbgchannel":
+					check(content.expression);
 					break;
 				default:
 					break;
@@ -1581,6 +1628,8 @@ function visitContentExpressions(
 	switch (content.type) {
 		case "byte":
 		case "word":
+		case "dbgtrace":
+		case "dbgassert":
 			for (const [expression] of content.list)
 				visitExpression(expression, visit);
 			break;
@@ -1609,6 +1658,9 @@ function visitContentExpressions(
 		case "error-directive":
 			visitExpression(content.message, visit);
 			if (content.anchor) visitExpression(content.anchor, visit);
+			break;
+		case "dbgchannel":
+			visitExpression(content.expression, visit);
 			break;
 		case "export":
 			if (content.content) visitContentExpressions(content.content, visit);

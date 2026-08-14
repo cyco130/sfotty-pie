@@ -51,6 +51,13 @@ export const Codes = {
 	DictionaryAsData: "SP2029",
 	LocalLabelExported: "SP2030",
 	NoSuchAnonymousLabel: "SP2031",
+	RuntimeOnlyTerm: "SP2032",
+	RuntimeInStaticConstruct: "SP2033",
+	DumpPosition: "SP2034",
+	UnknownCpuKey: "SP2035",
+	DebugItemType: "SP2036",
+	DbgChannelType: "SP2037",
+	NoDebugChannel: "SP2038",
 
 	// 3xxx - encoding, layout, and segments
 	UnknownMnemonic: "SP3001",

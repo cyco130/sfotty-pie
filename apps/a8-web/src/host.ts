@@ -1,4 +1,5 @@
 import {
+	attachDebugInfo,
 	AtrImage,
 	buildBasicBootDisk,
 	buildBootDisk,
@@ -8,7 +9,10 @@ import {
 	createCartridge,
 	DiskDrive,
 	isCartTypeSupported,
+	parseDebugInfo,
 	type Cartridge,
+	type DebugController,
+	type DebugInfo,
 	detectFileFormat,
 	FRAME_BUFFER_WIDTH,
 	NTSC_PIXEL_ASPECT_RATIO,
@@ -361,6 +365,36 @@ export class EmulatorHost {
 
 	/** True once the CPU has jammed (CIM). */
 	readonly crashed = signal(false);
+
+	// The attached debug-info sidecar's controller (null = none). Traps live
+	// on the current machine's MMU; #rebuild re-arms from #debugSource.
+	#debugInfo: DebugController | null = null;
+	// The parsed sidecar itself, kept so a machine rebuild (config change,
+	// reboot) can re-install it - the image stays mounted across those.
+	// Cleared when a different image boots (#bootImage) or on detach.
+	#debugSource: { info: DebugInfo; name: string } | null = null;
+
+	/** The attached sidecar's controller (a8.debug.traces/asserts/list). */
+	get debugController(): DebugController | null {
+		return this.#debugInfo;
+	}
+
+	// (Re)install the stored sidecar on the current machine, carrying the
+	// enable specs over from a prior controller.
+	#armDebug(prior?: DebugController | null): void {
+		if (!this.#debugSource) return;
+		const controller = attachDebugInfo(
+			this.#emulator.machine,
+			this.#debugSource.info,
+			// eslint-disable-next-line no-console -- debug announcements are console output by design
+			(message) => console.log(message),
+		);
+		if (prior) {
+			controller.traces(prior.traces());
+			controller.asserts(prior.asserts());
+		}
+		this.#debugInfo = controller;
+	}
 
 	/** Pinned error toasts (top-center, dismissed manually; copyable). */
 	readonly errors = signal<Toast[]>([]);
@@ -1318,6 +1352,49 @@ export class EmulatorHost {
 		else this.#bootImage(bytes, file.name, undefined, options);
 	}
 
+	/** Attach a spasm `<artifact>.debug.json` sidecar from a dropped/picked
+	 *  file - parsed, then handed to {@link attachDebugText}. */
+	async loadDebugInfoFile(file: File): Promise<void> {
+		this.attachDebugText(await file.text(), file.name);
+	}
+
+	/**
+	 * Parse sidecar JSON and install its records on the running machine as
+	 * execute observers (traces and log-and-continue asserts, announced on the
+	 * browser console). Replaces a previous attachment. The attachment
+	 * survives machine rebuilds (config changes, reboots - the image stays
+	 * mounted, so the sidecar re-arms on the fresh machine with its specs
+	 * preserved); booting a different image clears it.
+	 */
+	attachDebugText(text: string, name: string): void {
+		let info: DebugInfo;
+		try {
+			info = parseDebugInfo(text);
+		} catch (error) {
+			this.toast(
+				messages.toasts.debugInfoInvalid(
+					name,
+					error instanceof Error ? error.message : String(error),
+				),
+				"error",
+			);
+			return;
+		}
+		this.#debugInfo?.remove();
+		this.#debugSource = { info, name };
+		this.#armDebug();
+		this.toast(messages.toasts.debugInfoAttached(name, info.records.length));
+	}
+
+	/** Remove an attached sidecar's records (a8.debug.detach()). */
+	detachDebugInfo(): void {
+		if (!this.#debugInfo && !this.#debugSource) return;
+		this.#debugInfo?.remove();
+		this.#debugInfo = null;
+		this.#debugSource = null;
+		this.toast(messages.toasts.debugInfoDetached);
+	}
+
 	// --- Image library actions (by id; built-in or user). The id-based entry
 	// points fetch the bytes through the facade and reuse the boot/attach cores
 	// below. ---
@@ -1620,6 +1697,13 @@ export class EmulatorHost {
 			this.toast(`${name}: ${message}`, "error");
 			return;
 		}
+
+		// A different image is coming up: the attached debug sidecar described
+		// the old one, so drop it (a sidecar dropped alongside the image
+		// re-attaches right after this boot).
+		this.#debugInfo?.remove();
+		this.#debugInfo = null;
+		this.#debugSource = null;
 
 		// A BASIC program is the one boot image that needs BASIC in, not out.
 		const keepsBasic = format === "bas";
@@ -2814,6 +2898,13 @@ export class EmulatorHost {
 		this.#heldComposed.clear();
 		this.#shiftCommandHeld = false;
 		this.#emulator = this.#makeEmulator();
+		// Re-arm the attached debug sidecar on the fresh machine, enable
+		// specs preserved - a rebuild keeps the same image mounted, so the
+		// attachment survives; the old controller's traps died with the old
+		// machine's MMU. (Booting a *different* image clears #debugSource.)
+		const priorDebug = this.#debugInfo;
+		this.#debugInfo = null;
+		this.#armDebug(priorDebug);
 		this.#emulator.start();
 		this.running.value = true;
 		this.#wireLeds();

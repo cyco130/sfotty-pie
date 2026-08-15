@@ -3143,3 +3143,48 @@ describe("conditional expressions", () => {
 		expect(bytes).toEqual([10, 2]);
 	});
 });
+
+describe(".error anchored to a plain symbol", () => {
+	test("attributes to the definition, with a note at the check", () => {
+		const src =
+			"MAX_DRIVES = 20\n" +
+			".if MAX_DRIVES > 15\n" +
+			'.error "MAX_DRIVES must be between 1 and 15", MAX_DRIVES\n' +
+			".endif\n";
+		const r = assemble(src, "t");
+		expect(r.diagnostics).toHaveLength(1);
+		const error = r.diagnostics[0]!;
+		expect(error.message).toBe("MAX_DRIVES must be between 1 and 15");
+		// The squiggle lands on the definition's identifier, line 1.
+		expect(error.start).toBe(0);
+		expect(error.end).toBe("MAX_DRIVES".length);
+		expect(error.notes?.map((n) => n.message)).toEqual(["Reported here"]);
+		expect(error.notes![0]!.start).toBe(src.indexOf(".error"));
+	});
+
+	test("follows imports to the defining module", async () => {
+		const host = memHost({
+			main: '.import "config"\n.if LIMIT > 9\n.error "LIMIT too big", LIMIT\n.endif\n',
+			config: ".export LIMIT = 12\n",
+		});
+		const r = await assemble("main", host);
+		expect(r.diagnostics).toHaveLength(1);
+		expect(r.diagnostics[0]!.file).toBe("config");
+		expect(r.diagnostics[0]!.notes?.[0]?.file).toBe("main");
+	});
+
+	test("a computed anchor keeps the reference-site attribution", () => {
+		const src = 'V = 20\n.error "bad", V + 1\n';
+		const r = assemble(src, "t");
+		expect(r.diagnostics).toHaveLength(1);
+		expect(r.diagnostics[0]!.start).toBe(src.indexOf("V + 1"));
+	});
+
+	test("a spliced macro argument still lands on the caller", () => {
+		const src =
+			".macro reject v\n" + '.error "no", v\n' + ".endmacro\n" + "reject 13\n";
+		const r = assemble(src, "t");
+		expect(r.diagnostics).toHaveLength(1);
+		expect(r.diagnostics[0]!.start).toBe(src.indexOf("13"));
+	});
+});

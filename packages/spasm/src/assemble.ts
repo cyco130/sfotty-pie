@@ -958,6 +958,40 @@ function collect(
 						// caller's argument at the call site, narrated like
 						// any other operand diagnostic. Location-only: the
 						// anchor is never evaluated.
+						//
+						// A *plain symbol* anchor (not spliced - a config check,
+						// say) attributes to the symbol's definition instead:
+						// the rejected value was written there, not at the
+						// check; a note points back at the check.
+						const anchorToken = getExpressionAnchorToken(content.anchor);
+						if (!anchorToken?.substitutedAt?.length) {
+							const definition = anchorDefinition(
+								content.anchor,
+								moduleId,
+								scopes,
+							);
+							if (definition) {
+								report(
+									Codes.UserError,
+									value,
+									[definition.start, definition.end],
+									definition.file,
+									{
+										notes: [
+											noteAt(
+												"Reported here",
+												[
+													content.errorToken.start,
+													getExpressionLocation(content.message)[1],
+												],
+												file,
+											),
+										],
+									},
+								);
+								break;
+							}
+						}
 						const anchorSpan = getExpressionLocation(content.anchor);
 						const anchorFile = getExpressionOrigin(content.anchor) ?? moduleId;
 						const anchorTrail = statement.expansionTrail;
@@ -1110,6 +1144,37 @@ function segmentName(
 			file,
 		),
 	);
+}
+
+/**
+ * The definition a plain symbol anchor names: a bare identifier or a `::`
+ * path rooted at one, groups unwrapped. Undefined for computed anchors - and
+ * for never-defined names, which keep the reference-site attribution (the
+ * undefined-symbol diagnostic already points there).
+ */
+function anchorDefinition(
+	anchor: Expression,
+	moduleId: string,
+	scopes: Scopes,
+): Definition | undefined {
+	while (anchor.type === "grouped-expression") anchor = anchor.expression;
+	if (anchor.type === "identifier") {
+		return scopes.definitionOf(anchor.origin ?? moduleId, anchor.text);
+	}
+	if (anchor.type === "member-expression") {
+		const keys: string[] = [];
+		let object: Expression = anchor;
+		while (object.type === "member-expression") {
+			keys.unshift(object.member.text);
+			object = object.object;
+		}
+		if (object.type !== "identifier") return undefined;
+		return scopes.definitionOf(
+			object.origin ?? moduleId,
+			[object.text, ...keys].join(SEP),
+		);
+	}
+	return undefined;
 }
 
 /** The `.segment()`/`.dbgchannel()`/`.pop` hooks a collect-time env carries;

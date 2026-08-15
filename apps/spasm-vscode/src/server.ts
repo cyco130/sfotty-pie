@@ -607,12 +607,19 @@ connection.onHover((params): Hover | null => {
 	if (!definition) return null;
 
 	const text = analysis.texts.get(definition.file);
-	const lines: string[] = [];
-	if (text !== undefined) {
-		lines.push(...definitionExcerpt(text, definition.start));
+	const parts: string[] = [];
+	if (definition.kind === "module") {
+		// An import specifier: the module's doc is the leading comment block
+		// at the top of its file, rendered as prose.
+		const doc = text === undefined ? [] : moduleDoc(text);
+		if (doc.length) parts.push(...doc);
+	} else {
+		const lines: string[] = [];
+		if (text !== undefined) {
+			lines.push(...definitionExcerpt(text, definition.start));
+		}
+		parts.push("```spasm", ...lines, "```");
 	}
-
-	const parts = ["```spasm", ...lines, "```"];
 	// Layout is per-program: when entries converge this symbol to different
 	// values, show each with its entry's name.
 	const variants = analysis.valueVariants.get(hit.symbol);
@@ -784,6 +791,24 @@ connection.onDocumentSymbol((params) => {
 	const text = analysis.texts.get(path) ?? doc.getText();
 	return buildOutline(path, analysis.definitions, text, doc);
 });
+
+/**
+ * A module's doc: the leading whole-line comment block at the top of its
+ * file (leading blanks skipped, a bare `;` is a paragraph break), with the
+ * comment markers stripped - markdown-ready prose.
+ */
+function moduleDoc(text: string): string[] {
+	const lines: string[] = [];
+	for (const raw of text.split("\n", 64)) {
+		const line = raw.trim();
+		if (line === "" && lines.length === 0) continue;
+		if (!line.startsWith(";")) break;
+		lines.push(line.replace(/^;+ ?/, ""));
+		if (lines.length >= 24) break;
+	}
+	while (lines.at(-1) === "") lines.pop();
+	return lines;
+}
 
 /**
  * The line containing `offset` plus the run of whole-line comments above it

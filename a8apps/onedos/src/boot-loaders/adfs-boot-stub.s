@@ -2,18 +2,19 @@
 cio = .import "../lib/cio.s"
 
 output_atari_boot LOAD_ADDRESS, init, boot_continuation
-LOAD_ADDRESS = $3C00
 
-WARMST = $8
-BOOTQ = $9
-RAMTOP = $6A
-SDMCTL = $22F
-CH = $2FC
+LOAD_ADDRESS := $3C00
 
-PORTB = $D301
-DMACTL = $D400
+WARMST := $8
+BOOTQ := $9
+RAMTOP := $6A
+SDMCTL := $22F
+CH := $2FC
 
-COLDSV = $E477
+PORTB := $D301
+DMACTL := $D400
+
+COLDSV := $E477
 
 .segment "BOOT_PARAMS"
 	.res 3 ; Reserve 4 bytes for Atari DOS compatibility

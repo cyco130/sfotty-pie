@@ -1,16 +1,18 @@
 .import "../public.s"
 .import "../lib/boot-output.s"
-sio = .import "../lib/sio.s"
 
-LOAD_ADDRESS = $3C00
+sio = .import "../lib/sio.s"
+cio = .import "../lib/cio.s"
+
+LOAD_ADDRESS := $3600
 
 output_atari_boot LOAD_ADDRESS, COLDSV, boot_continuation
+
+.dbgchannel "boot"
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
 ; OS equates
-RUNAD  := $02E0, size: 2
-INITAD := $02E2, size: 2
 COLDSV := $E477
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
@@ -27,152 +29,48 @@ sector_link_offset:    .byte 0 ; Offset of the next sector link in a sector (125
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
-.zeropage
-
-chunk_address: .res 2
-end_address:   .res 2
-buffer_offset: .res 1
+chunk_address = ptr1
+end_address   = ptr2
+buffer_offset = tmp1
 
 .bss
 
 buffer:     .res 256 ; Sector buffer
-stack_save: .res 2   ; Saved stack pointer
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
 .code
 
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+
 ; The boot continuation entry
 boot_continuation:
-	; Set the serial I/O entry point
-	lda #$43 ; JMP absolute
-	sta JSIO
-	lda #<sio::SIOV
-	sta JSIO + 1
-	lda #>sio::SIOV
-	sta JSIO + 2
-
 	; Save the stack pointer
 	tsx
-	stx stack_save
+	stx sp_save
 
 	; Check if DOS is present
 	lda has_dos
-	bne :+
-	sec
-	rts
-:
+	beq no_dos
+	jmp load_dos
 
-	; Prime the buffer as a fake previous sector whose link points at the
-	; DOS file's first sector, in on-disk order: high byte (plus file no on
-	; real sectors) first, low byte second. The zero length makes the first
-	; read_byte fill the buffer immediately.
+no_dos:
+	println "Error: No DOS"
+:	jmp :-
+
+; Read one byte from the DOS image
+read_byte:
 	ldx sector_link_offset
-	lda dos_file_first_sector+1
-	sta buffer,x
-	lda dos_file_first_sector
-	sta buffer+1,x
-	lda #0
-	sta buffer_offset
-	sta buffer+2,x
-
-	; Initialize RUNAD
-	lda #<rts_addr
-	sta RUNAD
-	sta INITAD
-	lda #>rts_addr
-	sta RUNAD+1
-	sta INITAD+1
-
-	; Check $FFFF header
-	jsr read_word
-	bcs boot_error
-	cmp #$FF
-	bne boot_error
-	cpx #$FF
-	bne boot_error
-
-	; Read load address
-read_load_address:
-	jsr read_word
-	bcs eof
-	cmp #$FF
+	lda buffer_offset
+	cmp buffer+2,x
 	bne :+
-	cpx #$FF
-	beq read_load_address
-:	sta chunk_address
-	stx chunk_address+1
-
-	; Read end address
-	jsr read_word
-	bcs boot_error
-	sta end_address
-	stx end_address+1
-
-	; Did we pass the end address?
-check_read_address:
-	lda end_address
-	cmp chunk_address
-	lda end_address+1
-	sbc chunk_address+1
-	bcc chunk_done
-
-	; Read the chunk
-read_chunk:
-	jsr read_byte
-	bcs boot_error
-	ldy #0
-	sta (chunk_address),y
-	inc chunk_address
-	bne check_read_address
-	inc chunk_address+1
-	jmp check_read_address
-
-chunk_done:
-	jsr jump_to_initad
-	lda #<rts_addr
-	sta INITAD
-	lda #>rts_addr
-	sta INITAD+1
-	jmp read_load_address
-
-;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-
-
-; Restore stack pointer and return with error
-boot_error:
-	.byte 2
-	ldx stack_save
-	txs
-	sec
-rts_addr:
-	rts
-
-;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-
-eof:
-	jmp (RUNAD) ; Jump to the RUNAD vector
-
-;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-
-jump_to_initad:
-	jmp (INITAD) ; Jump to the INITAD vector
-
-;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-
-; Read a word from the DOS image
-; out:
-;    XA: word read from the DOS image
-;    C: set if end of file
-read_word:
-	jsr read_byte
-	bcc :+
-	rts
-:	pha
-	jsr read_byte
-	bcs boot_error
-	tax
-	pla
+	jsr fill_buffer
+	bcs return
+:	tax
+	lda buffer,x
+	inc buffer_offset
+	clc
+return:
 	rts
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
@@ -224,22 +122,176 @@ fill_buffer:
 
 	; Do read
 	jsr JSIO
-	bcs boot_error
+	.dbgtrace "read sector ", .dpeek(sio::DAUX1), " Y=", y
+	.dbgtrace .dump(buffer, 128)
+	bmi boot_error
 
 	lda #0
 	sta buffer_offset
+	clc
+	rts
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
-; Read one byte from the DOS image
-read_byte:
-	ldx sector_link_offset
-	lda buffer_offset
-	cmp buffer+2,x
-	beq fill_buffer
+; Read a word from the DOS image
+; out:
+;    XA: word read from the DOS image
+;    C: set if end of file
+read_word:
+	jsr read_byte
+	bcc :+
+	rts
+:	pha
+	jsr read_byte
+	bcs boot_error
 	tax
-	lda buffer,x
-	inc buffer_offset
-	clc
-:	rts
+	pla
+	rts
 
+boot_error:
+	; No DOS, return with boot error
+	ldx sp_save
+	txs
+	sec
+rts_addr:
+	rts
+
+
+load_dos:
+	; Initialize public variable area
+	lda #0
+	ldx #DOSLOAD - DOSPUB - 1
+:	sta DOSPUB,x
+	dex
+	bpl :-
+
+	; Set JSIO
+	lda #$4C ; JMP absolute
+	sta JSIO
+	lda #<sio::SIOV
+	sta JSIO + 1
+	lda #>sio::SIOV
+	sta JSIO + 2
+
+	; Set CURDRV
+	lda boot_drive
+	sec
+	sbc #$30
+	sta CURDRV
+
+	; Set drive info for the current drive
+	tax
+	lda has_dos
+	sta DRIVES,x
+
+	; Initialize RUNAD and INITAD to point to the RTS address
+	lda #<rts_addr
+	sta RUNAD
+	lda #>rts_addr
+	sta RUNAD+1
+
+	; Prime the buffer as a fake previous sector whose link points at the
+	; DOS file's first sector, in on-disk order: high byte (plus file no on
+	; real sectors) first, low byte second. The zero length makes the first
+	; read_byte fill the buffer immediately.
+	ldx sector_link_offset
+	lda dos_file_first_sector+1
+	sta buffer,x
+	lda dos_file_first_sector
+	sta buffer+1,x
+	lda #0
+	sta buffer_offset
+	sta buffer+2,x
+
+	; Check $FFFF header
+	jsr read_word
+	.dbgtrace "read_word: ", a+x<<8, " C=", .cpu::c
+	bcs boot_error
+	cmp #$FF
+	bne boot_error
+	cpx #$FF
+	bne boot_error
+
+	; Read load address
+read_load_address:
+	; Reset INITAD
+	lda #<rts_addr
+	sta INITAD
+	lda #>rts_addr
+	sta INITAD+1
+
+
+:	.dbgtrace "Reading load address"
+	jsr read_word
+	bcs eof
+	cmp #$FF
+	bne :+
+	cpx #$FF
+	beq :-
+:	sta chunk_address
+	stx chunk_address+1
+
+	; Read end address
+	.dbgtrace "Reading end address"
+	jsr read_word
+	bcs boot_error
+	sta end_address
+	stx end_address+1
+
+	; Did we pass the end address?
+check_read_address:
+	lda end_address
+	cmp chunk_address
+	lda end_address+1
+	sbc chunk_address+1
+	bcc chunk_done
+
+	; Read the chunk
+read_chunk:
+	jsr read_byte
+	bcc @no_error
+	rts
+@no_error:
+	ldy #0
+	sta (chunk_address),y
+	inc chunk_address
+	bne check_read_address
+	inc chunk_address+1
+	jmp check_read_address
+
+chunk_done:
+	jsr jump_to_initad
+	jmp read_load_address
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+
+eof:
+	jmp (RUNAD) ; Jump to the RUNAD vector
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+
+jump_to_initad:
+	jmp (INITAD) ; Jump to the INITAD vector
+
+.macro crash
+	.byte 2
+.endmacro
+
+.macro println msg, rodata = "RODATA"
+	ldx #0
+	lda #cio::Command::PUTREC
+	sta cio::ICCOM
+	lda #<msg_addr
+	sta cio::ICBAL
+	lda #>msg_addr
+	sta cio::ICBAH
+	lda #$FF
+	sta cio::ICBLL
+	sta cio::ICBLH
+	jsr cio::CIOV
+
+	current_segment = .segment()
+	.segment rodata
+		msg_addr: .byte msg, $9B
+	.segment current_segment
+.endmacro

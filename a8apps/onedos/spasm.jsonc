@@ -1,8 +1,12 @@
 {
+	// The build context: the language server assembles with these, matching
+	// build.ts, so editor diagnostics agree with the build.
+	"target": "atari",
+
 	// Entry modules, relative to this file. An entry is a path, or an object
 	// ({ "module": ..., "name": ... }) when the default name (the module's
 	// basename) won't do; future members will add build context (defines,
-	// target, CPU type).
+	// CPU type).
 	"entries": [
 		"src/boot-loaders/adfs-boot-stub.s",
 		"src/boot-loaders/adfs-boot.s",

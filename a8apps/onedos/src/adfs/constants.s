@@ -1,3 +1,4 @@
+.export ROOT_DIRECTORY_FIRST_SECTOR = 361
 .export FcbReadDirOffset = {
 	FILE_SPEC: 0,
 	LINE_BUFFER_OFFSET: 11,

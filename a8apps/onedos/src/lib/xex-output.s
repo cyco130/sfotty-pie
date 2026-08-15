@@ -14,7 +14,6 @@
 ; the machine, and a DOS is what other programs' zero page has to survive.
 
 .export .macro output_xex start, load, .out dos_end
-	.define_segment "PUBLIC"
 	.define_segment "CODE"
 	.define_segment "RODATA"
 	.define_segment "DATA"
@@ -34,12 +33,11 @@
 	.segment "OUTPUT"
 		; Binary-load signature and the chunk's inclusive address range
 		.word $FFFF
-		.word load
-		.word load_end - 1
+		.addr load
+		.addr load_end - 1
 
 	; The load chunk
 	.org load
-		.emit "PUBLIC"
 		.emit "CODE"
 		.emit "RODATA"
 		.emit "DATA"
@@ -53,12 +51,12 @@
 	dos_end:
 
 		; RUNAD chunk: run the program at `start`
-		.word $02E0, $02E1
-		.word start
+		.addr $02E0, $02E1
+		.addr start
 .endmacro
 
 .macro check_ram_end
-	.if * > $C000
-		.error "Memory overflow (image extends past $C000)"
+	.if * > $3000
+		.error "Memory overflow (image extends past $3000)"
 	.endif
 .endmacro

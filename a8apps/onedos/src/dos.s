@@ -1,14 +1,15 @@
 .import "./lib/xex-output.s"
+
 sio = .import "./lib/sio.s"
 cio = .import "./lib/cio.s"
 
+.import "./public.s"
+
 adfs = .import "./adfs/adfs.s"
 
-.import "./public.s"
-; disk_io = .import "./disk-io.s"
-; buffers = .import "./buffers.s"
-
 output_xex cold_init, DOSLOAD, dos_end
+
+.dbgchannel "!init"
 
 ; OS equates
 
@@ -25,9 +26,11 @@ HATABS := $031A, size: 35
 
 ; Cold initialization runs once when the DOS is first loaded
 cold_init:
-	lda 8
-	ldy #0
-	sta (88),y
+	; Debug print location 8
+	.dbgtrace "Cold init"
+	.dbgtrace "Warm start flag: ", .peek(8)
+	println "OneDOS v0.0"
+
 	; Set up public information
 	lda #'1'
 	sta MDOSCODE
@@ -61,11 +64,15 @@ cold_init:
 
 ; Warm initialization runs after every reset
 warm_init:
+	.dbgtrace "Warm init"
+	.dbgtrace "Warm start flag: ", .peek(8)
+
 	; Set MEMLO
 	lda #<dos_end
 	sta MEMLO
 	lda #>dos_end
 	sta MEMLO + 1
+	.dbgtrace "MEMLO = ", dos_end
 
 	; Install D: handler
 	ldx #-3
@@ -73,9 +80,13 @@ warm_init:
 	inx
 	inx
 	inx
+	.dbgassert x < 3 * 11, "HATABS is full" ; 400/800 has 12 slots but XL/XE only has 11
 	lda HATABS,x
+	beq @found
+	cmp #'D'
 	bne @search
 
+@found:
 	; Found
 	lda #'D'
 	sta HATABS,x
@@ -83,6 +94,7 @@ warm_init:
 	sta HATABS+1,x
 	lda #>d_handlers
 	sta HATABS+2,x
+	.dbgtrace "Installed D: handler at HATABS+", x
 
 	; Return to OS
 	rts
@@ -102,21 +114,26 @@ d_special:
 
 ; Shell entry, entered, e.g., when the user types "DOS" at the BASIC prompt
 shell:
+	.dbgtrace "Shell entry"
+	.dbgtrace "Warm start flag: ", .peek(8)
 	println "Shell"
 
-	; Return to caller (will crash if caller is OS)
-	rts
+	; Lock up
+:	jmp :-
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ; D: handler table
 .rodata
-	d_handlers:
-		.word adfs::open - 1
-		.word d_close - 1
-		.word d_get - 1
-		.word d_put - 1
-		.word d_status - 1
-		.word d_special - 1
+
+d_handlers:
+	.rtsaddr adfs::open
+	.rtsaddr d_close
+	.rtsaddr d_get
+	.rtsaddr d_put
+	.rtsaddr d_status
+	.rtsaddr d_special
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
 .macro println msg, rodata = "RODATA"
 	ldx #0

@@ -13,8 +13,8 @@
 .export ICAX1Z := $2A, size: 1 ; Auxiliary byte 1, open mode, set by caller
 .export ICAX2Z := $2B, size: 1 ; Auxiliary byte 2, set by caller
 .export ICSPRZ := $2C, size: 2
-.export ICIDNO := $2E, size: 1
-.export CIOCHR := $2F, size: 1
+.export ICIDNO := $2E, size: 1 ; Channel number, set by CIO
+.export CIOCHR := $2F, size: 1 ; Character read from/to device
 
 .export IOCB :=	$0340, size: 16
 
@@ -48,9 +48,16 @@
 }
 
 .export OpenMode = {
+	APPEND: $01
+	DIRECTORTY: $02
 	READ: $04
 	WRITE: $08
+
 	UPDATE: OpenMode::READ | OpenMode::WRITE
+	READ_DIRECTORY: OpenMode::READ | OpenMode::DIRECTORTY
+
+	WITH_TEXT_WINDOW: $10
+	NO_CLEAR_SCREEN: $20
 }
 
 .macro store channel, dest
@@ -76,8 +83,8 @@
 	aux3 = .null,                    \ ; Auxiliary byte 3
 	aux4 = .null,                    \ ; Auxiliary byte 4
 	aux5 = .null,                    \ ; Auxiliary byte 5
-	aux6 = .null                     \ ; Auxiliary byte 6
-	end = $9B                        \ ; Append to the end of a string, use "" to skip
+	aux6 = .null,                    \ ; Auxiliary byte 6
+	end = $9B,                       \ ; Append to the end of a string, use "" to skip
 	rodata = "RODATA"                  ; Segment for string literals
 
 	.if !.is_immediate_operand(channel)
@@ -184,3 +191,4 @@
 .export .macro put_bytes channel, buffer, length = .null
 	xio Command::PUTCHR, channel, buffer: buffer, buffer_len: length
 .endmacro
+

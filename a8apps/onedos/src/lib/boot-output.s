@@ -4,7 +4,6 @@
 	.define_segment "RODATA"
 	.define_segment "DATA"
 	.define_segment "BSS"
-	.define_segment "ZEROPAGE"
 
 	; A boot image is always the standard three sectors: the header tells the
 	; OS how many to read and the pad below makes the image that long, so the
@@ -18,8 +17,8 @@
 		; Disk boot header
 		.byte 0            ; flags
 		.byte BOOT_SECTORS ; number of boot sectors
-		.word load_address ; load address
-		.word init         ; init address (goes to DOSINI)
+		.addr load_address ; load address
+		.addr init         ; init address (goes to DOSINI)
 
 		jmp run
 		.emit "BOOT_PARAMS"
@@ -30,14 +29,9 @@
 	load_end:
 
 		; Pad the image out to the full three sectors
-		.res load_address + BOOT_SECTORS * 128 - *
+		.res .integer(load_address) + BOOT_SECTORS * 128 - .integer(*)
 
 	.org load_end
 		.emplace "BSS"
 
-	.org $43 ; FMSZPG, 7 bytes
-		.emplace "ZEROPAGE"
-		.if * > $49
-			.error "ZEROPAGE segment is too long"
-		.endif
 .endmacro

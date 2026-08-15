@@ -110,7 +110,7 @@ function rejectInForBodies(
 					if (keyword) {
 						report(
 							Codes.DirectiveInForBody,
-							`\`.${content.type}\` is not allowed inside \`.for\``,
+							`\`.${content.type}\` is not allowed inside \`.for\`/\`.repeat\``,
 							[keyword.start, keyword.end],
 							keyword.origin ?? module.id,
 						);
@@ -121,6 +121,7 @@ function rejectInForBodies(
 					for (const arm of content.arms) walk(arm.body, insideFor);
 				}
 				if (content.type === "for-block") walk(content.body, true);
+				if (content.type === "repeat-block") walk(content.body, true);
 			}
 		};
 		walk(module.statements, false);
@@ -298,7 +299,8 @@ function assembleModules(
 				1 +
 				(s.content?.type === "if-block"
 					? s.content.arms.reduce((m, a) => m + countStatements(a.body), 0)
-					: s.content?.type === "for-block"
+					: s.content?.type === "for-block" ||
+						  s.content?.type === "repeat-block"
 						? countStatements(s.content.body)
 						: 0),
 			0,
@@ -1023,6 +1025,51 @@ function collect(
 						break;
 					}
 					debugChannel = value;
+					break;
+				}
+				case "repeat-block": {
+					// `.for` minus the binding: same per-iteration hygiene for
+					// body definitions, no loop variable.
+					const env = scopedEnv(
+						moduleEnv(
+							moduleId,
+							scopes,
+							locationOf(current.name),
+							report,
+							target,
+							hooks,
+						),
+						scope,
+					);
+					const value = evaluate(content.count, env);
+					if (value === undefined) break; // settles on a later pass
+					if (typeof value !== "bigint" || value < 0n || value > 65536n) {
+						report(
+							Codes.RepeatCount,
+							typeof value !== "bigint"
+								? "`.repeat` takes a numeric count"
+								: value < 0n
+									? "`.repeat` count must not be negative"
+									: "`.repeat` count is capped at 65536",
+							getExpressionLocation(content.count),
+							getExpressionOrigin(content.count) ?? moduleId,
+						);
+						break;
+					}
+					const locals = forBodyLocalNames(content.body);
+					for (let index = 0n; index < value; index++) {
+						const path = `${scope?.path ?? ""}@rep${content.repeatToken.start}#${index}`;
+						const renames = new Map(scope?.renames ?? []);
+						for (const local of locals) renames.set(local, local + path);
+						const iteration: ForScope = {
+							bindings: new Map(scope?.bindings ?? []),
+							renames,
+							path,
+						};
+						for (const bodyStatement of content.body) {
+							collectStatement(bodyStatement, iteration);
+						}
+					}
 					break;
 				}
 				case "for-block": {

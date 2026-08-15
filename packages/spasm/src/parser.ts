@@ -416,16 +416,47 @@ class Parser {
 				};
 			}
 
+			// `.repeat n ... .endrepeat` - emit the body n times. Same
+			// per-iteration hygiene as `.for`; deliberately no iteration
+			// variable (use `.for i : .range(...)` when the index matters).
+			case "repeat": {
+				this.#consume();
+				const count = this.#expression(1);
+				this.#expect("newline");
+				const body: Statement[] = [];
+				while (
+					this.#token.type !== "endrepeat" &&
+					(this.#token.type as TokenType) !== "eof"
+				) {
+					body.push(this.#statement());
+				}
+				const endrepeatToken = this.#expect("endrepeat");
+				return {
+					type: "repeat-block",
+					repeatToken: token,
+					count,
+					body,
+					endrepeatToken,
+				};
+			}
+
 			// An arm/end keyword only appears inside `#ifBlock`'s body loop; in
 			// statement position it's stray (or carries a label, which arms and
 			// `.endif` can't).
 			case "elseif":
 			case "else":
 			case "endif":
-			case "endfor": {
+			case "endfor":
+			case "endrepeat": {
 				const error = new ParseError(token, ["a statement"]);
 				error.code = Codes.StrayConditionalKeyword;
-				error.message = `\`.${token.type}\` without a matching \`.${token.type === "endfor" ? "for" : "if"}\``;
+				error.message = `\`.${token.type}\` without a matching \`.${
+					token.type === "endfor"
+						? "for"
+						: token.type === "endrepeat"
+							? "repeat"
+							: "if"
+				}\``;
 				throw error;
 			}
 
@@ -1829,7 +1860,8 @@ export type StatementContent =
 	| DbgTrace
 	| DbgAssert
 	| DbgChannel
-	| ForBlock;
+	| ForBlock
+	| RepeatBlock;
 
 /**
  * `.for element : list ... .endfor` (C++ range-for style). Iterative, like
@@ -1847,6 +1879,20 @@ export interface ForBlock {
 	iterable: Expression;
 	body: Statement[];
 	endforToken: Token<"endfor">;
+}
+
+/**
+ * `.repeat n ... .endrepeat` - the body, n times. `.for` without the loop
+ * variable: same iterative collection, same per-iteration hygiene for body
+ * definitions, no binding (reach for `.for i : .range(1, n)` instead when
+ * the index matters).
+ */
+export interface RepeatBlock {
+	type: "repeat-block";
+	repeatToken: Token<"repeat">;
+	count: Expression;
+	body: Statement[];
+	endrepeatToken: Token<"endrepeat">;
 }
 
 /**

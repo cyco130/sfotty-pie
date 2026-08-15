@@ -3846,10 +3846,10 @@ describe(".for", () => {
 
 	test("static directives and .res are rejected in bodies", () => {
 		expect(asm('.for v : { 1 }\n.import "m"\n.endfor\n').messages).toEqual([
-			"`.import` is not allowed inside `.for`",
+			"`.import` is not allowed inside `.for`/`.repeat`",
 		]);
 		expect(asm(".for v : { 1 }\n.res 2\n.endfor\n").messages).toEqual([
-			"`.res` is not allowed inside `.for`",
+			"`.res` is not allowed inside `.for`/`.repeat`",
 		]);
 	});
 
@@ -3871,5 +3871,66 @@ describe(".for", () => {
 		);
 		expect(messages).toEqual([]);
 		expect(bytes).toEqual([9, 1, 2]);
+	});
+});
+
+describe(".repeat", () => {
+	test("emits the body n times; zero emits nothing", () => {
+		const { bytes, messages } = asm(
+			".repeat 3\n.byte 7\n.endrepeat\n.repeat 0\n.byte 9\n.endrepeat\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([7, 7, 7]);
+	});
+
+	test("body labels are local per iteration", () => {
+		const { bytes, messages } = asm(
+			".org $0600\n.repeat 2\nspin:\n\tbne spin\n.endrepeat\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([0xd0, 0xfe, 0xd0, 0xfe]);
+	});
+
+	test("nests with .for, seeing the outer loop variable", () => {
+		const { bytes, messages } = asm(
+			".for v : { 1, 2 }\n.repeat 2\n.byte v\n.endrepeat\n.endfor\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([1, 1, 2, 2]);
+	});
+
+	test("a forward-referenced count settles", () => {
+		const { bytes, messages } = asm(".repeat N\n.byte 5\n.endrepeat\nN = 2\n");
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([5, 5]);
+	});
+
+	test("count errors: type, negative, cap", () => {
+		expect(asm('.repeat "x"\n.byte 1\n.endrepeat\n').messages).toEqual([
+			"`.repeat` takes a numeric count",
+		]);
+		expect(asm(".repeat 0-1\n.byte 1\n.endrepeat\n").messages).toEqual([
+			"`.repeat` count must not be negative",
+		]);
+		expect(asm(".repeat 100000\n.byte 1\n.endrepeat\n").messages).toEqual([
+			"`.repeat` count is capped at 65536",
+		]);
+	});
+
+	test("body restrictions and stray .endrepeat", () => {
+		expect(asm(".repeat 1\n.res 2\n.endrepeat\n").messages).toEqual([
+			"`.res` is not allowed inside `.for`/`.repeat`",
+		]);
+		expect(asm(".endrepeat\n").messages).toEqual([
+			"`.endrepeat` without a matching `.repeat`",
+		]);
+	});
+
+	test("works inside macro bodies", () => {
+		const { bytes, messages } = asm(
+			".macro fill n, v\n.repeat n\n.byte v\n.endrepeat\n.endmacro\nfill 3, 8\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([8, 8, 8]);
 	});
 });

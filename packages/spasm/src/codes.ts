@@ -76,6 +76,7 @@ export const Codes = {
 	EntriesType: "SP2053",
 	ReduceEmpty: "SP2054",
 	ForIterableType: "SP2055",
+	RepeatCount: "SP2056",
 
 	// 3xxx - encoding, layout, and segments
 	UnknownMnemonic: "SP3001",

@@ -152,6 +152,10 @@ function content(c: StatementContent): string {
 			return `.for ${c.nameToken.text} : ${expr(c.iterable)} [${c.body
 				.map(stmt)
 				.join("; ")}] .endfor`;
+		case "repeat-block":
+			return `.repeat ${expr(c.count)} [${c.body
+				.map(stmt)
+				.join("; ")}] .endrepeat`;
 	}
 }
 

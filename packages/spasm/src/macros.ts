@@ -377,7 +377,7 @@ export function expandModules(
 				});
 				continue;
 			}
-			if (content?.type === "for-block") {
+			if (content?.type === "for-block" || content?.type === "repeat-block") {
 				out.push({
 					...statement,
 					content: { ...content, body: expand(content.body, scopeId, depth) },
@@ -500,6 +500,7 @@ function checkBody(macro: Macro, report: Reporter, file: string): void {
 				for (const arm of content.arms) walk(arm.body);
 			}
 			if (content?.type === "for-block") walk(content.body);
+			if (content?.type === "repeat-block") walk(content.body);
 		}
 	};
 	walk(macro.body);
@@ -697,6 +698,7 @@ function validateParams(
 				for (const arm of content.arms) walk(arm.body, true);
 			}
 			if (content?.type === "for-block") walk(content.body, true);
+			if (content?.type === "repeat-block") walk(content.body, true);
 			if (content?.type === "instruction") {
 				const callee = getMacro(content.mnemonic.text);
 				if (!callee) continue;
@@ -813,6 +815,10 @@ function recordParamUses(
 					walkExpr(content.iterable);
 					walk(content.body);
 					break;
+				case "repeat-block":
+					walkExpr(content.count);
+					walk(content.body);
+					break;
 				case "error-directive":
 					walkExpr(content.message);
 					if (content.anchor) walkExpr(content.anchor);
@@ -892,6 +898,7 @@ function attachTrail(
 				for (const arm of content.arms) stamp(arm.body);
 			}
 			if (content?.type === "for-block") stamp(content.body);
+			if (content?.type === "repeat-block") stamp(content.body);
 		}
 	};
 	stamp(body);
@@ -940,6 +947,7 @@ function localNames(body: Statement[]): Set<string> {
 				names.add(content.nameToken.text);
 				walk(content.body);
 			}
+			if (content?.type === "repeat-block") walk(content.body);
 		}
 	};
 	walk(body);
@@ -1097,6 +1105,13 @@ function substituteContent(
 				for (const statement of arm.body) {
 					substituteStatement(statement, subst, origin, report);
 				}
+			}
+			break;
+		case "repeat-block":
+			content.repeatToken.origin = content.repeatToken.origin ?? origin;
+			content.count = substituteExpr(content.count, subst, origin, report);
+			for (const statement of content.body) {
+				substituteStatement(statement, subst, origin, report);
 			}
 			break;
 		case "for-block": {
@@ -1558,6 +1573,10 @@ function validateBody(
 					check(content.iterable);
 					walk(content.body);
 					break;
+				case "repeat-block":
+					check(content.count);
+					walk(content.body);
+					break;
 				case "error-directive":
 					check(content.message);
 					break;
@@ -1723,6 +1742,11 @@ function walkAnonymous(
 		}
 		if (content.type === "for-block") {
 			visitExpression(content.iterable, visit.expression);
+			walkAnonymous(content.body, visit);
+			continue;
+		}
+		if (content.type === "repeat-block") {
+			visitExpression(content.count, visit.expression);
 			walkAnonymous(content.body, visit);
 			continue;
 		}
@@ -1943,7 +1967,10 @@ function collectLocalDefinitions(
 				into.add(content.identifier.text);
 		} else if (content?.type === "if-block") {
 			for (const arm of content.arms) collectLocalDefinitions(arm.body, into);
-		} else if (content?.type === "for-block") {
+		} else if (
+			content?.type === "for-block" ||
+			content?.type === "repeat-block"
+		) {
 			collectLocalDefinitions(content.body, into);
 		}
 	}
@@ -1976,7 +2003,7 @@ function scopeStatements(
 ): void {
 	for (const statement of statements) {
 		const content = statement.content;
-		if (content?.type === "for-block") {
+		if (content?.type === "for-block" || content?.type === "repeat-block") {
 			scopeStatements(content.body, outer, file, gensym, report);
 			continue;
 		}
@@ -2010,7 +2037,7 @@ function scopeStatements(
 					);
 					continue;
 				}
-				if (inner?.type === "for-block") {
+				if (inner?.type === "for-block" || inner?.type === "repeat-block") {
 					// The arm's renames apply through the body; nested `.if`s
 					// inside it then arm-scope with the same outer renames.
 					if (merged.size) {

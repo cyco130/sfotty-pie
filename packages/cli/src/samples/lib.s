@@ -22,9 +22,9 @@
 	    .byte "SFOTTY", 0, 0, 0, 0
 
 	  ; Vectors
-	    .word 0      ; NMI (unused)
-	    .word start  ; Reset
-	    .word 0      ; IRQ (unused)
+	    .addr 0      ; NMI (unused)
+	    .addr start  ; Reset
+	    .addr 0      ; IRQ (unused)
 
 	  ; Zero page RAM
 	  .org $0000

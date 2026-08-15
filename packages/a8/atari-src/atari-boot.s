@@ -22,8 +22,8 @@
 		; Disk boot header
 		.byte 0			; flags
 		.byte sectors	; number of boot sectors
-		.word load		; load address
-		.word init		; init address (goes to DOSINI)
+		.addr load		; load address
+		.addr init		; init address (goes to DOSINI)
 
 		.emit "CODE"
 		.emit "RODATA"

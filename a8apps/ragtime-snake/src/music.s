@@ -625,45 +625,45 @@
 	; A zero entry ends the song - the player rewinds to the first one.
 
 	.export channel_1_sections:
-		.word channel_1_section_0	; bars 1-4
-		.word channel_1_section_0	; bars 5-8
-		.word channel_1_section_1	; bars 9-12
-		.word channel_1_section_2	; bars 13-16
-		.word channel_1_section_3	; bars 17-20
-		.word channel_1_section_4	; bars 21-24
-		.word channel_1_section_1	; bars 25-28
-		.word channel_1_section_2	; bars 29-32
+		.addr channel_1_section_0	; bars 1-4
+		.addr channel_1_section_0	; bars 5-8
+		.addr channel_1_section_1	; bars 9-12
+		.addr channel_1_section_2	; bars 13-16
+		.addr channel_1_section_3	; bars 17-20
+		.addr channel_1_section_4	; bars 21-24
+		.addr channel_1_section_1	; bars 25-28
+		.addr channel_1_section_2	; bars 29-32
 		.word 0
 
 	.export channel_2_sections:
-		.word channel_2_section_0	; bars 1-4
-		.word channel_2_section_0	; bars 5-8
-		.word channel_2_section_1	; bars 9-12
-		.word channel_2_section_2	; bars 13-16
-		.word channel_2_section_3	; bars 17-20
-		.word channel_2_section_4	; bars 21-24
-		.word channel_2_section_1	; bars 25-28
-		.word channel_2_section_2	; bars 29-32
+		.addr channel_2_section_0	; bars 1-4
+		.addr channel_2_section_0	; bars 5-8
+		.addr channel_2_section_1	; bars 9-12
+		.addr channel_2_section_2	; bars 13-16
+		.addr channel_2_section_3	; bars 17-20
+		.addr channel_2_section_4	; bars 21-24
+		.addr channel_2_section_1	; bars 25-28
+		.addr channel_2_section_2	; bars 29-32
 		.word 0
 
 	.export channel_3_sections:
-		.word channel_3_section_0	; bars 1-4
-		.word channel_3_section_0	; bars 5-8
-		.word channel_3_section_1	; bars 9-12
-		.word channel_3_section_2	; bars 13-16
-		.word channel_3_section_3	; bars 17-20
-		.word channel_3_section_4	; bars 21-24
-		.word channel_3_section_1	; bars 25-28
-		.word channel_3_section_2	; bars 29-32
+		.addr channel_3_section_0	; bars 1-4
+		.addr channel_3_section_0	; bars 5-8
+		.addr channel_3_section_1	; bars 9-12
+		.addr channel_3_section_2	; bars 13-16
+		.addr channel_3_section_3	; bars 17-20
+		.addr channel_3_section_4	; bars 21-24
+		.addr channel_3_section_1	; bars 25-28
+		.addr channel_3_section_2	; bars 29-32
 		.word 0
 
 	.export channel_4_sections:
-		.word channel_4_section_0	; bars 1-4
-		.word channel_4_section_0	; bars 5-8
-		.word channel_4_section_1	; bars 9-12
-		.word channel_4_section_2	; bars 13-16
-		.word channel_4_section_3	; bars 17-20
-		.word channel_4_section_4	; bars 21-24
-		.word channel_4_section_1	; bars 25-28
-		.word channel_4_section_2	; bars 29-32
+		.addr channel_4_section_0	; bars 1-4
+		.addr channel_4_section_0	; bars 5-8
+		.addr channel_4_section_1	; bars 9-12
+		.addr channel_4_section_2	; bars 13-16
+		.addr channel_4_section_3	; bars 17-20
+		.addr channel_4_section_4	; bars 21-24
+		.addr channel_4_section_1	; bars 25-28
+		.addr channel_4_section_2	; bars 29-32
 		.word 0

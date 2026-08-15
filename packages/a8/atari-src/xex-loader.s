@@ -9,7 +9,7 @@
 .import "./atari-boot.s"
 
 ; Loaded at the standard boot address
-LOAD_ADDRESS = $0700
+LOAD_ADDRESS := $0700
 ; Sector buffer, just past the loaded boot region
 buffer = LOAD_ADDRESS + boot_sectors * 128
 
@@ -23,8 +23,8 @@ BOOT_ERROR_CHUNK = 'c'
 ; routine doing CIO calls will clobber - safe here, because both variables
 ; are freshly initialized before every read and INITAD code only runs
 ; between reads.
-count = $20			; number of bytes to read
-load_address = $22	; address to read into
+count := $20, size: 2			; number of bytes to read
+load_address := $22, size: 2	; address to read into
 
 ; -------------------------------------------------------------------------
 

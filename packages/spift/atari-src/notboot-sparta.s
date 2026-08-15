@@ -13,11 +13,11 @@
 ; formatter overwrites them after laying this record down, so they are
 ; zeros here.
 
-LOAD = $3000
+LOAD := $3000
 ENTRY = LOAD + $80
 ; Zero page pointer to the top-left of the screen, set up by the OS long
 ; before it boots anything.
-SAVMSC = $58
+SAVMSC := $58, size: 2
 ; The screen holds internal codes, not ATASCII: for the printable range
 ; $20-$5F the two differ by exactly this.
 SCREEN_CODE_BIAS = $20
@@ -30,8 +30,8 @@ SCREEN_CODE_BIAS = $20
 	; DOSINI.
 	.byte 0				; boot flags
 	.byte 3				; number of boot sectors
-	.word LOAD			; load address
-	.word init			; DOSINI address
+	.addr LOAD			; load address
+	.addr init			; DOSINI address
 
 	; The signature everything keys on: JMP $3080. Only the target's low
 	; byte is stable across real DOS builds (BW-DOS loads at $0800), so

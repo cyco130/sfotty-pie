@@ -11,10 +11,10 @@
 ; density fields (14 and 17) so the record describes the disk it is on even
 ; though nothing here reads them.
 
-LOAD = $0700
+LOAD := $0700
 ; Zero page pointer to the top-left of the screen, set up by the OS long
 ; before it boots anything.
-SAVMSC = $58
+SAVMSC := $58, size: 2
 ; The screen holds internal codes, not ATASCII: for the printable range
 ; $20-$5F the two differ by exactly this.
 SCREEN_CODE_BIAS = $20
@@ -28,8 +28,8 @@ COLUMNS = 40
 	; rest, matching what each filesystem reserves.
 	.byte 0				; flags
 	.byte 1				; number of boot sectors
-	.word LOAD			; load address
-	.word init			; init address, which the OS puts in DOSINI
+	.addr LOAD			; load address
+	.addr init			; init address, which the OS puts in DOSINI
 
 	; The OS calls the continuation here, at LOAD+6. Jumping clear of the
 	; parameter block is what every Atari DOS record does, so the bytes

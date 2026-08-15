@@ -7,9 +7,9 @@
 ; driver rather than OS-booted, so this code is mostly a correct-shaped
 ; placeholder; it still prints and waits if something does boot it.
 
-LOAD = $0400
+LOAD := $0400
 ENTRY = LOAD + $40
-SAVMSC = $58
+SAVMSC := $58, size: 2
 SCREEN_CODE_BIAS = $20
 
 .segment "OUTPUT"
@@ -17,8 +17,8 @@ SCREEN_CODE_BIAS = $20
 
 	.byte 0				; boot flags
 	.byte 1				; number of boot sectors
-	.word LOAD			; load address
-	.word init			; DOSINI address
+	.addr LOAD			; load address
+	.addr init			; DOSINI address
 	jmp start			; the $0440 signature
 
 	; $09-$2A: the parameter block, filled in by the formatter.

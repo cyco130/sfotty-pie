@@ -17,8 +17,8 @@
 	.segment "OUTPUT"
 		; Binary-load signature and the chunk's inclusive address range
 		.word $FFFF
-		.word load
-		.word chunk_end - 1
+		.addr load
+		.addr chunk_end - 1
 
 	; Zero page workspace
 	.org $80
@@ -40,5 +40,5 @@ chunk_end:
 
 		; RUNAD chunk: run the program at `start`
 		.word $02E0, $02E1
-		.word start
+		.addr start
 .endmacro

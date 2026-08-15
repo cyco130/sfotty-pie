@@ -12,14 +12,14 @@
 .import "./atari-boot.s"
 
 ; Top of the free memory - 512 bytes
-LOAD_ADDRESS = $9a20
+LOAD_ADDRESS := $9a20
 ; Sector buffer, just past the loaded region
 buffer = LOAD_ADDRESS + boot_sectors * 128
 
 ; Zero page workspace. $CB-$D1 are unused by the OS and BASIC.
-old_e_handlers = $CB
-b_hatabs_offset = $CD
-e_hatabs_offset = $CE
+old_e_handlers := $CB, size: 2
+b_hatabs_offset := $CD
+e_hatabs_offset := $CE
 
 ; -------------------------------------------------------------------------
 
@@ -62,12 +62,12 @@ message:
 	.byte "Loading program...", $9B
 
 b_handlers:
-	.word b_open - 1
-	.word b_close - 1
-	.word b_get_byte - 1
-	.word b_put_byte - 1
-	.word b_status - 1
-	.word b_special - 1
+	.rtsaddr b_open
+	.rtsaddr b_close
+	.rtsaddr b_get_byte
+	.rtsaddr b_put_byte
+	.rtsaddr b_status
+	.rtsaddr b_special
 
 ; -------------------------------------------------------------------------
 

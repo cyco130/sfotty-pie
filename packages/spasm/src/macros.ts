@@ -95,8 +95,10 @@ export function expandModules(
 	const macros = new Map<string, ModuleMacros>();
 	const splats = new Map<string, readonly string[]>();
 	const bindings = new Map<string, ReadonlyMap<string, string>>();
+	const symbolExports = new Map<string, ReadonlySet<string>>();
 	const stripped = new Map<string, Statement[]>();
 	for (const module of modules) {
+		symbolExports.set(module.id, exportedNames(module));
 		splats.set(
 			module.id,
 			module.imports.filter((i) => i.binding === null).map((i) => i.id),
@@ -202,19 +204,55 @@ export function expandModules(
 		return undefined;
 	};
 
-	// A namespaced call `ns::name args`: the root must be a namespace binding
-	// of the calling scope, the segment an exported macro of the bound module.
+	// The module `name` denotes as a namespace, seen from `moduleId`: a
+	// namespace binding, or - through the module's splat imports - an
+	// *exported* binding of a facade, transitively (`cio = .import "./cio.s"`
+	// + `.export cio` makes `cio` a namespace for every importer). Past the
+	// first hop (`exported` true), the name must be in the module's export
+	// set - unexported bindings are private. Mirrors the symbol side's
+	// binding hop in `Scopes.#exportKey`. Import cycles are rejected at
+	// load; the seen-set is a backstop.
+	const namespaceTarget = (
+		moduleId: string,
+		name: string,
+		exported: boolean,
+		seen = new Set<string>(),
+	): string | undefined => {
+		if (seen.has(moduleId)) return undefined;
+		seen.add(moduleId);
+		if (exported && !symbolExports.get(moduleId)?.has(name)) {
+			return undefined;
+		}
+		const bound = bindings.get(moduleId)?.get(name);
+		if (bound !== undefined) return bound;
+		for (const importId of splats.get(moduleId) ?? []) {
+			if (symbolExports.get(importId)?.has(name)) {
+				const hit = namespaceTarget(importId, name, true, seen);
+				if (hit !== undefined) return hit;
+			}
+		}
+		return undefined;
+	};
+
+	// A namespaced call `ns::…::name args`: the root (and every further
+	// segment but the last) walks the namespace tree - bindings and
+	// re-exported bindings - and the last segment must be an exported macro
+	// of the module the walk lands in.
 	const lookupPath = (
 		fromId: string,
 		call: Extract<StatementContent, { type: "instruction" }>,
 	): { macro: Macro; definingId: string } | undefined => {
 		const path = call.memberTokens!;
-		const bound = bindings.get(fromId)?.get(call.mnemonic.text);
-		if (bound === undefined || path.length !== 1) return undefined;
-		const theirs = macros.get(bound);
-		const name = path[0]!.text;
+		let current = namespaceTarget(fromId, call.mnemonic.text, false);
+		if (current === undefined) return undefined;
+		for (let i = 0; i < path.length - 1; i++) {
+			current = namespaceTarget(current, path[i]!.text, true);
+			if (current === undefined) return undefined;
+		}
+		const name = path[path.length - 1]!.text;
+		const theirs = macros.get(current);
 		if (theirs?.exported.has(name)) {
-			return { macro: theirs.own.get(name)!, definingId: bound };
+			return { macro: theirs.own.get(name)!, definingId: current };
 		}
 		return undefined;
 	};
@@ -257,7 +295,7 @@ export function expandModules(
 						);
 						recordRef(
 							module.id,
-							content.memberTokens[0]!,
+							content.memberTokens.at(-1)!,
 							macroKey(found.definingId, found.macro.nameToken.text),
 						);
 					} else {
@@ -355,7 +393,7 @@ export function expandModules(
 						out.push({ ...statement, content: null });
 					}
 					attachTrail(body, statement, found.macro, content.mnemonic, scopeId, {
-						end: content.memberTokens[0]!.end,
+						end: content.memberTokens.at(-1)!.end,
 					});
 					out.push(...expand(body, found.definingId, depth + 1));
 				}

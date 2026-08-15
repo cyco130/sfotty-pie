@@ -1174,6 +1174,52 @@ describe("namespaced imports", () => {
 		);
 	});
 
+	test("a macro call hops through re-exported bindings", async () => {
+		const host = memHost({
+			main: 'atari = .import "atari"\natari::cio::open 5\n',
+			atari: 'cio = .import "cio"\n.export cio\n',
+			cio: ".export .macro open ch\n\t.byte ch\n.endmacro\n",
+		});
+		const r = await assemble("main", host);
+		expect(r.diagnostics.map((d) => d.message)).toEqual([]);
+		expect([...r.output]).toEqual([5]);
+	});
+
+	test("a re-exported binding names macros for splat importers too", async () => {
+		const host = memHost({
+			main: '.import "lib"\ncio::open 7\n',
+			lib: 'cio = .import "cio"\n.export cio\n',
+			cio: ".export .macro open ch\n\t.byte ch\n.endmacro\n",
+		});
+		const r = await assemble("main", host);
+		expect(r.diagnostics.map((d) => d.message)).toEqual([]);
+		expect([...r.output]).toEqual([7]);
+	});
+
+	test("macro paths chain through facades of facades", async () => {
+		const host = memHost({
+			main: 'sys = .import "sys"\nsys::os::cio::open 9\n',
+			sys: 'os = .import "os"\n.export os\n',
+			os: 'cio = .import "cio"\n.export cio\n',
+			cio: ".export .macro open ch\n\t.byte ch\n.endmacro\n",
+		});
+		const r = await assemble("main", host);
+		expect(r.diagnostics.map((d) => d.message)).toEqual([]);
+		expect([...r.output]).toEqual([9]);
+	});
+
+	test("an unexported binding is not a namespace hop", async () => {
+		const host = memHost({
+			main: 'atari = .import "atari"\natari::cio::open 5\n',
+			atari: 'cio = .import "cio"\n',
+			cio: ".export .macro open ch\n\t.byte ch\n.endmacro\n",
+		});
+		const r = await assemble("main", host);
+		expect(r.diagnostics.map((d) => d.message)).toContain(
+			'Unknown macro "atari::cio::open"',
+		);
+	});
+
 	test("names don't splat-leak from a namespaced import", async () => {
 		const host = memHost({
 			main: 'lib = .import "lib"\n.byte FOO\n',

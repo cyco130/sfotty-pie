@@ -254,6 +254,20 @@ export function formatValue(value: Value | undefined): string | undefined {
 		return `{ ${value.entries.map((e) => formatValue(e) ?? "?").join(", ")} }`;
 	}
 	if (value.type === "null") return ".null";
+	if (value.type === "address") {
+		const hex = value.base.toString(16).toUpperCase();
+		const padded = hex.padStart(hex.length <= 2 ? 2 : 4, "0");
+		const size = value.size === null ? "?" : value.size.toString(10);
+		const mark =
+			value.addrsize === 1
+				? ", zeropage"
+				: value.addrsize === 2
+					? ", absolute"
+					: value.addrsize === 3
+						? ", far"
+						: "";
+		return `$${padded} (address, size ${size}${mark})`;
+	}
 	if (value.type === "operand") {
 		const inner = formatValue(value.value) ?? "?";
 		switch (value.shape) {

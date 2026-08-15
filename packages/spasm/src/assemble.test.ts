@@ -27,17 +27,26 @@ function asm(src: string): {
 	};
 }
 
+// A place's location: labels are address values now; lower for pins.
+function loc(
+	value: import("./value.ts").Value | undefined,
+): bigint | undefined {
+	return typeof value === "object" && value !== null && value.type === "address"
+		? value.base
+		: (value as bigint | undefined);
+}
+
 describe("basics", () => {
 	test("equates and .byte", () => {
 		const { bytes, symbols, messages } = asm("FOO = $12\n.byte FOO\n");
 		expect(messages).toEqual([]);
 		expect(bytes).toEqual([0x12]);
-		expect(symbols.get("FOO")).toBe(0x12n);
+		expect(loc(symbols.get("FOO"))).toBe(0x12n);
 	});
 
 	test(".org sets the location counter; labels capture it", () => {
 		const { symbols, bytes } = asm(".org $0400\nhere:\n.byte 0\n");
-		expect(symbols.get("here")).toBe(0x0400n);
+		expect(loc(symbols.get("here"))).toBe(0x0400n);
 		expect(bytes).toEqual([0x00]);
 	});
 
@@ -51,7 +60,7 @@ describe("basics", () => {
 describe("multipass", () => {
 	test("forward references resolve across passes", () => {
 		const { bytes, symbols } = asm(".word later\nlater:\n");
-		expect(symbols.get("later")).toBe(0x0002n);
+		expect(loc(symbols.get("later"))).toBe(0x0002n);
 		expect(bytes).toEqual([0x02, 0x00]);
 	});
 
@@ -83,7 +92,7 @@ describe("segments", () => {
 				'.segment "OUTPUT"\n.org $0400\n.emit "CODE"\n' +
 				'.segment "CODE"\nstart:\n\tjmp start\n',
 		);
-		expect(symbols.get("start")).toBe(0x0400n);
+		expect(loc(symbols.get("start"))).toBe(0x0400n);
 		expect(bytes).toEqual([0x4c, 0x00, 0x04]); // jmp $0400
 	});
 
@@ -93,7 +102,7 @@ describe("segments", () => {
 				'.segment "OUTPUT"\n.word start\n.org $0400\n.emit "CODE"\n' +
 				'.segment "CODE"\nstart:\n\tnop\n',
 		);
-		expect(symbols.get("start")).toBe(0x0400n);
+		expect(loc(symbols.get("start"))).toBe(0x0400n);
 		expect(bytes).toEqual([0x00, 0x04, 0xea]); // .word start ($0400), then nop
 	});
 
@@ -105,7 +114,7 @@ describe("segments", () => {
 				'.segment "CODE"\n\tlda buf\n',
 		);
 		expect(messages).toEqual([]);
-		expect(symbols.get("buf")).toBe(0x0200n); // got an address...
+		expect(loc(symbols.get("buf"))).toBe(0x0200n); // got an address...
 		expect(bytes).toEqual([0xad, 0x00, 0x02]); // ...but BSS emitted no file bytes
 	});
 
@@ -167,7 +176,7 @@ describe("segments", () => {
 			'.define_segment "CODE"\n.segment "OUTPUT"\n.org $0400\n.emit "CODE"\n' +
 				".code\nstart:\n\tnop\n",
 		);
-		expect(symbols.get("start")).toBe(0x0400n);
+		expect(loc(symbols.get("start"))).toBe(0x0400n);
 		expect(bytes).toEqual([0xea]);
 	});
 
@@ -414,10 +423,10 @@ end:
 			0x8d, 0x00, 0x02,                                           // sta EXIT
 			0x48, 0x65, 0x6c, 0x6c, 0x6f, 0x20, 0x77, 0x6f, 0x72, 0x6c, 0x64, 0x21, 0x0a, 0x00, // "Hello world!\n\0"
 		]);
-		expect(symbols.get("start")).toBe(0x0400n);
-		expect(symbols.get("loop")).toBe(0x0402n);
-		expect(symbols.get("end")).toBe(0x040en);
-		expect(symbols.get("message")).toBe(0x0411n);
+		expect(loc(symbols.get("start"))).toBe(0x0400n);
+		expect(loc(symbols.get("loop"))).toBe(0x0402n);
+		expect(loc(symbols.get("end"))).toBe(0x040en);
+		expect(loc(symbols.get("message"))).toBe(0x0411n);
 	});
 });
 
@@ -468,10 +477,10 @@ end:
 			0x4c, 0x10, 0x04,                                           // jmp loop
 			0x8d, 0x00, 0x02,                                           // sta EXIT
 		]);
-		expect(symbols.get("message")).toBe(0x0400n);
-		expect(symbols.get("start")).toBe(0x040en);
-		expect(symbols.get("loop")).toBe(0x0410n);
-		expect(symbols.get("end")).toBe(0x041cn);
+		expect(loc(symbols.get("message"))).toBe(0x0400n);
+		expect(loc(symbols.get("start"))).toBe(0x040en);
+		expect(loc(symbols.get("loop"))).toBe(0x0410n);
+		expect(loc(symbols.get("end"))).toBe(0x041cn);
 	});
 });
 
@@ -640,8 +649,8 @@ end:
 			0x8d, 0x00, 0x02,                                           // sta EXIT
 			0x48, 0x65, 0x6c, 0x6c, 0x6f, 0x20, 0x77, 0x6f, 0x72, 0x6c, 0x64, 0x21, 0x0a, 0x00, // "Hello world!\n\0"
 		]);
-		expect(r.symbols.get("start")).toBe(0x0400n);
-		expect(r.symbols.get("message")).toBe(0x0411n);
+		expect(loc(r.symbols.get("start"))).toBe(0x0400n);
+		expect(loc(r.symbols.get("message"))).toBe(0x0411n);
 	});
 });
 
@@ -685,7 +694,12 @@ describe("anonymous labels", () => {
 		expect(asm("N = { A1: -1, B: +2 }\n.byte <N::A1, N::B\n").bytes).toEqual([
 			0xff, 0x02,
 		]);
-		expect(asm("L := $1234, size: -1\n.byte <L\n").messages).toEqual([]);
+		// `size: -1` still parses as a keyed entry with a signed value - the
+		// (now live) size check rejecting the *value* proves the reference
+		// syntax never saw the `-`.
+		expect(asm("L := $1234, size: -1\n.byte <L\n").messages).toContain(
+			"`size:` takes a non-negative integer or `.null`",
+		);
 	});
 
 	test("out-of-range references say so", () => {
@@ -718,8 +732,8 @@ describe("local labels", () => {
 				"fill_buffer:\n\tbeq @eof\n@eof:\n\trts\n",
 		);
 		expect(messages).toEqual([]);
-		expect(symbols.get("read_word@eof")).toBe(0x2002n);
-		expect(symbols.get("fill_buffer@eof")).toBe(0x2005n);
+		expect(loc(symbols.get("read_word@eof"))).toBe(0x2002n);
+		expect(loc(symbols.get("fill_buffer@eof"))).toBe(0x2005n);
 		// Each branch reaches its own scope's `@eof`, one byte ahead.
 		expect(bytes).toEqual([0x90, 0x00, 0x60, 0xf0, 0x00, 0x60]);
 	});
@@ -729,8 +743,8 @@ describe("local labels", () => {
 			".org $2000\nfoo:\n\tjmp @fwd\n@back:\n\tnop\n@fwd:\n\tjmp @back\n",
 		);
 		expect(messages).toEqual([]);
-		expect(symbols.get("foo@back")).toBe(0x2003n);
-		expect(symbols.get("foo@fwd")).toBe(0x2004n);
+		expect(loc(symbols.get("foo@back"))).toBe(0x2003n);
+		expect(loc(symbols.get("foo@fwd"))).toBe(0x2004n);
 	});
 
 	test("a reference outside its scope is undefined, and reads as written", () => {
@@ -746,8 +760,8 @@ describe("local labels", () => {
 			".org $2000\n@start:\n\tjmp @start\nfoo:\n@start:\n\trts\n",
 		);
 		expect(messages).toEqual([]);
-		expect(symbols.get("@@start")).toBe(0x2000n);
-		expect(symbols.get("foo@start")).toBe(0x2003n);
+		expect(loc(symbols.get("@@start"))).toBe(0x2000n);
+		expect(loc(symbols.get("foo@start"))).toBe(0x2003n);
 	});
 
 	test("`.export name:` opens a scope", () => {
@@ -755,7 +769,7 @@ describe("local labels", () => {
 			".org $2000\n.export entry:\n@loop:\n\tjmp @loop\n",
 		);
 		expect(messages).toEqual([]);
-		expect(symbols.get("entry@loop")).toBe(0x2000n);
+		expect(loc(symbols.get("entry@loop"))).toBe(0x2000n);
 	});
 
 	test("a local cannot be exported", () => {
@@ -816,7 +830,7 @@ describe("macros", () => {
 				'.segment "OUTPUT"\n.org $0400\n.emit "CODE"\n.emit "RODATA"\n' +
 				'.segment "CODE"\nstart:\n\tmprint "hi"\n',
 		);
-		expect(symbols.get("start")).toBe(0x0400n);
+		expect(loc(symbols.get("start"))).toBe(0x0400n);
 		// CODE: lda #<msg (2 bytes) -> msg lands at $0402 in RODATA.
 		expect(bytes).toEqual([0xa9, 0x02, 0x68, 0x69, 0x00]);
 	});
@@ -882,7 +896,7 @@ describe("macros", () => {
 			".macro alloc .out name\nname: .res 1\n.endmacro\n.org $10\nalloc buffer\n.byte <buffer\n",
 		);
 		expect(messages).toEqual([]);
-		expect(symbols.get("buffer")).toBe(0x10n);
+		expect(loc(symbols.get("buffer"))).toBe(0x10n);
 		expect(bytes).toEqual([0x00, 0x10]);
 	});
 
@@ -1259,22 +1273,38 @@ describe("namespaced imports", () => {
 // Attribute semantics are deferred until the address-vs-number value split
 // lands, so the tail is checked for shape and discarded. These tests pin the
 // shape rules (which survive any future semantics) and the discarding itself.
-describe("placement attributes (parsed, then discarded)", () => {
-	test("a declared attribute is accepted and has no effect", () => {
+describe("placement attributes", () => {
+	test("`size:` becomes the address's size attribute", () => {
 		const { bytes, messages, symbols } = asm(
 			"BUF := $0600, size: 3\n.byte <BUF\n",
 		);
 		expect(messages).toEqual([]);
 		expect(bytes).toEqual([0x00]);
-		expect(symbols.get("BUF")).toBe(0x0600n);
+		const buf = symbols.get("BUF") as import("./value.ts").AddressValue;
+		expect(buf.base).toBe(0x0600n);
+		expect(buf.size).toBe(3n);
 	});
 
-	test("the value is never evaluated", () => {
-		// Nonsense a live `size:` would have rejected: a string, a negative, and
-		// a name that is never defined anywhere.
-		expect(asm('B := 1, size: "x"\n').messages).toEqual([]);
-		expect(asm("B := 1, size: -1\n").messages).toEqual([]);
-		expect(asm("B := 1, size: NEVER_DEFINED\n").messages).toEqual([]);
+	test("`size:` defaults to 1 and takes `.null` for unknown extent", () => {
+		const { symbols, messages } = asm(
+			"P := $0600\nCIOV := $E456, size: .null\n",
+		);
+		expect(messages).toEqual([]);
+		expect((symbols.get("P") as import("./value.ts").AddressValue).size).toBe(
+			1n,
+		);
+		expect(
+			(symbols.get("CIOV") as import("./value.ts").AddressValue).size,
+		).toBe(null);
+	});
+
+	test("a wrong-typed `size:` is an error", () => {
+		expect(asm('B := 1, size: "x"\n').messages).toContain(
+			"`size:` takes a non-negative integer or `.null`",
+		);
+		expect(asm("B := 1, size: -1\n").messages).toContain(
+			"`size:` takes a non-negative integer or `.null`",
+		);
 	});
 
 	test("only `:=` definitions may carry a tail", () => {
@@ -1701,7 +1731,7 @@ describe("conditional assembly (.if/.elseif/.else/.endif)", () => {
 			".org $0400\nentry: .if 1\n\tnop\n.endif\n.word entry\n",
 		);
 		expect(messages).toEqual([]);
-		expect(symbols.get("entry")).toBe(0x0400n);
+		expect(loc(symbols.get("entry"))).toBe(0x0400n);
 		expect(bytes).toEqual([0xea, 0x00, 0x04]);
 	});
 
@@ -2715,10 +2745,10 @@ describe("operand values", () => {
 		].join("\n");
 		const result = assemble(src, "t");
 		expect(result.diagnostics).toEqual([]);
-		expect(result.symbols.get("SAME")).toBe(1n);
-		expect(result.symbols.get("OTHER")).toBe(0n);
-		expect(result.symbols.get("SHAPE")).toBe(0n);
-		expect(result.symbols.get("REG")).toBe(1n);
+		expect(loc(result.symbols.get("SAME"))).toBe(1n);
+		expect(loc(result.symbols.get("OTHER"))).toBe(0n);
+		expect(loc(result.symbols.get("SHAPE"))).toBe(0n);
+		expect(loc(result.symbols.get("REG"))).toBe(1n);
 	});
 
 	test("different kinds compare unequal, never coerce, never error", () => {
@@ -2731,15 +2761,15 @@ describe("operand values", () => {
 		].join("\n");
 		const result = assemble(src, "t");
 		expect(result.diagnostics).toEqual([]);
-		expect(result.symbols.get("NUM_STR")).toBe(0n);
-		expect(result.symbols.get("PLAIN_OP")).toBe(0n);
-		expect(result.symbols.get("NE")).toBe(1n);
+		expect(loc(result.symbols.get("NUM_STR"))).toBe(0n);
+		expect(loc(result.symbols.get("PLAIN_OP"))).toBe(0n);
+		expect(loc(result.symbols.get("NE"))).toBe(1n);
 	});
 
 	test("string equality works", () => {
 		const result = assemble('OK = .segment() = "OUTPUT"\n\tnop\n', "t");
 		expect(result.diagnostics).toEqual([]);
-		expect(result.symbols.get("OK")).toBe(1n);
+		expect(loc(result.symbols.get("OK"))).toBe(1n);
 	});
 
 	test("predicates classify shapes and values", () => {
@@ -2774,7 +2804,7 @@ describe("operand values", () => {
 		].join("\n");
 		const result = assemble(src, "t");
 		expect(result.diagnostics).toEqual([]);
-		expect(result.symbols.get("V")).toBe(42n);
+		expect(loc(result.symbols.get("V"))).toBe(42n);
 
 		expect(asm("R = .operand_value(.x_operand())\n\tnop\n").messages).toContain(
 			"A register operand wraps no value",
@@ -2863,10 +2893,10 @@ describe("null", () => {
 		].join("\n");
 		const result = assemble(src, "t");
 		expect(result.diagnostics).toEqual([]);
-		expect(result.symbols.get("IS")).toBe(1n);
-		expect(result.symbols.get("ISNT")).toBe(0n);
-		expect(result.symbols.get("EQ")).toBe(1n);
-		expect(result.symbols.get("CROSS")).toBe(0n);
+		expect(loc(result.symbols.get("IS"))).toBe(1n);
+		expect(loc(result.symbols.get("ISNT"))).toBe(0n);
+		expect(loc(result.symbols.get("EQ"))).toBe(1n);
+		expect(loc(result.symbols.get("CROSS"))).toBe(0n);
 	});
 
 	test(".null is rejected as data, arithmetic, and operands", () => {
@@ -2883,7 +2913,7 @@ describe("null", () => {
 		const src = "CHECK = .is_null(LATER)\nLATER = .null\n\tnop\n";
 		const result = assemble(src, "t");
 		expect(result.diagnostics).toEqual([]);
-		expect(result.symbols.get("CHECK")).toBe(1n);
+		expect(loc(result.symbols.get("CHECK"))).toBe(1n);
 	});
 });
 
@@ -2898,8 +2928,8 @@ describe("default arguments", () => {
 		].join("\n");
 		const result = assemble(src, "t");
 		expect(result.diagnostics).toEqual([]);
-		expect(result.symbols.get("R1")).toBe(6n);
-		expect(result.symbols.get("R2")).toBe(30n);
+		expect(loc(result.symbols.get("R1"))).toBe(6n);
+		expect(loc(result.symbols.get("R2"))).toBe(30n);
 	});
 
 	test("a function default may reference earlier params and module symbols", () => {
@@ -2912,7 +2942,7 @@ describe("default arguments", () => {
 		].join("\n");
 		const result = assemble(src, "t");
 		expect(result.diagnostics).toEqual([]);
-		expect(result.symbols.get("RES")).toBe(101n);
+		expect(loc(result.symbols.get("RES"))).toBe(101n);
 	});
 
 	test("function arity reports a range", () => {
@@ -3347,7 +3377,7 @@ describe("lists", () => {
 
 	test("only lists index; a label plus bracket is not address arithmetic", () => {
 		const { messages } = asm(".org $0600\ntable:\n.byte table[3]\n");
-		expect(messages).toEqual(["Only lists can be indexed, not an integer"]);
+		expect(messages).toEqual(["Only lists can be indexed, not an address"]);
 	});
 
 	test("chains: nested lists, dict entries, list elements of dicts", () => {
@@ -4318,5 +4348,130 @@ describe(".scope macros", () => {
 		).toContain(
 			"`.macro` inside `.scope` must not be under `.if`/`.for`/`.repeat`",
 		);
+	});
+});
+
+describe("addresses from labels", () => {
+	const addrOf = (
+		symbols: Map<string, import("./value.ts").Value>,
+		name: string,
+	) => symbols.get(name) as import("./value.ts").AddressValue;
+
+	test("a positional label is an address sized by its run", () => {
+		const { symbols, messages } = asm(
+			".org $0600\ntable:\n.byte 1, 2, 3\nbuf:\n.res 2\nend:\n",
+		);
+		expect(messages).toEqual([]);
+		expect(addrOf(symbols, "table")).toEqual({
+			type: "address",
+			base: 0x600n,
+			size: 3n,
+			addrsize: null,
+		});
+		expect(addrOf(symbols, "buf").size).toBe(2n);
+		expect(addrOf(symbols, "end").size).toBe(0n);
+	});
+
+	test(".org cuts a run", () => {
+		const { symbols, messages } = asm(
+			".org $0600\na_:\n.byte 1\n.org $0700\n.byte 2, 3\n",
+		);
+		expect(messages).toEqual([]);
+		expect(addrOf(symbols, "a_").size).toBe(1n);
+	});
+
+	test("a segment switch cuts a run even when the segment resumes", () => {
+		const { symbols, messages } = asm(
+			'.segment "D"\nbuf:\n.res 4\n.segment "OUTPUT"\n.org $0600\n.emit "D"\n.segment "D"\n.byte 9\n',
+		);
+		expect(messages).toEqual([]);
+		expect(addrOf(symbols, "buf").size).toBe(4n);
+	});
+
+	test("same-statement aliases share a run; separate lines do not", () => {
+		const { symbols, messages } = asm(
+			".org $0600\na_: b_:\n.byte 1, 2\nc_:\nd_:\n.byte 3\n",
+		);
+		expect(messages).toEqual([]);
+		expect(addrOf(symbols, "a_").size).toBe(2n);
+		expect(addrOf(symbols, "b_").size).toBe(2n);
+		expect(addrOf(symbols, "c_").size).toBe(0n);
+		expect(addrOf(symbols, "d_").size).toBe(1n);
+	});
+
+	test("macro-internal labels do not cut the caller's run", () => {
+		const { symbols, messages } = asm(
+			".macro chunk\ninner:\n.byte 8, 9\n.endmacro\n" +
+				".org $0600\ntable:\n.byte 1\nchunk\n.byte 2\nafter:\n",
+		);
+		expect(messages).toEqual([]);
+		expect(addrOf(symbols, "table").size).toBe(4n);
+	});
+
+	test(":= constructs; re-labeling an address keeps its base", () => {
+		const { symbols, messages } = asm(
+			"P_ := $0600\nQ_ := P_, size: 4\nR_ := P_ + 2\n",
+		);
+		expect(messages).toEqual([]);
+		expect(addrOf(symbols, "P_")).toEqual({
+			type: "address",
+			base: 0x600n,
+			size: 1n,
+			addrsize: null,
+		});
+		expect(addrOf(symbols, "Q_").size).toBe(4n);
+		// `X + 2` is an interior pointer (size unknown); `:=` then defaults it.
+		expect(addrOf(symbols, "R_").base).toBe(0x602n);
+	});
+
+	test(":= range-checks at definition", () => {
+		expect(asm("P_ := $10000\n").messages).toEqual([
+			"Address out of range - the address space is $0000-$FFFF",
+		]);
+	});
+
+	test(":= rejects non-address values", () => {
+		expect(asm('P_ := "text"\n').messages).toEqual([
+			"`:=` defines an address - define a string with `=`",
+		]);
+	});
+
+	test("label arithmetic: distances and offsets", () => {
+		const { bytes, messages } = asm(
+			".org $0600\nstart:\n.byte 1, 2, 3\nfin:\n.byte fin - start, <(start + 2)\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([1, 2, 3, 3, 0x02]);
+	});
+
+	test("the fill idiom: literal minus `*` is a distance", () => {
+		const { bytes, messages } = asm(
+			".org $0600\n.byte 1\n.res $0604 - *\ndone:\n.byte <done\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([1, 0, 0, 0, 0x04]);
+	});
+
+	test("`*` compares against literals", () => {
+		const { bytes, messages } = asm(
+			".org $0600\n.if * > $7FFF\n.byte 1\n.else\n.byte 2\n.endif\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([2]);
+	});
+
+	test(".sizeof guards the unknown-size idiom", () => {
+		const { bytes, messages } = asm(
+			"CIOV := $E456, size: .null\nBUF := $0600, size: 8\n" +
+				".byte .sizeof(CIOV) = .null ? 1 : 0, .sizeof(BUF)\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([1, 8]);
+	});
+
+	test("a label traces as its location", () => {
+		const r = assemble('.org $0600\nhere:\n.dbgtrace "at", here\n\tnop\n', "t");
+		expect(r.diagnostics).toEqual([]);
+		expect(r.debugInfo.records[0]!.items).toEqual(["at", 0x600]);
 	});
 });

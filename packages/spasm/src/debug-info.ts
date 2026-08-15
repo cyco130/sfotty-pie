@@ -258,6 +258,9 @@ function foldDebugItem(expr: Expression, env: EvalEnv): DebugItem | undefined {
 		if (value === undefined) return 0; // unresolved; strict-reported
 		if (typeof value === "string") return value;
 		if (typeof value === "bigint") return constant(value);
+		if (typeof value === "object" && value.type === "address") {
+			return constant(value.base);
+		}
 		env.report(
 			Codes.DebugItemType,
 			"A debug item must be an integer or a string",

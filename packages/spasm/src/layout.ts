@@ -1,7 +1,7 @@
 import { Codes } from "./codes.ts";
 import type { Expression, MessageNote } from "./parser.ts";
 import type { SymbolKind } from "./symbols.ts";
-import type { Value } from "./value.ts";
+import type { AddressValue, Value } from "./value.ts";
 
 /**
  * A layout item, produced during collection. Byte runs and `.org` are concrete;
@@ -25,6 +25,9 @@ export type Item =
 			name: string;
 			symbolKind: SymbolKind;
 			span: readonly [number, number];
+			/** Statement identity: labels on one statement share it, so they
+			 * alias - and share an auto-size run. */
+			aliasGroup?: number;
 	  }
 	| {
 			kind: "res";
@@ -37,6 +40,12 @@ export type Item =
 			segment: string;
 			moduleId: string;
 			span: readonly [number, number];
+	  }
+	| {
+			/** A run boundary for automatic label sizing - pushed where the
+			 * text switches segments or a module ends, so a label's run never
+			 * silently continues across either. Renders to nothing. */
+			kind: "boundary";
 	  };
 
 /** A segment accumulates an ordered list of layout items during collection. */
@@ -51,7 +60,7 @@ export class Segment {
 export type DefineLabel = (
 	moduleId: string,
 	name: string,
-	value: bigint,
+	value: AddressValue,
 	kind: SymbolKind,
 	span: readonly [number, number],
 ) => void;
@@ -147,7 +156,20 @@ export function render(
 		let lc = baseLC;
 		let resIndex = 0;
 		const bytes: number[] = [];
+		// Labels define at the end of the walk so each can carry its
+		// *auto-run size*: the bytes from the label to the next boundary - a
+		// user-visible label (hygiene renames, marked by "@", don't cut a
+		// run; same-statement aliases share theirs), an `.org`, a segment
+		// switch or module end ("boundary" items), or the segment's end.
+		const pending: {
+			item: Extract<Item, { kind: "label" }>;
+			lc: bigint;
+			order: number;
+		}[] = [];
+		const cuts: { order: number; lc: bigint; aliasKey?: string }[] = [];
+		let order = 0;
 		for (const item of segment.items) {
+			order++;
 			switch (item.kind) {
 				case "bytes":
 					// An emplaced segment reserves address space but never reaches
@@ -164,10 +186,24 @@ export function render(
 					lc += BigInt(item.bytes.length);
 					break;
 				case "org":
+					cuts.push({ order, lc });
 					lc = item.addr;
 					break;
+				case "boundary":
+					cuts.push({ order, lc });
+					break;
 				case "label":
-					defineLabel(item.moduleId, item.name, lc, item.symbolKind, item.span);
+					pending.push({ item, lc, order });
+					if (!item.name.includes("@")) {
+						cuts.push({
+							order,
+							lc,
+							// Same-statement labels are aliases and share a run;
+							// the key lets an alias skip its siblings' cuts.
+							aliasKey:
+								item.moduleId + "\0" + (item.aliasGroup ?? item.span[0]),
+						});
+					}
 					break;
 				case "res": {
 					const value = evaluateAt(item.expression, item.moduleId, lc);
@@ -262,6 +298,26 @@ export function render(
 			}
 		}
 
+		for (const { item, lc: labelLc, order: labelOrder } of pending) {
+			// The first cut strictly after this label's item - skipping
+			// same-statement aliases, which share the run.
+			const key = item.moduleId + "\0" + (item.aliasGroup ?? item.span[0]);
+			const cut = cuts.find((c) => c.order > labelOrder && c.aliasKey !== key);
+			const end = cut ? cut.lc : lc;
+			const size = end >= labelLc ? end - labelLc : 0n;
+			defineLabel(
+				item.moduleId,
+				item.name,
+				{
+					type: "address",
+					base: ((labelLc % 0x10000n) + 0x10000n) % 0x10000n,
+					size,
+					addrsize: null,
+				},
+				item.symbolKind,
+				item.span,
+			);
+		}
 		onStack.delete(segment.name);
 		stackList.pop();
 		sizes.set(segment.name, BigInt(bytes.length));

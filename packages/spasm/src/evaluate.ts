@@ -156,7 +156,16 @@ export function evaluate(expr: Expression, env: EvalEnv): Value | undefined {
 			return value;
 		}
 		case "*":
-			return env.locationCounter;
+			// The location counter is a *place*: an unmarked, byte-sized
+			// address. (Internal callers thread `locationCounter` as a bigint;
+			// only the language-level `*` wraps it in the address type.)
+			if (env.locationCounter === undefined) return undefined;
+			return {
+				type: "address",
+				base: wrapBase(env.locationCounter, addressSpace(null)),
+				size: 1n,
+				addrsize: null,
+			};
 		case "segment-expression": {
 			if (!env.currentSegment) {
 				env.report(
@@ -1544,7 +1553,7 @@ function compareOrder(
  * unmarked) or another address (copy-with-overrides). Construction *asserts*
  * the unsigned range - only arithmetic wraps.
  */
-function constructAddress(
+export function constructAddress(
 	value: Value,
 	size: bigint | null | undefined,
 	addrsize: 1 | 2 | 3 | null | undefined,
@@ -1646,7 +1655,7 @@ function kindOfValue(
 }
 
 /** The kind with its article, for prose messages. */
-function aKind(value: Value): string {
+export function aKind(value: Value): string {
 	const kind = kindOfValue(value);
 	if (kind === "operand") return "an operand";
 	if (kind === "address") return "an address";
@@ -1833,6 +1842,11 @@ function infix(expr: InfixExpression, env: EvalEnv): Value | undefined {
 					size: null,
 					addrsize: lv.addrsize,
 				};
+			}
+			// An all-literal left side is untyped and adopts address-ness:
+			// `$2000 - *` is the classic fill-to-boundary distance.
+			if (typeof lv === "bigint" && allLiterals(expr.left)) {
+				return lv - (rv as AddressValue).base;
 			}
 			env.report(
 				Codes.AddressOperator,

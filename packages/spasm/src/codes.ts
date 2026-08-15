@@ -86,6 +86,7 @@ export const Codes = {
 	SizeofType: "SP2063",
 	AddrsizeType: "SP2064",
 	IntegerType: "SP2065",
+	LabelRequiresAddress: "SP2066",
 
 	// 3xxx - encoding, layout, and segments
 	UnknownMnemonic: "SP3001",

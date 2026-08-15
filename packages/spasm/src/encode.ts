@@ -280,17 +280,25 @@ function resolveMode(
 	}
 }
 
-/** Pick the zero-page mode if the value provably fits it, else absolute. */
+/** Pick the zero-page mode if the value provably fits it, else absolute. A
+ * marked address (`addrsize`) forces its encoding; unmarked resolves by
+ * range, like a plain integer. */
 function sized(
 	value: Value | undefined,
 	zp: Mode,
 	abs: Mode,
 	modes: Modes,
 ): Mode {
+	let scalar = value;
+	if (typeof value === "object" && value.type === "address") {
+		if (value.addrsize === 1 && modes[zp] !== undefined) return zp;
+		if (value.addrsize === 2) return abs;
+		scalar = value.base;
+	}
 	if (
-		typeof value === "bigint" &&
-		value >= 0n &&
-		value <= 0xffn &&
+		typeof scalar === "bigint" &&
+		scalar >= 0n &&
+		scalar <= 0xffn &&
 		modes[zp] !== undefined
 	) {
 		return zp;
@@ -309,6 +317,10 @@ function encodeOperand(
 	if (size === 0) return [];
 
 	if (value === undefined) return new Array<number>(size).fill(0); // unresolved
+	// An address lowers to its base here - the place is the operand.
+	if (typeof value === "object" && value.type === "address") {
+		value = value.base;
+	}
 	if (typeof value !== "bigint") {
 		const kind =
 			typeof value === "string"

@@ -83,8 +83,14 @@ describe("symbols and location counter", () => {
 		expect(evalSrc("foo")).toEqual({ value: undefined, reports: [] });
 	});
 
-	test("location counter `*`", () => {
-		expect(val("* + 2", { pc: 0x0400n })).toBe(0x0402n);
+	test("location counter `*` is an address", () => {
+		expect(val("* + 2", { pc: 0x0400n })).toEqual({
+			type: "address",
+			base: 0x0402n,
+			size: null,
+			addrsize: null,
+		});
+		expect(val(".integer(*)", { pc: 0x0400n })).toBe(0x0400n);
 	});
 });
 
@@ -356,9 +362,12 @@ describe("addresses", () => {
 		expect(evalSrc(".address(1) + .address(2)").reports[0]).toContain(
 			"Cannot add two addresses",
 		);
-		expect(evalSrc("5 - .address(1)").reports[0]).toContain(
-			"Cannot subtract an address from an integer",
-		);
+		// A literal left side adopts (`$2000 - *` is the fill idiom); only a
+		// *symbolic* integer minus an address is the error.
+		expect(val("5 - .address(1)")).toBe(4n);
+		expect(
+			evalSrc("N - .address(1)", { symbols: { N: 5n } }).reports[0],
+		).toContain("Cannot subtract an address from an integer");
 	});
 
 	test("< and > extract bytes as integers", () => {

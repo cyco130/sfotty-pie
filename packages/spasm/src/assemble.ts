@@ -6,7 +6,7 @@ import {
 	type PendingDebugRecord,
 } from "./debug-info.ts";
 import { encodeInstruction } from "./encode.ts";
-import { evaluate, type EvalEnv } from "./evaluate.ts";
+import { aKind, constructAddress, evaluate, type EvalEnv } from "./evaluate.ts";
 import { render, Segment } from "./layout.ts";
 import { loadModules, type Host, type LoadedModule } from "./loader.ts";
 import {
@@ -835,6 +835,7 @@ function collect(
 						scope?.renames.get(label.identifier.text) ?? label.identifier.text,
 					symbolKind: "label",
 					span: [label.identifier.start, label.identifier.end],
+					aliasGroup: statement.labels[0]!.identifier.start,
 				});
 			}
 
@@ -905,6 +906,11 @@ function collect(
 							file,
 						);
 						break;
+					}
+					// A textual segment switch ends any label's auto-size run in
+					// the segment being left, even if that segment continues later.
+					if (value !== current.name) {
+						current.items.push({ kind: "boundary" });
 					}
 					current = getSegment(value);
 					if (!firstSeen.has(value)) {
@@ -1802,9 +1808,45 @@ function defineAssignment(
 		return;
 	}
 
-	const value = evaluate(assignment.expression, env);
+	let value = evaluate(assignment.expression, env);
 	const kind = assignment.operatorToken.type === ":=" ? "label" : "constant";
 	checkAttributes(assignment, report, definitionModule);
+	if (assignment.operatorToken.type === ":=" && value !== undefined) {
+		// `X := base, size: n` is sugar for `X = .address(base, size: n)`:
+		// an integer constructs (size defaults to 1), an address re-labels
+		// with overrides. Anything else is a value and belongs to `=`.
+		if (
+			typeof value !== "bigint" &&
+			!(typeof value === "object" && value.type === "address")
+		) {
+			report(
+				Codes.LabelRequiresAddress,
+				`\`:=\` defines an address - define ${aKind(value)} with \`=\``,
+				getExpressionLocation(assignment.expression),
+				definitionModule,
+			);
+			value = undefined;
+		} else {
+			const size = evaluateSizeAttribute(
+				assignment,
+				env,
+				report,
+				definitionModule,
+			);
+			if (size === "error") value = undefined;
+			else {
+				value = constructAddress(
+					value,
+					size,
+					undefined,
+					"`:=`",
+					getExpressionLocation(assignment.expression),
+					env,
+					definitionModule,
+				);
+			}
+		}
+	}
 	const prior = scopes.defineLocal(definitionModule, text, value, kind, span);
 	if (prior) {
 		report(
@@ -1817,13 +1859,36 @@ function defineAssignment(
 	}
 }
 
-// The placement-attribute tail of a definition. Attribute *semantics* are
-// deferred until the address-vs-number value split lands, so the tail is
-// checked for shape and then discarded: the value expression is never
-// evaluated and nothing is stored. The shape rules are the ones that stay true
-// under any future semantics - only labels (`:=`) may carry a tail, `size` is
-// the only key, and a key may be given once - so source written today keeps
-// meaning what it means when attributes come back.
+/**
+ * Evaluate a `:=` definition's `size:` attribute (shape errors are
+ * `checkAttributes`' job): a non-negative integer, `.null` for unknown
+ * extent, `undefined` when absent (the constructor then defaults/inherits).
+ * Returns "error" when the value is wrong-typed, so the label defines as
+ * unresolved rather than with a lying size.
+ */
+function evaluateSizeAttribute(
+	assignment: Assignment,
+	env: EvalEnv,
+	report: Reporter,
+	file: string,
+): bigint | null | undefined | "error" {
+	const attribute = assignment.attributes.find((a) => a.key.text === "size");
+	if (!attribute) return undefined;
+	const value = evaluate(attribute.value, env);
+	if (value === undefined) return "error"; // unresolved; settles later
+	if (typeof value === "object" && value.type === "null") return null;
+	if (typeof value === "bigint" && value >= 0n) return value;
+	report(
+		Codes.AddressCtorType,
+		"`size:` takes a non-negative integer or `.null`",
+		getExpressionLocation(attribute.value),
+		file,
+	);
+	return "error";
+}
+
+// The placement-attribute tail of a definition: only labels (`:=`) may carry
+// a tail, `size` is the only key so far, and a key may be given once.
 function checkAttributes(
 	assignment: Assignment,
 	report: Reporter,
@@ -1951,16 +2016,22 @@ function collectContent(
 		case "org": {
 			const value = evaluate(content.expression, env);
 			if (value === undefined) return location; // keep; resolves later
-			if (typeof value !== "bigint") {
+			const addr =
+				typeof value === "bigint"
+					? value
+					: typeof value === "object" && value.type === "address"
+						? value.base
+						: undefined;
+			if (addr === undefined) {
 				env.report(
 					Codes.OrgRequiresNumber,
-					"`.org` requires a numeric address",
+					"`.org` requires an address",
 					getExpressionLocation(content.expression),
 				);
 				return location;
 			}
-			output.items.push({ kind: "org", addr: value });
-			return value;
+			output.items.push({ kind: "org", addr });
+			return addr;
 		}
 
 		case "byte":
@@ -2100,6 +2171,14 @@ function emitData(
 		value.entries.size === 0
 	) {
 		return; // the transparent empty: an empty list, zero bytes
+	}
+
+	// TODO(addresses A4): `.byte`/`.word` go integers-only and the address
+	// emitters (`.addr`/`.zpaddr`/`.rtsaddr`) take over; until then an
+	// address lowers to its base so label data keeps assembling.
+	if (typeof value === "object" && value.type === "address") {
+		emitScalar(value.base, env, output, size, span);
+		return;
 	}
 
 	if (typeof value === "object") {

@@ -16,6 +16,18 @@ function asm(src: string): {
 }
 
 describe(".dbgtrace", () => {
+	test(".peek/.dpeek take label addresses", () => {
+		const { messages, debug } = asm(
+			'.org $0600\nflag:\n.byte 0\n.dbgtrace "flag=", .peek(flag), .dpeek(flag + 1)\nrts\n',
+		);
+		expect(messages).toEqual([]);
+		expect(debug.records[0]!.items).toEqual([
+			"flag=",
+			["peek", 0x600],
+			["dpeek", 0x601],
+		]);
+	});
+
 	test("binds to the location counter and emits no bytes", () => {
 		const { bytes, messages, debug } = asm(
 			'.org $0600\nlda #1\n.dbgtrace "here"\nrts\n',

@@ -282,10 +282,14 @@ function foldDebugExpr(expr: Expression, env: EvalEnv): DebugExpr {
 	if (!containsRuntime(expr)) {
 		const value = evaluate(expr, env);
 		if (value === undefined) return 0; // unresolved; strict-reported
+		// An address lowers to its base: `.peek(label)` reads the place.
+		if (typeof value === "object" && value.type === "address") {
+			return constant(value.base);
+		}
 		if (typeof value !== "bigint") {
 			env.report(
 				Codes.ExpectedNumber,
-				"Expected a number in a debug expression",
+				"Expected an integer in a debug expression",
 				getExpressionLocation(expr),
 				getExpressionOrigin(expr),
 			);

@@ -136,10 +136,13 @@ function rejectInForBodies(
 }
 
 /**
- * Report the directives a `.scope` body may not contain. Runs before macro
- * expansion (macro bodies can't contain these either - `checkBody` - so
- * expansion never introduces one into a scope body); macro bodies are walked
- * here too, so a `.scope` written inside one is checked at its definition.
+ * Report the directives a `.scope` body may not contain: `.import` and
+ * `.export` always (a scope is not a module boundary), `.macro` only when
+ * the scope sits under `.if`/`.for`/`.repeat` (a macro is static; a
+ * conditional or repeated definition site is meaningless). Runs before macro
+ * expansion, while `.macro` statements are still in the stream; scopes
+ * written inside macro *bodies* are covered by `checkBody`'s blanket ban on
+ * these directives there.
  */
 function rejectInScopeBodies(
 	modules: readonly LoadedModule[],
@@ -149,6 +152,7 @@ function rejectInScopeBodies(
 		const walk = (
 			statements: readonly Statement[],
 			insideScope: boolean,
+			underControl: boolean,
 		): void => {
 			for (const statement of statements) {
 				const content = statement.content;
@@ -159,13 +163,15 @@ function rejectInScopeBodies(
 							? content.importToken
 							: content.type === "export"
 								? content.exportToken
-								: content.type === "macro"
+								: content.type === "macro" && underControl
 									? content.macroToken
 									: undefined;
 					if (keyword) {
 						report(
 							Codes.DirectiveInScope,
-							`\`.${content.type}\` is not allowed inside \`.scope\``,
+							content.type === "macro"
+								? "`.macro` inside `.scope` must not be under `.if`/`.for`/`.repeat`"
+								: `\`.${content.type}\` is not allowed inside \`.scope\``,
 							[keyword.start, keyword.end],
 							keyword.origin ?? module.id,
 						);
@@ -173,22 +179,23 @@ function rejectInScopeBodies(
 					}
 				}
 				if (content.type === "if-block") {
-					for (const arm of content.arms) walk(arm.body, insideScope);
+					for (const arm of content.arms) walk(arm.body, insideScope, true);
 				}
 				if (content.type === "for-block" || content.type === "repeat-block") {
-					walk(content.body, insideScope);
+					walk(content.body, insideScope, true);
 				}
-				if (content.type === "macro") walk(content.body, insideScope);
-				if (content.type === "scope-block") walk(content.body, true);
+				if (content.type === "scope-block") {
+					walk(content.body, true, underControl);
+				}
 				if (
 					content.type === "export" &&
 					content.content?.type === "scope-block"
 				) {
-					walk(content.content.body, true);
+					walk(content.content.body, true, underControl);
 				}
 			}
 		};
-		walk(module.statements, false);
+		walk(module.statements, false, false);
 	}
 }
 
@@ -333,6 +340,12 @@ function assembleModules(
 	// `.scope` body restrictions are checked pre-expansion, while `.macro`
 	// statements are still in the stream.
 	rejectInScopeBodies(loaded, expandReport);
+	// Qualify written `.scope`s (static, run-once): members rename to their
+	// dict-entry table spelling *before* expansion, so scope-body macros
+	// collect with final names and spliced macro bodies land in
+	// already-qualified scopes (no capture of the calling scope's members).
+	const scopeCounter = { n: 0 };
+	scopeScopes(loaded, expandReport, scopeCounter);
 	const macroNav: MacroNav = {
 		definitions: new Map(),
 		references: new Map(),
@@ -347,9 +360,9 @@ function assembleModules(
 	// iteration, and `.res` re-evaluates at render, where the iteration
 	// scope is gone.
 	rejectInForBodies(modules, expandReport);
-	// Qualify `.scope` members (static, run-once): members rename to their
-	// dict-entry table spelling, so collection below sees final names.
-	scopeScopes(modules, expandReport);
+	// Second scope-qualification run: reaches the scopes macro expansion
+	// spliced in (already-qualified blocks are skipped).
+	scopeScopes(modules, expandReport, scopeCounter);
 
 	const scopes = new Scopes(modules);
 	let output: number[] = [];

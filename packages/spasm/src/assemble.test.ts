@@ -4166,13 +4166,10 @@ describe(".scope", () => {
 		]);
 	});
 
-	test("static directives are rejected in scope bodies", () => {
+	test("module directives are rejected in scope bodies", () => {
 		expect(asm('.scope S_\n.import "m"\n.endscope\n').messages).toEqual([
 			"`.import` is not allowed inside `.scope`",
 		]);
-		expect(
-			asm(".scope S_\n.macro m_\nnop\n.endmacro\n.endscope\n").messages,
-		).toEqual(["`.macro` is not allowed inside `.scope`"]);
 		expect(asm(".scope S_\n.export A_ = 1\n.endscope\n").messages).toEqual([
 			"`.export` is not allowed inside `.scope`",
 		]);
@@ -4217,5 +4214,109 @@ describe(".scope", () => {
 		);
 		expect(messages).toEqual([]);
 		expect(bytes).toEqual([0xd0, 0xfe, 0x4c, 0x00, 0x06]);
+	});
+});
+
+describe(".scope macros", () => {
+	test("a scope macro is callable unqualified inside, qualified outside", () => {
+		const { bytes, messages } = asm(
+			".scope S_\n.macro put v\n.byte v\n.endmacro\nput 5\n.endscope\nS_::put 7\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([5, 7]);
+	});
+
+	test("a scope macro shadows a module macro inside its scope", () => {
+		const { bytes, messages } = asm(
+			".macro put\n.byte 1\n.endmacro\n" +
+				".scope S_\n.macro put\n.byte 2\n.endmacro\nput\n.endscope\n" +
+				"put\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([2, 1]);
+	});
+
+	test("a scope macro's free names resolve in its defining scope", () => {
+		const { bytes, messages } = asm(
+			"base = 1\n" +
+				".scope S_\nbase = 40\n.macro put v\n.byte base + v\n.endmacro\n.endscope\n" +
+				"S_::put 2\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([42]);
+	});
+
+	test("a macro never sees the calling scope's members", () => {
+		const { bytes, messages } = asm(
+			"base = 1\n.macro put\n.byte base\n.endmacro\n" +
+				".scope S_\nbase = 9\nput\n.endscope\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([1]);
+	});
+
+	test("nested scope macros resolve by full path and lexically", () => {
+		const { bytes, messages } = asm(
+			".scope Outer\n.scope Inner\n.macro put v\n.byte v\n.endmacro\n.endscope\n" +
+				"Inner::put 3\n.endscope\n" +
+				"Outer::Inner::put 4\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([3, 4]);
+	});
+
+	test("an anonymous scope's macros are callable inside, invisible outside", () => {
+		const good = asm(
+			".scope\n.macro put v\n.byte v\n.endmacro\nput 6\n.endscope\n",
+		);
+		expect(good.messages).toEqual([]);
+		expect(good.bytes).toEqual([6]);
+		expect(
+			asm(".scope\n.macro put\nnop\n.endmacro\n.endscope\nput\n").messages,
+		).not.toEqual([]);
+	});
+
+	test("macros travel with .export .scope across modules", async () => {
+		const host = memHost({
+			main:
+				'lib = .import "lib"\nlib::Command::open 5\n' +
+				".byte lib::Command::OPEN\n",
+			lib:
+				".export .scope Command\nOPEN = $03\n" +
+				".macro open ch\n.byte ch, OPEN\n.endmacro\n.endscope\n",
+		});
+		const r = await assemble("main", host);
+		expect(r.diagnostics.map((d) => d.message)).toEqual([]);
+		expect([...r.output]).toEqual([5, 3, 3]);
+	});
+
+	test("scope macros reach splat importers of an exported scope", async () => {
+		const host = memHost({
+			main: '.import "lib"\nCommand::open 9\n',
+			lib: ".export .scope Command\n.macro open ch\n.byte ch\n.endmacro\n.endscope\n",
+		});
+		const r = await assemble("main", host);
+		expect(r.diagnostics.map((d) => d.message)).toEqual([]);
+		expect([...r.output]).toEqual([9]);
+	});
+
+	test("an unexported scope's macros stay hidden behind a binding", async () => {
+		const host = memHost({
+			main: 'lib = .import "lib"\nlib::Command::open 5\n',
+			lib: ".scope Command\n.macro open ch\n.byte ch\n.endmacro\n.endscope\n",
+		});
+		const r = await assemble("main", host);
+		expect(r.diagnostics.map((d) => d.message)).toContain(
+			'Unknown macro "lib::Command::open"',
+		);
+	});
+
+	test(".macro in a scope under control flow is rejected", () => {
+		expect(
+			asm(".scope S_\n.if 1\n.macro m_\nnop\n.endmacro\n.endif\n.endscope\n")
+				.messages,
+		).toContain(
+			"`.macro` inside `.scope` must not be under `.if`/`.for`/`.repeat`",
+		);
 	});
 });

@@ -1931,6 +1931,12 @@ export interface ScopeBlock {
 	nameToken?: Token<"identifier"> | undefined;
 	body: Statement[];
 	endscopeToken: Token<"endscope">;
+	/** The scope's final qualified name, stamped by the scope-scoping pass
+	 * (the name for named scopes, an unspellable gensym for anonymous ones).
+	 * Doubles as the "already qualified" marker: the pass runs twice - before
+	 * expansion for written scopes, after it for macro-spliced clones - and
+	 * skips stamped blocks. */
+	scopeName?: string;
 }
 
 /**

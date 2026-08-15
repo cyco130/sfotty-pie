@@ -51,9 +51,32 @@ export function macroKey(moduleId: string, name: string): string {
 
 const MAX_DEPTH = 64;
 
+/** A collected macro with its lexical scope context. `chain` lists the
+ * enclosing `.scope` names innermost-first (empty at module level);
+ * `memberSubst` maps the enclosing scopes' member names, as written, to
+ * their qualified spellings (innermost wins) - expansion applies it to the
+ * body's free names so they resolve in the *defining* scope wherever the
+ * expansion lands. */
+interface ScopedMacro {
+	macro: Macro;
+	chain: readonly string[];
+	memberSubst: ReadonlyMap<string, string>;
+}
+
 interface ModuleMacros {
-	own: Map<string, Macro>;
+	/** Keyed by scope-qualified name: `open` at module level,
+	 * `Command\0open` inside `.scope Command`. */
+	own: Map<string, ScopedMacro>;
 	exported: ReadonlySet<string>;
+}
+
+/** What a macro lookup answers: the macro, where it was defined, and its
+ * own-map `key` there (for navigation records). */
+interface FoundMacro {
+	macro: Macro;
+	definingId: string;
+	key: string;
+	scoped: ScopedMacro;
 }
 
 /**
@@ -111,94 +134,146 @@ export function expandModules(
 					.map((i) => [i.binding!, i.id]),
 			),
 		);
-		const own = new Map<string, Macro>();
+		const own = new Map<string, ScopedMacro>();
 		const exported = new Set<string>();
-		const rest: Statement[] = [];
-		for (const statement of module.statements) {
-			const content = statement.content;
-			let macro: Macro | undefined;
-			let isExported = false;
-			if (content?.type === "macro") {
-				macro = content;
-			} else if (
-				content?.type === "export" &&
-				content.content?.type === "macro"
-			) {
-				macro = content.content;
-				isExported = true;
-			}
-			if (!macro) {
-				rest.push(statement);
-				continue;
-			}
-			const name = macro.nameToken.text;
-			const prior = own.get(name);
-			if (prior) {
-				report(
-					Codes.MacroAlreadyDefined,
-					`Macro "${name}" is already defined`,
-					tokenSpan(macro.nameToken),
-					module.id,
-					{
-						notes: [
-							{
-								message: "First defined here",
-								start: prior.nameToken.start,
-								end: prior.nameToken.end,
-								file: module.id,
-							},
-						],
-					},
-				);
-			} else {
-				own.set(name, macro);
-				if (isExported) exported.add(name);
-				checkBody(macro, report, module.id);
-				checkDefaults(macro, report, module.id);
-				if (nav) {
-					const key = macroKey(module.id, name);
-					nav.definitions.set(key, {
-						file: module.id,
-						start: macro.nameToken.start,
-						end: macro.nameToken.end,
-						kind: "macro",
-						value: undefined,
-					});
-					for (const param of macro.params) {
-						nav.definitions.set(key + SEP + param.nameToken.text, {
+		// The scope-scoping pass already qualified written scopes, so a
+		// scope's members (and its `scopeName`) are final here. The walk
+		// descends into scope bodies - the only nesting `.macro` may live in
+		// (`rejectInScopeBodies` bans it under `.if`/`.for`/`.repeat`) -
+		// collecting under scope-qualified keys and stripping as it goes.
+		const collectFrom = (
+			statements: readonly Statement[],
+			chain: readonly string[],
+			memberSubst: ReadonlyMap<string, string>,
+			inExportedScope: boolean,
+		): Statement[] => {
+			const rest: Statement[] = [];
+			for (const statement of statements) {
+				const content = statement.content;
+				let macro: Macro | undefined;
+				let isExported = inExportedScope;
+				if (content?.type === "macro") {
+					macro = content;
+				} else if (
+					content?.type === "export" &&
+					content.content?.type === "macro"
+				) {
+					macro = content.content;
+					isExported = true;
+				}
+				if (!macro) {
+					const block =
+						content?.type === "scope-block"
+							? content
+							: content?.type === "export" &&
+								  content.content?.type === "scope-block"
+								? content.content
+								: undefined;
+					if (block?.scopeName !== undefined) {
+						const subst = new Map(scopeMemberSubst(block));
+						for (const [plain, qualified] of memberSubst) {
+							if (!subst.has(plain)) subst.set(plain, qualified);
+						}
+						block.body = collectFrom(
+							block.body,
+							[block.scopeName, ...chain],
+							subst,
+							inExportedScope || content?.type === "export",
+						);
+					}
+					rest.push(statement);
+					continue;
+				}
+				const name = macro.nameToken.text;
+				const key = chain[0] ? chain[0] + SEP + name : name;
+				const prior = own.get(key);
+				if (prior) {
+					report(
+						Codes.MacroAlreadyDefined,
+						`Macro "${name}" is already defined`,
+						tokenSpan(macro.nameToken),
+						module.id,
+						{
+							notes: [
+								{
+									message: "First defined here",
+									start: prior.macro.nameToken.start,
+									end: prior.macro.nameToken.end,
+									file: module.id,
+								},
+							],
+						},
+					);
+				} else {
+					own.set(key, { macro, chain, memberSubst });
+					if (isExported) exported.add(key);
+					checkBody(macro, report, module.id);
+					checkDefaults(macro, report, module.id);
+					if (nav) {
+						const navKey = macroKey(module.id, key);
+						nav.definitions.set(navKey, {
 							file: module.id,
-							start: param.nameToken.start,
-							end: param.nameToken.end,
-							kind: "parameter",
+							start: macro.nameToken.start,
+							end: macro.nameToken.end,
+							kind: "macro",
 							value: undefined,
 						});
+						for (const param of macro.params) {
+							nav.definitions.set(navKey + SEP + param.nameToken.text, {
+								file: module.id,
+								start: param.nameToken.start,
+								end: param.nameToken.end,
+								kind: "parameter",
+								value: undefined,
+							});
+						}
+						// Param uses record statically from the body, so tooling
+						// (rename, unused detection) works for uncalled macros too
+						// - expansion doesn't need to happen for uses to be known.
+						recordParamUses(macro, (token) =>
+							recordRef(module.id, token, navKey + SEP + token.text),
+						);
 					}
-					// Param uses record statically from the body, so tooling
-					// (rename, unused detection) works for uncalled macros too
-					// - expansion doesn't need to happen for uses to be known.
-					recordParamUses(macro, (token) =>
-						recordRef(module.id, token, key + SEP + token.text),
-					);
 				}
 			}
-		}
+			return rest;
+		};
+		stripped.set(
+			module.id,
+			collectFrom(module.statements, [], new Map(), false),
+		);
 		macros.set(module.id, { own, exported });
-		stripped.set(module.id, rest);
 		nav?.exports.set(module.id, exported);
 	}
 
-	// Lexical lookup: own macros, then the splat imports' exported ones (first
-	// import wins, mirroring symbol resolution).
+	const found = (
+		definingId: string,
+		key: string,
+		scoped: ScopedMacro,
+	): FoundMacro => ({ macro: scoped.macro, definingId, key, scoped });
+
+	// Lexical lookup: the enclosing scopes' macros innermost-first, then the
+	// module's own, then the splat imports' exported ones (first import wins,
+	// mirroring symbol resolution).
 	const lookup = (
 		fromId: string,
 		name: string,
-	): { macro: Macro; definingId: string } | undefined => {
-		const own = macros.get(fromId)?.own.get(name);
-		if (own) return { macro: own, definingId: fromId };
+		chain: readonly string[],
+	): FoundMacro | undefined => {
+		const mod = macros.get(fromId);
+		if (mod) {
+			for (const scopeName of chain) {
+				const key = scopeName + SEP + name;
+				const hit = mod.own.get(key);
+				if (hit) return found(fromId, key, hit);
+			}
+			const hit = mod.own.get(name);
+			if (hit) return found(fromId, name, hit);
+		}
 		for (const importId of splats.get(fromId) ?? []) {
 			const theirs = macros.get(importId);
 			if (theirs?.exported.has(name)) {
-				return { macro: theirs.own.get(name)!, definingId: importId };
+				return found(importId, name, theirs.own.get(name)!);
 			}
 		}
 		return undefined;
@@ -234,25 +309,49 @@ export function expandModules(
 		return undefined;
 	};
 
-	// A namespaced call `ns::…::name args`: the root (and every further
-	// segment but the last) walks the namespace tree - bindings and
-	// re-exported bindings - and the last segment must be an exported macro
-	// of the module the walk lands in.
+	// A namespaced call `ns::…::name args`. Two readings, tried in order:
+	// the whole path as a `.scope` macro of the calling module (lexically
+	// prefixed, so a sibling scope's macro resolves from inside a scope);
+	// then namespace hops - bindings and re-exported bindings - where at
+	// each module the walk lands in, the remaining segments name an exported
+	// macro (scope segments joined into the key: `lib::Command::open`).
 	const lookupPath = (
 		fromId: string,
 		call: Extract<StatementContent, { type: "instruction" }>,
-	): { macro: Macro; definingId: string } | undefined => {
-		const path = call.memberTokens!;
-		let current = namespaceTarget(fromId, call.mnemonic.text, false);
-		if (current === undefined) return undefined;
-		for (let i = 0; i < path.length - 1; i++) {
-			current = namespaceTarget(current, path[i]!.text, true);
-			if (current === undefined) return undefined;
+		chain: readonly string[],
+	): FoundMacro | undefined => {
+		const segments = [
+			call.mnemonic.text,
+			...call.memberTokens!.map((t) => t.text),
+		];
+		const joined = segments.join(SEP);
+		const mod = macros.get(fromId);
+		if (mod) {
+			for (const prefix of [...chain.map((c) => c + SEP), ""]) {
+				const hit = mod.own.get(prefix + joined);
+				if (hit) return found(fromId, prefix + joined, hit);
+			}
 		}
-		const name = path[path.length - 1]!.text;
-		const theirs = macros.get(current);
-		if (theirs?.exported.has(name)) {
-			return { macro: theirs.own.get(name)!, definingId: current };
+		// An exported scope of a splat import: `Command::open` resolves for
+		// `.import "lib"` the way `Command::OPEN` does on the symbol side.
+		for (const importId of splats.get(fromId) ?? []) {
+			if (symbolExports.get(importId)?.has(segments[0]!)) {
+				const theirs = macros.get(importId);
+				if (theirs?.exported.has(joined)) {
+					return found(importId, joined, theirs.own.get(joined)!);
+				}
+			}
+		}
+		let current = namespaceTarget(fromId, segments[0]!, false);
+		let index = 1;
+		while (current !== undefined && index < segments.length) {
+			const theirs = macros.get(current);
+			const key = segments.slice(index).join(SEP);
+			if (theirs?.exported.has(key)) {
+				return found(current, key, theirs.own.get(key)!);
+			}
+			current = namespaceTarget(current, segments[index]!, true);
+			index++;
 		}
 		return undefined;
 	};
@@ -261,10 +360,10 @@ export function expandModules(
 	// signature is known here, so forwarding (passing a param on to a nested
 	// call's `.out` position) is recognized per argument position.
 	for (const module of modules) {
-		for (const macro of macros.get(module.id)!.own.values()) {
+		for (const scoped of macros.get(module.id)!.own.values()) {
 			validateParams(
-				macro,
-				(name) => lookup(module.id, name)?.macro,
+				scoped.macro,
+				(name) => lookup(module.id, name, scoped.chain)?.macro,
 				report,
 				module.id,
 			);
@@ -278,16 +377,19 @@ export function expandModules(
 	// double-counts.
 	if (nav) {
 		for (const module of modules) {
-			const record = (statements: readonly Statement[]): void => {
+			const record = (
+				statements: readonly Statement[],
+				chain: readonly string[],
+			): void => {
 				for (const statement of statements) {
 					const content = statement.content;
 					if (content?.type === "if-block") {
-						for (const arm of content.arms) record(arm.body);
+						for (const arm of content.arms) record(arm.body, chain);
 					}
 					if (content?.type !== "instruction") continue;
 					if (content.memberTokens?.length) {
-						const found = lookupPath(module.id, content);
-						if (!found) continue;
+						const hit = lookupPath(module.id, content, chain);
+						if (!hit) continue;
 						recordRef(
 							module.id,
 							content.mnemonic,
@@ -296,22 +398,22 @@ export function expandModules(
 						recordRef(
 							module.id,
 							content.memberTokens.at(-1)!,
-							macroKey(found.definingId, found.macro.nameToken.text),
+							macroKey(hit.definingId, hit.key),
 						);
 					} else {
-						const found = lookup(module.id, content.mnemonic.text);
-						if (!found) continue;
+						const hit = lookup(module.id, content.mnemonic.text, chain);
+						if (!hit) continue;
 						recordRef(
 							module.id,
 							content.mnemonic,
-							macroKey(found.definingId, content.mnemonic.text),
+							macroKey(hit.definingId, hit.key),
 						);
-						recordKeywordRefs(content, found, module.id, recordRef);
+						recordKeywordRefs(content, hit, module.id, recordRef);
 					}
 				}
 			};
-			for (const macro of macros.get(module.id)!.own.values()) {
-				record(macro.body);
+			for (const scoped of macros.get(module.id)!.own.values()) {
+				record(scoped.macro.body, scoped.chain);
 			}
 		}
 	}
@@ -322,10 +424,13 @@ export function expandModules(
 	// `scopeId` is the module whose macros are lexically in scope: the module
 	// being expanded for its top-level statements, the *defining* module for a
 	// body (so a body's own macro calls resolve where the macro was written).
+	// `chain` is the enclosing `.scope` stack the same way: the statements'
+	// enclosing scopes at top level, the defining macro's for a body.
 	const expand = (
 		statements: Statement[],
 		scopeId: string,
 		depth: number,
+		chain: readonly string[],
 	): Statement[] => {
 		if (depth > MAX_DEPTH) {
 			const first = statements[0];
@@ -345,7 +450,7 @@ export function expandModules(
 			const content = statement.content;
 			if (content?.type === "instruction" && content.memberTokens?.length) {
 				// A path is necessarily a macro call - no opcode has `::`.
-				const found = lookupPath(scopeId, content);
+				const found = lookupPath(scopeId, content, chain);
 				if (!found) {
 					report(
 						Codes.UnknownMacro,
@@ -358,7 +463,8 @@ export function expandModules(
 					continue;
 				}
 				expanded.add(found.macro);
-				// The root is the namespace binding, the segment the macro.
+				// The root is the namespace binding (or scope), the last
+				// segment the macro.
 				recordRef(
 					scopeId,
 					content.mnemonic,
@@ -366,8 +472,8 @@ export function expandModules(
 				);
 				recordRef(
 					scopeId,
-					content.memberTokens[0]!,
-					macroKey(found.definingId, found.macro.nameToken.text),
+					content.memberTokens.at(-1)!,
+					macroKey(found.definingId, found.key),
 				);
 				const args = callArgs(
 					content,
@@ -380,6 +486,7 @@ export function expandModules(
 					const body = expandCall(
 						found.macro,
 						found.definingId,
+						found.scoped.memberSubst,
 						args,
 						() => ++counter,
 						report,
@@ -395,7 +502,9 @@ export function expandModules(
 					attachTrail(body, statement, found.macro, content.mnemonic, scopeId, {
 						end: content.memberTokens.at(-1)!.end,
 					});
-					out.push(...expand(body, found.definingId, depth + 1));
+					out.push(
+						...expand(body, found.definingId, depth + 1, found.scoped.chain),
+					);
 				}
 				continue;
 			}
@@ -409,7 +518,7 @@ export function expandModules(
 						...content,
 						arms: content.arms.map((arm) => ({
 							...arm,
-							body: expand(arm.body, scopeId, depth),
+							body: expand(arm.body, scopeId, depth, chain),
 						})),
 					},
 				});
@@ -420,20 +529,49 @@ export function expandModules(
 				content?.type === "repeat-block" ||
 				content?.type === "scope-block"
 			) {
+				// A written scope pushes its (final) name onto the lexical
+				// chain; a macro-spliced clone has no name yet - it can only
+				// call macros from outside itself, so the chain carries over.
+				const inner =
+					content.type === "scope-block" && content.scopeName !== undefined
+						? [content.scopeName, ...chain]
+						: chain;
 				out.push({
 					...statement,
-					content: { ...content, body: expand(content.body, scopeId, depth) },
+					content: {
+						...content,
+						body: expand(content.body, scopeId, depth, inner),
+					},
+				});
+				continue;
+			}
+			if (
+				content?.type === "export" &&
+				content.content?.type === "scope-block"
+			) {
+				const block = content.content;
+				const inner =
+					block.scopeName !== undefined ? [block.scopeName, ...chain] : chain;
+				out.push({
+					...statement,
+					content: {
+						...content,
+						content: {
+							...block,
+							body: expand(block.body, scopeId, depth, inner),
+						},
+					},
 				});
 				continue;
 			}
 			if (content?.type === "instruction") {
-				const found = lookup(scopeId, content.mnemonic.text);
+				const found = lookup(scopeId, content.mnemonic.text, chain);
 				if (found) {
 					expanded.add(found.macro);
 					recordRef(
 						scopeId,
 						content.mnemonic,
-						macroKey(found.definingId, content.mnemonic.text),
+						macroKey(found.definingId, found.key),
 					);
 					recordKeywordRefs(content, found, scopeId, recordRef);
 					const args = callArgs(
@@ -447,6 +585,7 @@ export function expandModules(
 						const body = expandCall(
 							found.macro,
 							found.definingId,
+							found.scoped.memberSubst,
 							args,
 							() => ++counter,
 							report,
@@ -467,7 +606,9 @@ export function expandModules(
 							content.mnemonic,
 							scopeId,
 						);
-						out.push(...expand(body, found.definingId, depth + 1));
+						out.push(
+							...expand(body, found.definingId, depth + 1, found.scoped.chain),
+						);
 					}
 					continue;
 				}
@@ -479,7 +620,7 @@ export function expandModules(
 
 	const result = modules.map((module) => ({
 		...module,
-		statements: expand(stripped.get(module.id)!, module.id, 0),
+		statements: expand(stripped.get(module.id)!, module.id, 0, []),
 	}));
 
 	// Definition-site check for macros that were never expanded: every free name
@@ -490,8 +631,8 @@ export function expandModules(
 	for (const module of result) {
 		const own = macros.get(module.id)!.own;
 		let visible: Set<string> | undefined; // built lazily; rarely needed
-		for (const macro of own.values()) {
-			if (expanded.has(macro)) continue;
+		for (const scoped of own.values()) {
+			if (expanded.has(scoped.macro)) continue;
 			if (!visible) {
 				visible = definedNames(module.statements);
 				for (const record of module.imports) {
@@ -502,10 +643,14 @@ export function expandModules(
 					}
 				}
 			}
+			// The defining scopes' members are visible to the body as written.
+			const scopeVisible = scoped.memberSubst.size
+				? new Set([...visible, ...scoped.memberSubst.keys()])
+				: visible;
 			validateBody(
-				macro,
-				visible,
-				(name) => lookup(module.id, name) !== undefined,
+				scoped.macro,
+				scopeVisible,
+				(name) => lookup(module.id, name, scoped.chain) !== undefined,
 				report,
 				module.id,
 			);
@@ -955,6 +1100,7 @@ function attachTrail(
 function expandCall(
 	macro: Macro,
 	definingId: string,
+	memberSubst: ReadonlyMap<string, string>,
 	args: Operand[],
 	gensym: () => number,
 	report: Reporter,
@@ -967,6 +1113,15 @@ function expandCall(
 	for (const name of localNames(macro.body)) {
 		if (!subst.has(name)) {
 			subst.set(name, { kind: "rename", name: name + suffix });
+		}
+	}
+	// A macro defined inside a `.scope`: free names that match the defining
+	// scopes' members qualify to their table spellings, so the body resolves
+	// in its defining scope wherever the expansion lands. Params and body
+	// locals shadow members, like any inner binding.
+	for (const [plain, qualified] of memberSubst) {
+		if (!subst.has(plain)) {
+			subst.set(plain, { kind: "rename", name: qualified });
 		}
 	}
 
@@ -1019,6 +1174,25 @@ function localNames(body: Statement[]): Set<string> {
 	};
 	walk(body, false);
 	return names;
+}
+
+// A qualified scope's members, as written -> as qualified. The plain
+// spelling is the qualified one minus the scope-name prefix; hygiene-renamed
+// definitions (local labels, arm/iteration locals) are unspellable and
+// excluded.
+function scopeMemberSubst(block: {
+	scopeName?: string | undefined;
+	body: Statement[];
+}): Map<string, string> {
+	const subst = new Map<string, string>();
+	const prefix = block.scopeName! + SEP;
+	for (const qualified of directNames(block.body)) {
+		if (!qualified.startsWith(prefix)) continue;
+		const plain = qualified.slice(prefix.length);
+		if (plain.includes("@") || plain.includes(SEP)) continue;
+		subst.set(plain, qualified);
+	}
+	return subst;
 }
 
 // Names defined directly by these statements - labels, assignments, and
@@ -2191,26 +2365,30 @@ function scopeStatements(
  * with the definitions, so siblings keep reaching each other unqualified.
  *
  * An anonymous scope is a hygiene wall: members get an unspellable gensym
- * suffix instead, so nothing inside is reachable from outside.
+ * *scope name* as their prefix instead, so nothing inside is reachable from
+ * outside - structurally a named scope whose name cannot be written.
  *
  * Nested scopes qualify outermost-first: the outer pass renames the inner
  * scope's *name* (it is a member), then recursion prefixes the inner members
  * with that already-qualified name - `Outer` SEP `Inner` SEP `member` - which
  * is exactly the nested-dict table shape.
  *
- * Runs after macro expansion (macro hygiene has already per-expansion-renamed
- * scope names defined in macro bodies) and after `scopeIfArms` (arm-local
- * definitions already carry their arm suffix, so they are never mistaken for
- * members and member substitution inside arms only touches genuine member
- * references).
+ * Runs twice, sharing one gensym counter. The first run - before macro
+ * expansion - qualifies every written scope, which is what keeps a macro's
+ * free names out of the *calling* scope's members (a spliced body lands in an
+ * already-qualified scope, so nothing renames its tokens: a macro never sees
+ * its invocation context). The second run - after expansion and
+ * `scopeIfArms` - reaches the scopes macro bodies spliced in (fresh clones,
+ * unstamped, per expansion; their names were hygiene-renamed per expansion
+ * already, and arm-local definitions inside carry their arm suffix by then).
  */
 export function scopeScopes(
 	modules: readonly LoadedModule[],
 	report: Reporter,
+	counter: { n: number },
 ): void {
-	let counter = 0;
 	for (const module of modules) {
-		walkScopeBlocks(module.statements, module.id, () => ++counter, report);
+		walkScopeBlocks(module.statements, module.id, () => ++counter.n, report);
 	}
 }
 
@@ -2233,10 +2411,16 @@ function walkScopeBlocks(
 		) {
 			walkScopeBlocks(content.body, file, gensym, report);
 		} else if (content.type === "export") {
-			if (content.content?.type === "scope-block") {
+			if (
+				content.content?.type === "scope-block" &&
+				content.content.scopeName === undefined
+			) {
 				qualifyScope(content.content, file, gensym, report);
 			}
-		} else if (content.type === "scope-block") {
+		} else if (
+			content.type === "scope-block" &&
+			content.scopeName === undefined
+		) {
 			qualifyScope(content, file, gensym, report);
 		}
 	}
@@ -2248,14 +2432,16 @@ function qualifyScope(
 	gensym: () => number,
 	report: Reporter,
 ): void {
+	block.scopeName = block.nameToken
+		? block.nameToken.text
+		: `@scope${gensym()}`;
 	const members = directNames(block.body);
 	if (members.size) {
 		const subst = new Map<string, Substitution>();
-		const suffix = block.nameToken ? undefined : `@scope${gensym()}`;
 		for (const name of members) {
 			subst.set(name, {
 				kind: "rename",
-				name: suffix ? name + suffix : block.nameToken!.text + SEP + name,
+				name: block.scopeName + SEP + name,
 			});
 		}
 		for (const statement of block.body) {

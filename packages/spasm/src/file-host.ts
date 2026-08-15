@@ -4,14 +4,30 @@
 // subpath export so browser bundles of the core never pull `node:fs`.
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Host } from "./loader.ts";
 import { resolveTarget, type AssembleOptions } from "./target.ts";
 
-/** The shipped standard-library root (`lib/` beside `dist/`). */
+/**
+ * The shipped standard-library root (`lib/` beside `dist/`). In the normal
+ * ESM install it sits relative to this module; in a CJS *bundle* (the
+ * language server) `import.meta` is empty and the code has moved away from
+ * the package anyway, so the installed package is resolved instead.
+ */
 export function standardLibraryRoot(): string {
-	return fileURLToPath(new URL("../lib/", import.meta.url));
+	try {
+		return fileURLToPath(new URL("../lib/", import.meta.url));
+	} catch {
+		const require_ = createRequire(
+			typeof __filename === "string" ? __filename : process.cwd() + "/",
+		);
+		return join(
+			dirname(require_.resolve("@sfotty-pie/spasm/package.json")),
+			"lib",
+		);
+	}
 }
 
 export interface FileHostOptions extends AssembleOptions {
@@ -25,6 +41,9 @@ export interface FileHostOptions extends AssembleOptions {
 	standardLibrary?: boolean;
 	/** What relative `libraryPaths` resolve against (default: cwd). */
 	baseDir?: string;
+	/** Override the shipped standard-library location - for bundlers that
+	 * relocate both code and library (a packaged VS Code extension, say). */
+	standardLibraryRoot?: string;
 	/** Short display names for diagnostics/debug sidecars. */
 	shortName?: (id: string) => string;
 }
@@ -51,7 +70,9 @@ export function createFileHost(options: FileHostOptions = {}): Host {
 	const standardPaths =
 		options.standardLibrary === false
 			? []
-			: target.libraries.map((name) => join(standardLibraryRoot(), name));
+			: target.libraries.map((name) =>
+					join(options.standardLibraryRoot ?? standardLibraryRoot(), name),
+				);
 	const searchPaths = [...userPaths, ...standardPaths];
 
 	return {

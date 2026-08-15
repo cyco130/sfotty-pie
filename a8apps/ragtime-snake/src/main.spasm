@@ -11,6 +11,7 @@ RTCLOK := $14
 
 .code
 start:
+	jmp yok
 	jsr start_song
 
 main_loop:

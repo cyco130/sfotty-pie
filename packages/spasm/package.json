@@ -21,7 +21,8 @@
   "sideEffects": false,
   "exports": {
     ".": "./dist/index.js",
-    "./file-host": "./dist/file-host.js"
+    "./file-host": "./dist/file-host.js",
+    "./package.json": "./package.json"
   },
   "bin": {
     "spasm": "./dist/cli.js"

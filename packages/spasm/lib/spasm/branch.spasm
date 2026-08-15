@@ -197,3 +197,110 @@
 		jmp target
 	.endif
 .endmacro
+
+; The compare aliases (ca65 macpack-generic lineage): semantic branch names
+; for the flags a cmp/cpx/cpy leaves - unsigned ge/lt/gt/le, and nz/ze as
+; plain spelling aliases. The b-forms are real branches, range and all; the
+; j-forms relax like the family above. Note the shifted in-range bounds
+; where the conditional branch sits past the first instruction of its
+; expansion: at * + 2 the window is `target - * < 132 && * - target < 125`,
+; and ble's two branches intersect to `target - * < 130 && * - target < 125`.
+
+; Branch to `target` when an unsigned compare said greater-or-equal (bcs).
+
+.export .macro bge target
+	bcs target
+.endmacro
+
+; Branch to `target` when an unsigned compare said less (bcc).
+
+.export .macro blt target
+	bcc target
+.endmacro
+
+; Branch to `target` when an unsigned compare said strictly greater.
+
+.export .macro bgt target
+	beq :+
+	bcs target
+:
+.endmacro
+
+; Branch to `target` when an unsigned compare said less-or-equal.
+
+.export .macro ble target
+	beq target
+	bcc target
+.endmacro
+
+; Branch to `target` when the zero flag is clear - an alias of bne.
+
+.export .macro bnz target
+	bne target
+.endmacro
+
+; Branch to `target` when the zero flag is set - an alias of beq.
+
+.export .macro bze target
+	beq target
+.endmacro
+
+; Long-range bge: bcs, or the inverted branch over a jmp.
+
+.export .macro jge target
+	.if target - * < 130 && * - target < 127
+		bcs target
+	.else
+		bcc :+
+		jmp target
+	:
+	.endif
+.endmacro
+
+; Long-range blt: bcc, or the inverted branch over a jmp.
+
+.export .macro jlt target
+	.if target - * < 130 && * - target < 127
+		bcc target
+	.else
+		bcs :+
+		jmp target
+	:
+	.endif
+.endmacro
+
+; Long-range bgt: the two-branch form in range, else ble over a jmp.
+
+.export .macro jgt target
+	.if target - * < 132 && * - target < 125
+		bgt target
+	.else
+		ble :+
+		jmp target
+	:
+	.endif
+.endmacro
+
+; Long-range ble: the two-branch form in range, else bgt over a jmp.
+
+.export .macro jle target
+	.if target - * < 130 && * - target < 125
+		ble target
+	.else
+		bgt :+
+		jmp target
+	:
+	.endif
+.endmacro
+
+; Long-range bnz - an alias of jne.
+
+.export .macro jnz target
+	jne target
+.endmacro
+
+; Long-range bze - an alias of jeq.
+
+.export .macro jze target
+	jeq target
+.endmacro

@@ -90,3 +90,55 @@ test("spasm/branch: relaxation shrinks a forward branch that lands in range", as
 	expect(messages).toEqual([]);
 	expect(bytes).toEqual([0xf0, 0x01, 0xea]);
 });
+
+test("spasm/branch: the compare aliases emit their branch forms", async () => {
+	const { messages, bytes } = await build(
+		'.import "spasm/branch"\n.org $0600\nspin:\n' +
+			"\tbge spin\n\tblt spin\n\tbnz spin\n\tbze spin\n",
+	);
+	expect(messages).toEqual([]);
+	expect(bytes).toEqual([0xb0, 0xfe, 0x90, 0xfc, 0xd0, 0xfa, 0xf0, 0xf8]);
+});
+
+test("spasm/branch: bgt and ble compose their two-branch forms", async () => {
+	const { messages, bytes } = await build(
+		'.import "spasm/branch"\n.org $0600\nspin:\n\tbgt spin\n\tble spin\n',
+	);
+	expect(messages).toEqual([]);
+	// bgt: beq :+ / bcs spin - ble: beq spin / bcc spin
+	expect(bytes).toEqual([0xf0, 0x02, 0xb0, 0xfc, 0xf0, 0xfa, 0x90, 0xf8]);
+});
+
+test("spasm/branch: the compare j-forms relax both ways", async () => {
+	for (const [m, near] of [
+		["jge", [0xb0, 0xfe]],
+		["jlt", [0x90, 0xfe]],
+		["jgt", [0xf0, 0x02, 0xb0, 0xfc]],
+		["jle", [0xf0, 0xfe, 0x90, 0xfc]],
+		["jnz", [0xd0, 0xfe]],
+		["jze", [0xf0, 0xfe]],
+	] as const) {
+		const short = await build(
+			`.import "spasm/branch"\n.org $0600\nspin:\n\t${m} spin\n`,
+		);
+		expect(short.messages).toEqual([]);
+		expect(short.bytes).toEqual([...near]);
+		const far = await build(
+			`.import "spasm/branch"\n.org $0600\ntarget:\n.res 300\n\t${m} target\n`,
+		);
+		expect(far.messages).toEqual([]);
+		// Whatever the inverted skip costs, it ends in a jmp to the target.
+		expect(far.bytes.slice(-3)).toEqual([0x4c, 0x00, 0x06]);
+	}
+});
+
+test("spasm/branch: jgt out of range skips over the jmp correctly", async () => {
+	const { messages, bytes } = await build(
+		'.import "spasm/branch"\n.org $0600\ntarget:\n.res 300\n\tjgt target\n\trts\n',
+	);
+	expect(messages).toEqual([]);
+	// ble :+ (beq +5 / bcc +3) / jmp target / : rts
+	expect(bytes.slice(300)).toEqual([
+		0xf0, 0x05, 0x90, 0x03, 0x4c, 0x00, 0x06, 0x60,
+	]);
+});

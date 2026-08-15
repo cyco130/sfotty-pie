@@ -2031,10 +2031,30 @@ function collectContent(
 	trail?: readonly ExpansionSite[],
 	scope?: ForScope,
 ): bigint {
-	const env = scopedEnv(
+	const base = scopedEnv(
 		moduleEnv(moduleId, scopes, location, report, target, hooks),
 		scope,
 	);
+	// In a macro-expanded statement, evaluation diagnostics narrate the
+	// expansion path - a spliced argument's error attributes to the call
+	// site, which is baffling without the "while expanding" chain. An error
+	// attributed to a macro's own file stays bare, like encode errors: the
+	// body source explains itself.
+	const env: EvalEnv = trail?.length
+		? {
+				...base,
+				report: (code, message, span, file, options) => {
+					const notes =
+						(file ?? moduleId) === moduleId
+							? expansionNotes(trail, [], span, moduleId)
+							: [];
+					base.report(code, message, span, file, {
+						...options,
+						notes: [...(options?.notes ?? []), ...notes],
+					});
+				},
+			}
+		: base;
 
 	switch (content.type) {
 		case "org": {
@@ -2140,7 +2160,9 @@ function collectContent(
 										: undefined,
 								)
 							: [];
-					env.report(
+					// Through the *unwrapped* env: this reporter composes its
+					// own notes (splice-precise, instruction-widened).
+					base.report(
 						code,
 						message,
 						span,
@@ -2180,6 +2202,7 @@ function emitData(
 ): void {
 	const value = evaluate(expr, env);
 	const span = getExpressionLocation(expr);
+	const file = getExpressionOrigin(expr);
 
 	if (value === undefined) {
 		for (let i = 0; i < size; i++) output.push(0); // placeholder
@@ -2200,6 +2223,7 @@ function emitData(
 					Codes.ListAsData,
 					"A list in data may only contain integers, one level deep",
 					span,
+					file,
 				);
 				for (let i = 0; i < size; i++) output.push(0);
 				continue;
@@ -2225,6 +2249,7 @@ function emitData(
 				? "An address is not `.word` data - `.addr`/`.rtsaddr` emit addresses, `.integer()` lowers"
 				: "An address is not `.byte` data - `.zpaddr` emits zeropage addresses, `<`/`>` take bytes",
 			span,
+			file,
 		);
 		for (let i = 0; i < size; i++) output.push(0);
 		return;
@@ -2259,6 +2284,7 @@ function emitData(
 				Codes.StringInWord,
 				"A string is not allowed in `.word`",
 				span,
+				file,
 			);
 			output.push(0, 0);
 			return;
@@ -2270,7 +2296,8 @@ function emitData(
 			(env.target ?? TARGETS.generic).encoding,
 		);
 		if (errors.length > 0) {
-			for (const error of errors) env.report(Codes.EncodeError, error, span);
+			for (const error of errors)
+				env.report(Codes.EncodeError, error, span, file);
 			return;
 		}
 		for (const byte of bytes) output.push(byte);
@@ -2298,6 +2325,7 @@ function emitAddrData(
 	const size = keyword === "zpaddr" ? 1 : 2;
 	const value = evaluate(expr, env);
 	const span = getExpressionLocation(expr);
+	const file = getExpressionOrigin(expr);
 	if (value === undefined) {
 		for (let i = 0; i < size; i++) output.push(0); // placeholder
 		return;
@@ -2331,6 +2359,7 @@ function emitAddrData(
 				Codes.AddrRequiresAddress,
 				`\`.${keyword}\` takes addresses, not ${aKind(element)}`,
 				span,
+				file,
 			);
 			for (let i = 0; i < size; i++) output.push(0);
 			continue;
@@ -2341,6 +2370,7 @@ function emitAddrData(
 					Codes.ForcedModeUnavailable,
 					"`.zpaddr` emits a zeropage address - it cannot take one forced wider",
 					span,
+					file,
 				);
 				output.push(0);
 				continue;
@@ -2350,6 +2380,7 @@ function emitAddrData(
 					Codes.AddressRange,
 					"Address out of range - zeropage is $00-$FF",
 					span,
+					file,
 				);
 				output.push(0);
 				continue;
@@ -2364,6 +2395,7 @@ function emitAddrData(
 				Codes.AddressRange,
 				"Address out of range - the address space is $0000-$FFFF",
 				span,
+				file,
 			);
 			output.push(0, 0);
 			continue;

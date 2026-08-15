@@ -4629,3 +4629,31 @@ describe("render-time diagnostics in macro expansions", () => {
 		]);
 	});
 });
+
+describe("collect-time evaluation errors in macro expansions", () => {
+	test("a spliced argument's data error carries the trail", async () => {
+		const lib = ".export .macro boot_out load\n.addr load\n.endmacro\n";
+		const main = '.import "lib"\nLOAD = $3C00\nboot_out LOAD\n';
+		const host = memHost({ main, lib });
+		const r = await assemble("main", host);
+		expect(r.diagnostics).toHaveLength(1);
+		const error = r.diagnostics[0]!;
+		expect(error.message).toBe("`.addr` takes addresses, not an integer");
+		expect(error.file).toBe("main");
+		const arg = main.indexOf("LOAD", main.indexOf("boot_out"));
+		expect([error.start, error.end]).toEqual([arg, arg + 4]);
+		expect(error.notes!.map((n) => n.message)).toEqual([
+			"While expanding `boot_out`",
+		]);
+	});
+
+	test("a body-written data error stays bare", async () => {
+		const lib = '.export .macro pad\n.byte "x" + 1\n.endmacro\n';
+		const main = '.import "lib"\npad\n';
+		const host = memHost({ main, lib });
+		const r = await assemble("main", host);
+		const error = r.diagnostics[0]!;
+		expect(error.file).toBe("lib");
+		expect(error.notes ?? []).toEqual([]);
+	});
+});

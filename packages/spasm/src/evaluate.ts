@@ -2,6 +2,7 @@ import { Codes } from "./codes.ts";
 import type { Token } from "./lexer.ts";
 import {
 	getExpressionLocation,
+	getExpressionOrigin,
 	type Expression,
 	type InfixExpression,
 	type MemberExpression,
@@ -137,6 +138,7 @@ export function evaluate(expr: Expression, env: EvalEnv): Value | undefined {
 					Codes.CharacterNotSingleByte,
 					"A character literal must be a single byte",
 					getExpressionLocation(expr),
+					getExpressionOrigin(expr),
 				);
 				return undefined;
 			}
@@ -337,6 +339,7 @@ export function evaluate(expr: Expression, env: EvalEnv): Value | undefined {
 						Codes.ScopeResolutionOnValue,
 						"`::` requires a dictionary or an imported module on its left",
 						getExpressionLocation(expr),
+						getExpressionOrigin(expr),
 					);
 					return undefined;
 				}
@@ -360,6 +363,7 @@ export function evaluate(expr: Expression, env: EvalEnv): Value | undefined {
 					Codes.NotAFunction,
 					`${calleeName(expr.callee)} is not a function`,
 					getExpressionLocation(expr.callee),
+					getExpressionOrigin(expr.callee),
 				);
 				return undefined;
 			}
@@ -385,6 +389,7 @@ export function evaluate(expr: Expression, env: EvalEnv): Value | undefined {
 					Codes.DictionaryTooDeep,
 					"Aggregate nested too deeply - a cyclic definition?",
 					getExpressionLocation(expr),
+					getExpressionOrigin(expr),
 				);
 				return undefined;
 			}
@@ -406,6 +411,7 @@ export function evaluate(expr: Expression, env: EvalEnv): Value | undefined {
 						Codes.IndexType,
 						`A string key indexes a dictionary, not ${aKind(object)}`,
 						getExpressionLocation(expr.object),
+						getExpressionOrigin(expr.object),
 					);
 					return undefined;
 				}
@@ -414,6 +420,7 @@ export function evaluate(expr: Expression, env: EvalEnv): Value | undefined {
 						Codes.NoSuchDictKey,
 						`Dictionary has no entry "${index}"`,
 						getExpressionLocation(expr.index),
+						getExpressionOrigin(expr.index),
 					);
 					return undefined;
 				}
@@ -425,6 +432,7 @@ export function evaluate(expr: Expression, env: EvalEnv): Value | undefined {
 					Codes.IndexType,
 					`An index must be an integer (list) or a string (dictionary), not ${index === undefined ? "undefined" : aKind(index)}`,
 					getExpressionLocation(expr.index),
+					getExpressionOrigin(expr.index),
 				);
 				return undefined;
 			}
@@ -436,6 +444,7 @@ export function evaluate(expr: Expression, env: EvalEnv): Value | undefined {
 						Codes.IndexType,
 						"A dictionary indexes by string key, not by number",
 						getExpressionLocation(expr.index),
+						getExpressionOrigin(expr.index),
 					);
 					return undefined;
 				}
@@ -443,6 +452,7 @@ export function evaluate(expr: Expression, env: EvalEnv): Value | undefined {
 					Codes.NotAList,
 					`Only lists can be indexed, not ${aKind(object)}`,
 					getExpressionLocation(expr.object),
+					getExpressionOrigin(expr.object),
 				);
 				return undefined;
 			}
@@ -451,6 +461,7 @@ export function evaluate(expr: Expression, env: EvalEnv): Value | undefined {
 					Codes.ListIndexOutOfRange,
 					`Index ${index} is out of range - the list has ${entries.length} element(s)`,
 					getExpressionLocation(expr.index),
+					getExpressionOrigin(expr.index),
 				);
 				return undefined;
 			}
@@ -482,6 +493,7 @@ export function evaluate(expr: Expression, env: EvalEnv): Value | undefined {
 					Codes.DictionaryTooDeep,
 					"Dictionary nested too deeply - a cyclic definition?",
 					getExpressionLocation(expr),
+					getExpressionOrigin(expr),
 				);
 				return undefined;
 			}
@@ -1675,6 +1687,7 @@ function asNumber(
 			Codes.ExpectedNumber,
 			"Expected an integer, got a string",
 			getExpressionLocation(expr),
+			getExpressionOrigin(expr),
 		);
 		return undefined;
 	}
@@ -1683,6 +1696,7 @@ function asNumber(
 			Codes.ExpectedNumber,
 			`Expected an integer, got ${aKind(value)}`,
 			getExpressionLocation(expr),
+			getExpressionOrigin(expr),
 		);
 		return undefined;
 	}
@@ -1706,6 +1720,7 @@ function prefix(expr: PrefixExpression, env: EvalEnv): Value | undefined {
 					Codes.AddressOperator,
 					`Unary \`${expr.operator.type}\` is not defined on addresses - use \`<\`/\`>\` to take bytes, or \`.integer()\` to lower deliberately`,
 					getExpressionLocation(expr),
+					getExpressionOrigin(expr),
 				);
 				return undefined;
 		}
@@ -1776,6 +1791,7 @@ function infix(expr: InfixExpression, env: EvalEnv): Value | undefined {
 					Codes.ConcatType,
 					`Cannot add ${aKind(lv)} and ${aKind(rv)} - concatenation is same-type only`,
 					getExpressionLocation(expr),
+					getExpressionOrigin(expr),
 				);
 				return undefined;
 			}
@@ -1789,6 +1805,7 @@ function infix(expr: InfixExpression, env: EvalEnv): Value | undefined {
 					Codes.ConcatType,
 					`Cannot add ${aKind(lv)} and ${aKind(rv)} - concatenation is same-type only`,
 					getExpressionLocation(expr),
+					getExpressionOrigin(expr),
 				);
 				return undefined;
 			}
@@ -1800,6 +1817,7 @@ function infix(expr: InfixExpression, env: EvalEnv): Value | undefined {
 					Codes.AddressAddAddress,
 					"Cannot add two addresses - only distances (`-`) combine places",
 					getExpressionLocation(expr),
+					getExpressionOrigin(expr),
 				);
 				return undefined;
 			}
@@ -1853,6 +1871,7 @@ function infix(expr: InfixExpression, env: EvalEnv): Value | undefined {
 				Codes.AddressOperator,
 				"Cannot subtract an address from an integer - `.integer()` lowers deliberately",
 				getExpressionLocation(expr),
+				getExpressionOrigin(expr),
 			);
 			return undefined;
 		}
@@ -1875,6 +1894,7 @@ function infix(expr: InfixExpression, env: EvalEnv): Value | undefined {
 				Codes.AddressComparison,
 				`Cannot compare an address with ${aKind(otherValue)} - literals compare directly, and \`.integer()\` lowers deliberately`,
 				getExpressionLocation(expr),
+				getExpressionOrigin(expr),
 			);
 			return undefined;
 		}
@@ -1882,6 +1902,7 @@ function infix(expr: InfixExpression, env: EvalEnv): Value | undefined {
 			Codes.AddressOperator,
 			`\`${op}\` is not defined on addresses - use \`<\`/\`>\` to take bytes, or \`.integer()\` to lower deliberately`,
 			getExpressionLocation(expr),
+			getExpressionOrigin(expr),
 		);
 		return undefined;
 	}
@@ -1906,6 +1927,7 @@ function infix(expr: InfixExpression, env: EvalEnv): Value | undefined {
 					Codes.NegativeShift,
 					"Shift count must not be negative",
 					getExpressionLocation(expr.right),
+					getExpressionOrigin(expr.right),
 				);
 				return undefined;
 			}
@@ -1917,6 +1939,7 @@ function infix(expr: InfixExpression, env: EvalEnv): Value | undefined {
 					Codes.DivisionByZero,
 					op === "/" ? "Division by zero" : "Modulo by zero",
 					getExpressionLocation(expr.right),
+					getExpressionOrigin(expr.right),
 				);
 				return undefined;
 			}

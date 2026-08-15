@@ -11,6 +11,32 @@
 			],
 			"outFiles": ["${workspaceFolder}/apps/spasm-vscode/dist/**/*.cjs"],
 			"preLaunchTask": "spasm-vscode: build"
+		},
+		{
+			"name": "Run spasm extension (pick folder)",
+			"type": "extensionHost",
+			"request": "launch",
+			"args": [
+				"${input:spasmWorkspace}",
+				"--extensionDevelopmentPath=${workspaceFolder}/apps/spasm-vscode"
+			],
+			"outFiles": ["${workspaceFolder}/apps/spasm-vscode/dist/**/*.cjs"],
+			"preLaunchTask": "spasm-vscode: build"
+		},
+		{
+			"name": "Attach to spasm language server",
+			"type": "node",
+			"request": "attach",
+			"port": 6009,
+			"outFiles": ["${workspaceFolder}/apps/spasm-vscode/dist/**/*.cjs"]
+		}
+	],
+	"inputs": [
+		{
+			"id": "spasmWorkspace",
+			"type": "promptString",
+			"description": "Folder to open in the Extension Development Host",
+			"default": "${workspaceFolder}/a8apps"
 		}
 	]
 }

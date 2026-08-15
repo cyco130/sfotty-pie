@@ -21,6 +21,7 @@
 }
 
 .export AUDCTL := $D208 ; Audio control
+.export SKCTL := $D20F  ; Serial port control (write)
 
 .export Audctl = {
 	SLOW_AUDIO_CLOCK: $01 ; Use 15KHz instead of 64KHz clock

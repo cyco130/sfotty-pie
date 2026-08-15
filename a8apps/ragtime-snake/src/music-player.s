@@ -65,6 +65,12 @@ TONE = Audc::NO_NOISE | Audc::NO_BUZZ
 	lda #0
 	sta AUDCTL
 
+	; After disk I/O the OS leaves asynchronous receive armed (SKCTL bit 4),
+	; which holds timers 3+4 in reset - channels 3/4 stay silent until it is
+	; cleared. Keyboard scan and debounce only, no serial modes.
+	lda #3
+	sta SKCTL
+
 	ldx #2 * CHANNELS - 2
 	init_channel:
 		lda #0

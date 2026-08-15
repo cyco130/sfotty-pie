@@ -377,6 +377,13 @@ export function expandModules(
 				});
 				continue;
 			}
+			if (content?.type === "for-block") {
+				out.push({
+					...statement,
+					content: { ...content, body: expand(content.body, scopeId, depth) },
+				});
+				continue;
+			}
 			if (content?.type === "instruction") {
 				const found = lookup(scopeId, content.mnemonic.text);
 				if (found) {
@@ -492,6 +499,7 @@ function checkBody(macro: Macro, report: Reporter, file: string): void {
 			if (content?.type === "if-block") {
 				for (const arm of content.arms) walk(arm.body);
 			}
+			if (content?.type === "for-block") walk(content.body);
 		}
 	};
 	walk(macro.body);
@@ -688,6 +696,7 @@ function validateParams(
 			if (content?.type === "if-block") {
 				for (const arm of content.arms) walk(arm.body, true);
 			}
+			if (content?.type === "for-block") walk(content.body, true);
 			if (content?.type === "instruction") {
 				const callee = getMacro(content.mnemonic.text);
 				if (!callee) continue;
@@ -800,6 +809,10 @@ function recordParamUses(
 						walk(arm.body);
 					}
 					break;
+				case "for-block":
+					walkExpr(content.iterable);
+					walk(content.body);
+					break;
 				case "error-directive":
 					walkExpr(content.message);
 					if (content.anchor) walkExpr(content.anchor);
@@ -878,6 +891,7 @@ function attachTrail(
 			if (content?.type === "if-block") {
 				for (const arm of content.arms) stamp(arm.body);
 			}
+			if (content?.type === "for-block") stamp(content.body);
 		}
 	};
 	stamp(body);
@@ -921,6 +935,10 @@ function localNames(body: Statement[]): Set<string> {
 			if (content?.type === "assignment") names.add(content.identifier.text);
 			if (content?.type === "if-block") {
 				for (const arm of content.arms) walk(arm.body);
+			}
+			if (content?.type === "for-block") {
+				names.add(content.nameToken.text);
+				walk(content.body);
 			}
 		}
 	};
@@ -1081,6 +1099,26 @@ function substituteContent(
 				}
 			}
 			break;
+		case "for-block": {
+			content.forToken.origin = content.forToken.origin ?? origin;
+			content.iterable = substituteExpr(
+				content.iterable,
+				subst,
+				origin,
+				report,
+			);
+			// The loop variable shadows a same-named macro param inside the
+			// body - it binds per iteration, not at expansion.
+			let bodySubst = subst;
+			if (subst.has(content.nameToken.text)) {
+				bodySubst = new Map(subst);
+				bodySubst.delete(content.nameToken.text);
+			}
+			for (const statement of content.body) {
+				substituteStatement(statement, bodySubst, origin, report);
+			}
+			break;
+		}
 		case "error-directive":
 			content.errorToken.origin = content.errorToken.origin ?? origin;
 			content.message = substituteExpr(content.message, subst, origin, report);
@@ -1516,6 +1554,10 @@ function validateBody(
 						walk(arm.body);
 					}
 					break;
+				case "for-block":
+					check(content.iterable);
+					walk(content.body);
+					break;
 				case "error-directive":
 					check(content.message);
 					break;
@@ -1677,6 +1719,11 @@ function walkAnonymous(
 				if (arm.condition) visitExpression(arm.condition, visit.expression);
 				walkAnonymous(arm.body, visit);
 			}
+			continue;
+		}
+		if (content.type === "for-block") {
+			visitExpression(content.iterable, visit.expression);
+			walkAnonymous(content.body, visit);
 			continue;
 		}
 		visitContentExpressions(content, visit.expression);
@@ -1896,6 +1943,8 @@ function collectLocalDefinitions(
 				into.add(content.identifier.text);
 		} else if (content?.type === "if-block") {
 			for (const arm of content.arms) collectLocalDefinitions(arm.body, into);
+		} else if (content?.type === "for-block") {
+			collectLocalDefinitions(content.body, into);
 		}
 	}
 }
@@ -1927,6 +1976,10 @@ function scopeStatements(
 ): void {
 	for (const statement of statements) {
 		const content = statement.content;
+		if (content?.type === "for-block") {
+			scopeStatements(content.body, outer, file, gensym, report);
+			continue;
+		}
 		if (content?.type !== "if-block") continue;
 		for (const arm of content.arms) {
 			// The condition evaluates in the enclosing scope.
@@ -1955,6 +2008,15 @@ function scopeStatements(
 						tokenSpan(keyword),
 						file,
 					);
+					continue;
+				}
+				if (inner?.type === "for-block") {
+					// The arm's renames apply through the body; nested `.if`s
+					// inside it then arm-scope with the same outer renames.
+					if (merged.size) {
+						substituteStatement(armStatement, merged, file, report);
+					}
+					scopeStatements(inner.body, merged, file, gensym, report);
 					continue;
 				}
 				if (inner?.type === "if-block") {

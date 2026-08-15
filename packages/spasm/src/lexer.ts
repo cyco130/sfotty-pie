@@ -105,6 +105,8 @@ export const DOT_KEYWORDS = [
 	"elseif",
 	"else",
 	"endif",
+	"for",
+	"endfor",
 	"error",
 	"dbgtrace",
 	"dbgassert",

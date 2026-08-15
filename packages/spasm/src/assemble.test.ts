@@ -3737,3 +3737,139 @@ describe("map, filter, reduce", () => {
 		).toEqual(["Expected a number, got a string"]);
 	});
 });
+
+describe(".for", () => {
+	test("iterates a list, binding the element", () => {
+		const { bytes, messages } = asm(
+			"T = { 3, 5, 7 }\n.for element : T\n.byte element\n.endfor\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([3, 5, 7]);
+	});
+
+	test("composes with .range and expression pipelines", () => {
+		const { bytes, messages } = asm(
+			"DOUBLE(v) = v * 2\n.for v : .map(.range(1, 3), DOUBLE)\n.byte v, v + 1\n.endfor\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([2, 3, 4, 5, 6, 7]);
+	});
+
+	test("indexed iteration via .entries", () => {
+		const { bytes, messages } = asm(
+			"T = { 10, 20 }\n.for entry : .entries(T)\n.byte entry::key, entry::value\n.endfor\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([0, 10, 1, 20]);
+	});
+
+	test("body labels are local per iteration; branches stay inside", () => {
+		const { bytes, messages } = asm(
+			".org $0600\n" +
+				".for v : { 1, 2 }\n" +
+				"loop:\n" +
+				"\tlda #v\n" +
+				"\tbne loop\n" +
+				".endfor\n",
+		);
+		expect(messages).toEqual([]);
+		// Each iteration's bne targets its own loop label ($0600, $0604).
+		expect(bytes).toEqual([0xa9, 1, 0xd0, 0xfc, 0xa9, 2, 0xd0, 0xfc]);
+	});
+
+	test("body assignments are local per iteration", () => {
+		const { bytes, messages } = asm(
+			".for v : { 4, 9 }\nsquare = v * v\n.byte square\n.endfor\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([16, 81]);
+	});
+
+	test("body locals are invisible outside", () => {
+		const { messages } = asm(
+			".for v : { 1 }\ninner = v\n.endfor\n.byte inner\n",
+		);
+		expect(messages).toEqual(['Undefined symbol "inner"']);
+	});
+
+	test("nested loops: inner locals stay distinct across outer iterations", () => {
+		const { bytes, messages } = asm(
+			".for a_ : { 10, 20 }\n" +
+				".for b_ : { 1, 2 }\n" +
+				"sum = a_ + b_\n" +
+				".byte sum\n" +
+				".endfor\n" +
+				".endfor\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([11, 12, 21, 22]);
+	});
+
+	test("a forward-referenced iterable settles through the fixpoint", () => {
+		const { bytes, messages } = asm(
+			".for v : T\n.byte v\n.endfor\nT = { first, 2 }\nfirst = 1\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([1, 2]);
+	});
+
+	test("labels defined by iterations resolve for later code", () => {
+		const { bytes, messages } = asm(
+			".org $0600\n.for v : { 1, 2 }\n\tlda #v\n.endfor\ndone:\n\tjmp done\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([0xa9, 1, 0xa9, 2, 0x4c, 0x04, 0x06]);
+	});
+
+	test(".if inside a body sees the loop variable", () => {
+		const { bytes, messages } = asm(
+			".for v : .range(1, 4)\n.if v % 2\n.byte v\n.endif\n.endfor\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([1, 3]);
+	});
+
+	test(".dbgtrace in a body folds the loop variable", () => {
+		const r = assemble(
+			'.org $0600\n.for v : { 7 }\n.dbgtrace "v=", v\n.byte v\n.endfor\n',
+			"t",
+		);
+		expect(r.diagnostics).toEqual([]);
+		expect(r.debugInfo.records[0]!.items).toEqual(["v=", 7]);
+	});
+
+	test("a non-list iterable is an error", () => {
+		expect(asm(".for v : 5\n.byte v\n.endfor\n").messages).toEqual([
+			"`.for` iterates a list",
+		]);
+	});
+
+	test("static directives and .res are rejected in bodies", () => {
+		expect(asm('.for v : { 1 }\n.import "m"\n.endfor\n').messages).toEqual([
+			"`.import` is not allowed inside `.for`",
+		]);
+		expect(asm(".for v : { 1 }\n.res 2\n.endfor\n").messages).toEqual([
+			"`.res` is not allowed inside `.for`",
+		]);
+	});
+
+	test("a stray .endfor is diagnosed", () => {
+		expect(asm(".endfor\n").messages).toEqual([
+			"`.endfor` without a matching `.for`",
+		]);
+	});
+
+	test(".for inside a macro body, loop var shadowing a param", () => {
+		const { bytes, messages } = asm(
+			".macro table v\n" +
+				".byte v\n" +
+				".for v : { 1, 2 }\n" +
+				".byte v\n" +
+				".endfor\n" +
+				".endmacro\n" +
+				"table 9\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([9, 1, 2]);
+	});
+});

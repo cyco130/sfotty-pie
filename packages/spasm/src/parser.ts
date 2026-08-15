@@ -387,15 +387,45 @@ class Parser {
 				};
 			}
 
+			// `.for element : list ... .endfor` (C++ range-for style) -
+			// iterate a list value, the
+			// loop variable bound per iteration. Body definitions are local
+			// per iteration (collect-time hygiene, like `.if` arm scoping).
+			case "for": {
+				this.#consume();
+				const nameToken = this.#expect("identifier");
+				const colonToken = this.#expect(":");
+				const iterable = this.#expression(1);
+				this.#expect("newline");
+				const body: Statement[] = [];
+				while (
+					this.#token.type !== "endfor" &&
+					(this.#token.type as TokenType) !== "eof"
+				) {
+					body.push(this.#statement());
+				}
+				const endforToken = this.#expect("endfor");
+				return {
+					type: "for-block",
+					forToken: token,
+					nameToken,
+					colonToken,
+					iterable,
+					body,
+					endforToken,
+				};
+			}
+
 			// An arm/end keyword only appears inside `#ifBlock`'s body loop; in
 			// statement position it's stray (or carries a label, which arms and
 			// `.endif` can't).
 			case "elseif":
 			case "else":
-			case "endif": {
+			case "endif":
+			case "endfor": {
 				const error = new ParseError(token, ["a statement"]);
 				error.code = Codes.StrayConditionalKeyword;
-				error.message = `\`.${token.type}\` without a matching \`.if\``;
+				error.message = `\`.${token.type}\` without a matching \`.${token.type === "endfor" ? "for" : "if"}\``;
 				throw error;
 			}
 
@@ -1798,7 +1828,26 @@ export type StatementContent =
 	| Push
 	| DbgTrace
 	| DbgAssert
-	| DbgChannel;
+	| DbgChannel
+	| ForBlock;
+
+/**
+ * `.for element : list ... .endfor` (C++ range-for style). Iterative, like
+ * `.if`: the iterable
+ * re-evaluates per pass and the body collects once per element with the
+ * loop variable bound through an env overlay. Body definitions (labels,
+ * assignments) are local per iteration - renamed with unspellable
+ * iteration-indexed hygiene names at collect.
+ */
+export interface ForBlock {
+	type: "for-block";
+	forToken: Token<"for">;
+	nameToken: Token<"identifier">;
+	colonToken: Token<":">;
+	iterable: Expression;
+	body: Statement[];
+	endforToken: Token<"endfor">;
+}
 
 /**
  * One arm of an `.if` block: the opening keyword, its condition (null for

@@ -148,6 +148,10 @@ function content(c: StatementContent): string {
 			return `.dbgassert ${list(c.list)}`;
 		case "dbgchannel":
 			return `.dbgchannel ${expr(c.expression)}`;
+		case "for-block":
+			return `.for ${c.nameToken.text} : ${expr(c.iterable)} [${c.body
+				.map(stmt)
+				.join("; ")}] .endfor`;
 	}
 }
 

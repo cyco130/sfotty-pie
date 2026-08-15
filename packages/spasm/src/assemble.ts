@@ -83,6 +83,50 @@ type Reporter = (
 	options?: { notes?: MessageNote[]; symbol?: string },
 ) => void;
 
+/** Report the directives a `.for` body may not contain. */
+function rejectInForBodies(
+	modules: readonly LoadedModule[],
+	report: Reporter,
+): void {
+	for (const module of modules) {
+		const walk = (
+			statements: readonly Statement[],
+			insideFor: boolean,
+		): void => {
+			for (const statement of statements) {
+				const content = statement.content;
+				if (!content) continue;
+				if (insideFor) {
+					const keyword =
+						content.type === "import"
+							? content.importToken
+							: content.type === "export"
+								? content.exportToken
+								: content.type === "macro"
+									? content.macroToken
+									: content.type === "res"
+										? content.resToken
+										: undefined;
+					if (keyword) {
+						report(
+							Codes.DirectiveInForBody,
+							`\`.${content.type}\` is not allowed inside \`.for\``,
+							[keyword.start, keyword.end],
+							keyword.origin ?? module.id,
+						);
+						continue;
+					}
+				}
+				if (content.type === "if-block") {
+					for (const arm of content.arms) walk(arm.body, insideFor);
+				}
+				if (content.type === "for-block") walk(content.body, true);
+			}
+		};
+		walk(module.statements, false);
+	}
+}
+
 /** A "previously ..." note pointing at `span` in `file`. */
 function noteAt(
 	message: string,
@@ -231,6 +275,10 @@ function assembleModules(
 	// inside arms become arm-local so the outside-visible definition set stays
 	// pass-invariant while arm selection iterates.
 	scopeIfArms(modules, expandReport);
+	// `.for` body restrictions: the static-layer directives can't repeat per
+	// iteration, and `.res` re-evaluates at render, where the iteration
+	// scope is gone.
+	rejectInForBodies(modules, expandReport);
 
 	const scopes = new Scopes(modules);
 	let output: number[] = [];
@@ -250,7 +298,9 @@ function assembleModules(
 				1 +
 				(s.content?.type === "if-block"
 					? s.content.arms.reduce((m, a) => m + countStatements(a.body), 0)
-					: 0),
+					: s.content?.type === "for-block"
+						? countStatements(s.content.body)
+						: 0),
 			0,
 		);
 	const statementCount = modules.reduce(
@@ -680,14 +730,17 @@ function collect(
 			},
 		};
 
-		const collectStatement = (statement: Statement): void => {
+		const collectStatement = (statement: Statement, scope?: ForScope): void => {
 			for (const label of statement.labels) {
 				current.items.push({
 					kind: "label",
 					// A macro-stamped label (a param-named definition threaded through
 					// an outer expansion) belongs to the module it binds to.
 					moduleId: label.identifier.origin ?? moduleId,
-					name: label.identifier.text,
+					// Inside a `.for` iteration, body-local labels take their
+					// iteration-hygiene rename.
+					name:
+						scope?.renames.get(label.identifier.text) ?? label.identifier.text,
 					symbolKind: "label",
 					span: [label.identifier.start, label.identifier.end],
 				});
@@ -736,13 +789,16 @@ function collect(
 					// it has no pessimistic fallback - bytes have to go somewhere -
 					// so it must resolve when evaluated. The motivating forms
 					// (literals, `.pop`, `.segment()`) always do.
-					const env = moduleEnv(
-						moduleId,
-						scopes,
-						locationOf(current.name),
-						report,
-						target,
-						hooks,
+					const env = scopedEnv(
+						moduleEnv(
+							moduleId,
+							scopes,
+							locationOf(current.name),
+							report,
+							target,
+							hooks,
+						),
+						scope,
 					);
 					const value = evaluate(content.expression, env);
 					const span = getExpressionLocation(content.expression);
@@ -766,13 +822,16 @@ function collect(
 				}
 
 				case "push": {
-					const env = moduleEnv(
-						moduleId,
-						scopes,
-						locationOf(current.name),
-						report,
-						target,
-						hooks,
+					const env = scopedEnv(
+						moduleEnv(
+							moduleId,
+							scopes,
+							locationOf(current.name),
+							report,
+							target,
+							hooks,
+						),
+						scope,
 					);
 					valueStack.push({
 						value: evaluate(content.expression, env),
@@ -888,6 +947,7 @@ function collect(
 						report,
 						target,
 						hooks,
+						scope,
 					);
 					break;
 				case "if-block": {
@@ -908,9 +968,10 @@ function collect(
 							currentSegment: hooks.currentSegment,
 							currentDebugChannel: hooks.currentDebugChannel,
 						},
+						scope,
 					);
 					for (const armStatement of arm?.body ?? []) {
-						collectStatement(armStatement);
+						collectStatement(armStatement, scope);
 					}
 					break;
 				}
@@ -925,7 +986,10 @@ function collect(
 						collectDebugRecord(
 							content,
 							statement,
-							moduleEnv(moduleId, scopes, location, report, target, hooks),
+							scopedEnv(
+								moduleEnv(moduleId, scopes, location, report, target, hooks),
+								scope,
+							),
 							location,
 							moduleId,
 							debugChannel,
@@ -934,13 +998,16 @@ function collect(
 					break;
 				}
 				case "dbgchannel": {
-					const env = moduleEnv(
-						moduleId,
-						scopes,
-						locationOf(current.name),
-						report,
-						target,
-						hooks,
+					const env = scopedEnv(
+						moduleEnv(
+							moduleId,
+							scopes,
+							locationOf(current.name),
+							report,
+							target,
+							hooks,
+						),
+						scope,
 					);
 					const value = evaluate(content.expression, env);
 					// Unresolved this pass: leave the channel as-is; by the
@@ -958,14 +1025,61 @@ function collect(
 					debugChannel = value;
 					break;
 				}
+				case "for-block": {
+					const env = scopedEnv(
+						moduleEnv(
+							moduleId,
+							scopes,
+							locationOf(current.name),
+							report,
+							target,
+							hooks,
+						),
+						scope,
+					);
+					const value = evaluate(content.iterable, env);
+					if (value === undefined) break; // settles on a later pass
+					const elements = listEntriesOf(value);
+					if (elements === undefined) {
+						report(
+							Codes.ForIterableType,
+							"`.for` iterates a list",
+							getExpressionLocation(content.iterable),
+							getExpressionOrigin(content.iterable) ?? moduleId,
+						);
+						break;
+					}
+					// One iteration per element: the loop variable binds through
+					// the env overlay; the body's own definitions rename with
+					// unspellable iteration-indexed hygiene names, so they are
+					// local per iteration (`.if`-arm-style) and never collide.
+					// The rename base is the `.for` token's offset - stable
+					// across passes, which convergence needs.
+					const locals = forBodyLocalNames(content.body);
+					for (const [index, element] of elements.entries()) {
+						const path = `${scope?.path ?? ""}@for${content.forToken.start}#${index}`;
+						const renames = new Map(scope?.renames ?? []);
+						for (const local of locals) renames.set(local, local + path);
+						const bindings = new Map(scope?.bindings ?? []);
+						bindings.set(content.nameToken.text, element);
+						const iteration: ForScope = { bindings, renames, path };
+						for (const bodyStatement of content.body) {
+							collectStatement(bodyStatement, iteration);
+						}
+					}
+					break;
+				}
 				case "error-directive": {
-					const env = moduleEnv(
-						moduleId,
-						scopes,
-						locationOf(current.name),
-						report,
-						target,
-						hooks,
+					const env = scopedEnv(
+						moduleEnv(
+							moduleId,
+							scopes,
+							locationOf(current.name),
+							report,
+							target,
+							hooks,
+						),
+						scope,
 					);
 					// The keyword's hygiene origin attributes a macro-body `.error`
 					// to the macro's file.
@@ -1089,6 +1203,7 @@ function collect(
 							target,
 							hooks,
 							statement.expansionTrail,
+							scope,
 						),
 					);
 			}
@@ -1125,8 +1240,12 @@ function selectArm(
 	report: Reporter,
 	target: ResolvedTarget,
 	hooks?: StackHooks,
+	scope?: ForScope,
 ): IfArm | undefined {
-	const env = moduleEnv(moduleId, scopes, location, report, target, hooks);
+	const env = scopedEnv(
+		moduleEnv(moduleId, scopes, location, report, target, hooks),
+		scope,
+	);
 	for (const arm of block.arms) {
 		if (arm.condition === null) return arm; // `.else`
 		const value = evaluate(arm.condition, env);
@@ -1208,6 +1327,64 @@ function anchorDefinition(
 		);
 	}
 	return undefined;
+}
+
+/**
+ * A `.for` iteration's evaluation scope: the loop variable's value (plus
+ * outer loops'), and the body-local definitions' iteration-indexed hygiene
+ * renames, applied to references through the env overlay and to definitions
+ * where they are made. `path` accumulates nesting so inner loops' renames
+ * stay distinct across outer iterations.
+ */
+interface ForScope {
+	bindings: Map<string, Value | undefined>;
+	renames: Map<string, string>;
+	path: string;
+}
+
+/** Wrap an env with a `.for` iteration's bindings and renames. */
+function scopedEnv(env: EvalEnv, scope: ForScope | undefined): EvalEnv {
+	if (!scope) return env;
+	return {
+		...env,
+		resolve: (name, origin, span) => {
+			const renamed = scope.renames.get(name);
+			if (renamed !== undefined) return env.resolve(renamed, origin, span);
+			if (scope.bindings.has(name)) return scope.bindings.get(name);
+			return env.resolve(name, origin, span);
+		},
+	};
+}
+
+/** A value's list entries (the transparent `{}` included), or undefined. */
+function listEntriesOf(
+	value: Value,
+): readonly (Value | undefined)[] | undefined {
+	if (typeof value !== "object") return undefined;
+	if (value.type === "list") return value.entries;
+	if (value.type === "dict" && value.entries.size === 0) return [];
+	return undefined;
+}
+
+/**
+ * The names a `.for` body defines - labels and assignments, `.if` arms
+ * included (already statically arm-renamed; collected as spelled). Nested
+ * `.for` bodies are excluded: they scope themselves, with the outer
+ * iteration's path folded into their rename suffix.
+ */
+function forBodyLocalNames(
+	statements: readonly Statement[],
+	into = new Set<string>(),
+): Set<string> {
+	for (const statement of statements) {
+		for (const label of statement.labels) into.add(label.identifier.text);
+		const content = statement.content;
+		if (content?.type === "assignment") into.add(content.identifier.text);
+		if (content?.type === "if-block") {
+			for (const arm of content.arms) forBodyLocalNames(arm.body, into);
+		}
+	}
+	return into;
 }
 
 /** The `.segment()`/`.dbgchannel()`/`.pop` hooks a collect-time env carries;
@@ -1295,9 +1472,18 @@ function defineAssignment(
 	report: Reporter,
 	target: ResolvedTarget,
 	hooks?: StackHooks,
+	scope?: ForScope,
 ): void {
-	const env = moduleEnv(moduleId, scopes, location, report, target, hooks);
-	const { text, start, end, origin } = assignment.identifier;
+	const env = scopedEnv(
+		moduleEnv(moduleId, scopes, location, report, target, hooks),
+		scope,
+	);
+	const { start, end, origin } = assignment.identifier;
+	// Inside a `.for` iteration, a body-local assignment defines under its
+	// iteration-hygiene rename.
+	const text =
+		scope?.renames.get(assignment.identifier.text) ??
+		assignment.identifier.text;
 	const span: readonly [number, number] = [start, end];
 	const definitionModule = origin ?? moduleId;
 
@@ -1553,8 +1739,12 @@ function collectContent(
 	target: ResolvedTarget,
 	hooks?: StackHooks,
 	trail?: readonly ExpansionSite[],
+	scope?: ForScope,
 ): bigint {
-	const env = moduleEnv(moduleId, scopes, location, report, target, hooks);
+	const env = scopedEnv(
+		moduleEnv(moduleId, scopes, location, report, target, hooks),
+		scope,
+	);
 
 	switch (content.type) {
 		case "org": {

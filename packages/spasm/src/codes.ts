@@ -75,6 +75,7 @@ export const Codes = {
 	RangeTooLarge: "SP2052",
 	EntriesType: "SP2053",
 	ReduceEmpty: "SP2054",
+	ForIterableType: "SP2055",
 
 	// 3xxx - encoding, layout, and segments
 	UnknownMnemonic: "SP3001",
@@ -135,6 +136,7 @@ export const Codes = {
 	DuplicateArg: "SP4018",
 	MissingArg: "SP4019",
 	KeywordArgsOnInstruction: "SP3037",
+	DirectiveInForBody: "SP4020",
 
 	// 5xxx - modules
 	ImportCycle: "SP5001",

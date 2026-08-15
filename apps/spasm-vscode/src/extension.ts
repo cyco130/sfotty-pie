@@ -34,6 +34,27 @@ export function activate(context: ExtensionContext): void {
 	client = new LanguageClient("spasm", "spasm", serverOptions, clientOptions);
 	void client.start();
 
+	// The project's .spasm inventory, for auto-import: findFiles applies the
+	// user's exclude settings (plus the explicit node_modules one), which the
+	// server has no way to do itself. Refreshed on create/delete.
+	const sendFiles = async (): Promise<void> => {
+		const files = await workspace.findFiles("**/*.spasm", "**/node_modules/**");
+		await client?.sendNotification(
+			"spasm/files",
+			files.map((f) => f.fsPath),
+		);
+	};
+	const spasmWatcher = workspace.createFileSystemWatcher(
+		"**/*.spasm",
+		false,
+		true, // changes don't alter the inventory
+		false,
+	);
+	spasmWatcher.onDidCreate(() => void sendFiles());
+	spasmWatcher.onDidDelete(() => void sendFiles());
+	context.subscriptions.push(spasmWatcher);
+	void sendFiles();
+
 	// "spasm: Restart language server" - the dev loop for a rebuilt server
 	// bundle (or a wedged server) without reloading the window.
 	context.subscriptions.push(

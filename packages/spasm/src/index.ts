@@ -5,6 +5,7 @@ export type { Message, MessageNote } from "./parser.ts";
 export { SEP, type Definition, type SymbolKind } from "./symbols.ts";
 export type { ModuleScope, Reference } from "./scopes.ts";
 export { DOT_KEYWORDS } from "./lexer.ts";
+export { scanExports, type ScannedExports } from "./scan-exports.ts";
 export { BUILTIN_NAMES } from "./parser.ts";
 export { OPCODES } from "./opcodes.ts";
 export type { AddressValue, Value } from "./value.ts";

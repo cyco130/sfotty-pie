@@ -1,10 +1,12 @@
-import { access, readdir, readFile } from "node:fs/promises";
+import { access, readdir, readFile, stat } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 
 import {
 	assemble,
 	isEncoding,
 	isTargetName,
+	scanExports,
+	type ScannedExports,
 	type Definition,
 	type Host,
 	type Message,
@@ -401,6 +403,152 @@ async function validateAll(): Promise<void> {
 	void connection.languages.semanticTokens.refresh().catch(() => {});
 }
 
+/** The workspace's .spasm inventory, pushed by the extension (findFiles
+ * respects the user's excludes - the server can't). Empty for plain LSP
+ * clients: auto-import then covers analysis modules + libraries only. */
+let projectFiles: string[] = [];
+connection.onNotification("spasm/files", (files: string[]) => {
+	projectFiles = files;
+});
+
+/** Parse-only export index, cached by mtime; open buffers read live. */
+const exportIndex = new Map<
+	string,
+	{ mtime: number; scanned: ScannedExports }
+>();
+async function scannedExportsOf(
+	path: string,
+): Promise<ScannedExports | undefined> {
+	const open = documents
+		.all()
+		.find((d) => URI.parse(d.uri).fsPath === path && d.languageId === "spasm");
+	if (open) return scanExports(open.getText(), path);
+	try {
+		const mtime = (await stat(path)).mtimeMs;
+		const cached = exportIndex.get(path);
+		if (cached && cached.mtime === mtime) return cached.scanned;
+		const scanned = scanExports(await readFile(path, "utf8"), path);
+		exportIndex.set(path, { mtime, scanned });
+		return scanned;
+	} catch {
+		return undefined;
+	}
+}
+
+/** Where an inserted `.import` line goes: after the last import in the
+ * file, else after the leading comment block, else the very top. */
+function importInsertionOffset(text: string): number {
+	const imports = [
+		...text.matchAll(
+			/^[^\S\n]*(?:\w+[^\S\n]*=[^\S\n]*)?\.(?:import|export[^\S\n]+\.import)\b.*$/gim,
+		),
+	];
+	const last = imports.at(-1);
+	if (last) {
+		const end = last.index + last[0].length;
+		return end < text.length ? end + 1 : end;
+	}
+	let offset = 0;
+	for (const line of text.split("\n")) {
+		const trimmed = line.trim();
+		if (trimmed === "" || trimmed.startsWith(";")) {
+			offset += line.length + 1;
+			continue;
+		}
+		break;
+	}
+	return Math.min(offset, text.length);
+}
+
+/** The derived binding identifier for a module specifier (`spasm/branch`
+ * -> `branch`), or undefined when substitution can't make one. */
+function bindingNameFor(spec: string): string | undefined {
+	const base = spec
+		.slice(spec.lastIndexOf("/") + 1)
+		.replace(/\.spasm$/, "")
+		.replaceAll("-", "_");
+	return /^[A-Za-z_]\w*$/.test(base) ? base : undefined;
+}
+
+/**
+ * Auto-import completions: exported names from modules this file doesn't
+ * import yet - the project's library paths, the standard library, and every
+ * workspace module - each accepting with the `.import` line added at the
+ * top. Plus the module itself under its derived binding name
+ * (`branch = .import "spasm/branch"`).
+ */
+async function autoImportItems(
+	doc: TextDocument,
+	docPath: string,
+	range: Range,
+	existingLabels: ReadonlySet<string>,
+): Promise<CompletionItem[]> {
+	const configPath = await findConfig(dirname(docPath));
+	const options = configPath ? (await readConfig(configPath)).options : {};
+	const text = doc.getText();
+
+	// Module spec -> file, libraries first (their specs are nicer).
+	const modules = new Map<string, string>();
+	for (const [name, file] of await libraryModules(options)) {
+		modules.set(name, file);
+	}
+	for (const file of projectFiles) {
+		if (file === docPath || [...modules.values()].includes(file)) continue;
+		const spec = relative(dirname(docPath), file).split(sep).join("/");
+		modules.set(spec.startsWith(".") ? spec : `./${spec}`, file);
+	}
+
+	// Already-imported modules are reachable - nothing to add.
+	const imported = new Set<string>();
+	const scope = analysis.moduleScopes.get(docPath);
+	if (scope) {
+		for (const id of scope.splats) imported.add(id);
+		for (const id of scope.bindings.values()) imported.add(id);
+	}
+
+	const insertAt = doc.positionAt(importInsertionOffset(text));
+	const items: CompletionItem[] = [];
+	const seen = new Set<string>();
+	for (const [spec, file] of modules) {
+		if (imported.has(file)) continue;
+		const scanned = await scannedExportsOf(file);
+		if (!scanned) continue;
+		const importEdit = (statement: string): TextEdit[] => [
+			{ range: { start: insertAt, end: insertAt }, newText: statement + "\n" },
+		];
+		for (const [names, kind] of [
+			[scanned.symbols, 21],
+			[scanned.macros, 3],
+		] as const) {
+			for (const name of names) {
+				if (existingLabels.has(name) || seen.has(name)) continue;
+				seen.add(name);
+				items.push({
+					label: name,
+					kind,
+					labelDetails: { description: spec },
+					textEdit: { range, newText: name },
+					additionalTextEdits: importEdit(`.import "${spec}"`),
+					sortText: `~${name}`, // below what's already in scope
+				});
+			}
+		}
+		const binding = bindingNameFor(spec);
+		if (binding && !existingLabels.has(binding) && !seen.has(binding)) {
+			seen.add(binding);
+			items.push({
+				label: binding,
+				kind: 9,
+				labelDetails: { description: `= .import "${spec}"` },
+				textEdit: { range, newText: binding },
+				additionalTextEdits: importEdit(`${binding} = .import "${spec}"`),
+				sortText: `~${binding}`,
+			});
+		}
+	}
+	return items;
+}
+
 connection.onCompletion(async (params) => {
 	const doc = documents.get(params.textDocument.uri);
 	if (!doc) return null;
@@ -461,10 +609,23 @@ connection.onCompletion(async (params) => {
 		start: doc.positionAt(wordStart),
 		end: doc.positionAt(offset),
 	};
-	return candidates.map((candidate) => ({
+	const items: CompletionItem[] = candidates.map((candidate) => ({
 		...candidate,
 		textEdit: { range, newText: candidate.label },
 	}));
+	// Auto-imports: only where identifiers complete at all, and not inside a
+	// `::` path (its members come from the path's own namespace).
+	if (candidates.length > 0 && !/::[\w@]*$/.test(linePrefix)) {
+		items.push(
+			...(await autoImportItems(
+				doc,
+				path,
+				range,
+				new Set(candidates.map((c) => c.label)),
+			)),
+		);
+	}
+	return items;
 });
 
 /** Directory listing completions for a partial `.import` specifier. */

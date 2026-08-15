@@ -67,7 +67,7 @@ describe("multipass", () => {
 	test("a forward zero-page reference shrinks abs -> zp", () => {
 		// Pass 1 sizes `lda FOO` as absolute (FOO unknown); once FOO resolves to
 		// a zero-page value it shrinks to 2 bytes.
-		expect(asm("lda FOO\nFOO = $50\n").bytes).toEqual([0xa5, 0x50]);
+		expect(asm("lda FOO\nFOO := $50\n").bytes).toEqual([0xa5, 0x50]);
 	});
 });
 
@@ -432,8 +432,8 @@ end:
 
 describe("hello.s end to end", () => {
 	// Inlined (not read from notes.local/) so the test is self-contained.
-	const HELLO = `EXIT = $0200
-STDOUT = $0202
+	const HELLO = `EXIT := $0200
+STDOUT := $0202
 
 ; Header
 .byte "SFOTTY", 0, 0, 0, 0
@@ -843,7 +843,7 @@ describe("macros", () => {
 
 	test("multi-argument call passes whole operands (the mva pattern)", () => {
 		const { bytes, messages } = asm(
-			"ptr = $20\ndst = $22\n" +
+			"ptr := $20\ndst := $22\n" +
 				".macro mva src, dest\n\tlda src\n\tsta dest\n.endmacro\n" +
 				"mva (ptr),y, (dst),y\n",
 		);
@@ -2270,7 +2270,8 @@ describe("macro navigation", () => {
 	const lib = ".export .macro mva src, dst\n\tlda src\n\tsta dst\n.endmacro\n";
 
 	test("a call references the macro; body occurrences reference params", async () => {
-		const main = '.import "lib"\nfoo = $80\nbar = $81\n\tmva foo, bar\n\trts\n';
+		const main =
+			'.import "lib"\nfoo := $80\nbar := $81\n\tmva foo, bar\n\trts\n';
 		const host = memHost({ main, lib });
 		const result = await assemble("main", host);
 		expect(result.diagnostics).toEqual([]);
@@ -2306,7 +2307,7 @@ describe("macro navigation", () => {
 
 	test("a namespaced call references the binding and the macro", async () => {
 		const main =
-			'l = .import "lib"\nfoo = $80\nbar = $81\n\tl::mva foo, bar\n\trts\n';
+			'l = .import "lib"\nfoo := $80\nbar := $81\n\tl::mva foo, bar\n\trts\n';
 		const host = memHost({ main, lib });
 		const result = await assemble("main", host);
 		expect(result.diagnostics).toEqual([]);
@@ -2380,7 +2381,7 @@ describe("macro-expansion diagnostics", () => {
 
 		expect(result.diagnostics).toHaveLength(1);
 		const error = result.diagnostics[0]!;
-		expect(error.code).toBe("SP3004");
+		expect(error.code).toBe("SP2067"); // address in immediate position
 		expect(error.file).toBe("main");
 		// The second `init` - the macro argument, exactly.
 		const arg = main.indexOf("init", main.indexOf("emit_boot"));
@@ -2530,7 +2531,7 @@ describe("macro-expansion trails", () => {
 
 		expect(result.diagnostics).toHaveLength(1);
 		const error = result.diagnostics[0]!;
-		expect(error.code).toBe("SP3004");
+		expect(error.code).toBe("SP2067"); // address in immediate position
 		// Main span: the argument of the outermost, source-level call.
 		expect(error.file).toBe("main");
 		const arg = main.indexOf("init", main.indexOf("wrapper init"));
@@ -2959,7 +2960,7 @@ describe("default arguments", () => {
 
 	test("macro defaults fill in, resolve in the defining module, and accept shapes", async () => {
 		const lib = [
-			"LIB_BASE = $20",
+			"LIB_BASE := $20",
 			".export .macro load val = LIB_BASE, mode = #1",
 			"\tlda val",
 			"\tldx mode",
@@ -2968,7 +2969,7 @@ describe("default arguments", () => {
 		].join("\n");
 		const main = [
 			'.import "lib"',
-			"LIB_BASE = $99 ; a decoy: the default must NOT see this",
+			"LIB_BASE := $99 ; a decoy: the default must NOT see this",
 			"\tload",
 			"\tload $30",
 			"",
@@ -4473,5 +4474,61 @@ describe("addresses from labels", () => {
 		const r = assemble('.org $0600\nhere:\n.dbgtrace "at", here\n\tnop\n', "t");
 		expect(r.diagnostics).toEqual([]);
 		expect(r.debugInfo.records[0]!.items).toEqual(["at", 0x600]);
+	});
+});
+
+describe("operand typing", () => {
+	test("a byte-extracted address as a memory operand is the classic typo", () => {
+		expect(asm(".org $0600\ntable:\nlda <table\n").messages).toEqual([
+			"A memory operand takes an address, not a symbolic integer - `#` makes it immediate, `:=` defines an address",
+		]);
+	});
+
+	test("a symbolic integer as a memory operand is flagged", () => {
+		expect(asm("CONST = 5\nlda CONST\n").messages).toEqual([
+			"A memory operand takes an address, not a symbolic integer - `#` makes it immediate, `:=` defines an address",
+		]);
+	});
+
+	test("an address in immediate position is flagged", () => {
+		expect(asm(".org $0600\ntable:\nlda #table\n").messages).toEqual([
+			"An address is not an immediate value - `#<`/`#>` take its bytes",
+		]);
+	});
+
+	test("literals and proper spellings stay frictionless", () => {
+		const { bytes, messages } = asm(
+			"CONST = 5\nptr := $20\n.org $0600\ntable:\n" +
+				"lda $D40A\nlda #CONST\nlda #<table\nlda ptr\nsta table\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([
+			0xad, 0x0a, 0xd4, 0xa9, 0x05, 0xa9, 0x00, 0xa5, 0x20, 0x8d, 0x00, 0x06,
+		]);
+	});
+
+	test("an addrsize mark forces the encoding", () => {
+		const { bytes, messages } = asm(
+			"ptr := $20\nlda .absolute(ptr)\nlda .zeropage(ptr)\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([0xad, 0x20, 0x00, 0xa5, 0x20]);
+	});
+
+	test("an unsatisfiable force is an error", () => {
+		expect(asm("jmp .zeropage($20)\n").messages).toEqual([
+			"JMP has no zeropage form for this operand shape",
+		]);
+		expect(asm("lda (.absolute($20)),y\n").messages).toEqual([
+			"An indirect pointer is zeropage-wide - it cannot be forced absolute",
+		]);
+	});
+
+	test("branches take addresses and literal targets", () => {
+		const { bytes, messages } = asm(
+			".org $0600\nspin:\n\tbne spin\n\tbeq $0600\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([0xd0, 0xfe, 0xf0, 0xfc]);
 	});
 });

@@ -1607,7 +1607,7 @@ export function constructAddress(
  * address-ness (`.if * > $7FFF` stays frictionless) - only *symbolic*
  * integers are type errors, and the fix for those is spelled `:=`.
  */
-function allLiterals(expr: Expression): boolean {
+export function allLiterals(expr: Expression): boolean {
 	switch (expr.type) {
 		case "decimal":
 		case "hexadecimal":
@@ -1621,10 +1621,11 @@ function allLiterals(expr: Expression): boolean {
 		case "infix-expression":
 			return allLiterals(expr.left) && allLiterals(expr.right);
 		case "conditional-expression":
+			// The condition only *selects* - the value comes from the arms,
+			// so a ternary over literal arms stays untyped even when the
+			// condition is symbolic (`lda (flag) ? $10 : $20`).
 			return (
-				allLiterals(expr.condition) &&
-				allLiterals(expr.thenExpression) &&
-				allLiterals(expr.elseExpression)
+				allLiterals(expr.thenExpression) && allLiterals(expr.elseExpression)
 			);
 		default:
 			return false;

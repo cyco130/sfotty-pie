@@ -9,7 +9,13 @@ import {
 	type Instruction,
 	type Operand,
 } from "./parser.ts";
-import type { OperandShape, OperandValue, Value } from "./value.ts";
+import type {
+	AddressValue,
+	OperandShape,
+	OperandValue,
+	Value,
+} from "./value.ts";
+import { allLiterals } from "./evaluate.ts";
 
 export interface EncodeContext {
 	/** Address of this instruction's first byte, for relative branch offsets. */
@@ -202,7 +208,68 @@ export function encodeInstruction(
 		return [];
 	}
 
+	// The typing rules - the typo protection. A memory operand wants an
+	// address (or an all-literal expression, which is untyped and adopts);
+	// an immediate wants an integer. Only *resolved* values are checked -
+	// an unresolved operand settles on a later pass. Coerced operand values
+	// were wrapped explicitly and answer for themselves.
+	if (!coerced && value !== undefined && expression !== null) {
+		if (mode === "imm" && isAddress(value)) {
+			context.report(
+				Codes.AddressInImmediate,
+				"An address is not an immediate value - `#<`/`#>` take its bytes",
+				span,
+				file,
+			);
+			return [opcode, ...new Array<number>(OPERAND_BYTES[mode]).fill(0)];
+		}
+		if (
+			mode !== "imm" &&
+			mode !== "acc" &&
+			mode !== "imp" &&
+			typeof value === "bigint" &&
+			!allLiterals(expression)
+		) {
+			context.report(
+				Codes.IntegerOperand,
+				"A memory operand takes an address, not a symbolic integer - `#` makes it immediate, `:=` defines an address",
+				span,
+				file,
+			);
+			return [opcode, ...new Array<number>(OPERAND_BYTES[mode]).fill(0)];
+		}
+		// An addrsize mark must be satisfiable: forced zeropage needs a
+		// zeropage form, and the indirect-indexed pointers are inherently
+		// zeropage-wide.
+		if (isAddress(value) && value.addrsize === 1) {
+			if (mode === "abs" || mode === "abx" || mode === "aby") {
+				context.report(
+					Codes.ForcedModeUnavailable,
+					`${name} has no zeropage form for this operand shape`,
+					span,
+					file,
+				);
+			}
+		}
+		if (isAddress(value) && value.addrsize === 2) {
+			if (mode === "inx" || mode === "iny") {
+				context.report(
+					Codes.ForcedModeUnavailable,
+					"An indirect pointer is zeropage-wide - it cannot be forced absolute",
+					span,
+					file,
+				);
+			}
+		}
+	}
+
 	return [opcode, ...encodeOperand(mode, value, span, file, context)];
+}
+
+function isAddress(value: Value | undefined): value is AddressValue {
+	return (
+		typeof value === "object" && value !== null && value.type === "address"
+	);
 }
 
 function isOperandValue(value: Value | undefined): value is OperandValue {

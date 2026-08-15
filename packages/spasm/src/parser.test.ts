@@ -373,13 +373,24 @@ describe("directives", () => {
 		}
 	});
 
-	test("macro params separate with optional commas", () => {
+	test("macro params separate with commas (juxtaposition is an error)", () => {
 		const [s] = parseOk(".macro mva src, dest\n.endmacro\n");
 		const m = s!.content;
 		expect(m?.type).toBe("macro");
 		if (m?.type === "macro") {
 			expect(m.params.map((p) => p.nameToken.text)).toEqual(["src", "dest"]);
 		}
+		const { errors } = parse(
+			new SourceFile("t", ".macro mva src dest\n.endmacro\n"),
+		);
+		expect(errors.length).toBeGreaterThan(0);
+	});
+
+	test("expression lists require commas between items", () => {
+		// Juxtaposition was never planned; it must not silently parse.
+		const { errors } = parse(new SourceFile("t", ".byte 1 2\n"));
+		expect(errors.length).toBeGreaterThan(0);
+		expect(errors[0]!.message).toContain("Newline");
 	});
 
 	test(".out marks a parameter", () => {

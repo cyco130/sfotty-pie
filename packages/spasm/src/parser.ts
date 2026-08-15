@@ -429,8 +429,10 @@ class Parser {
 						nameToken: nameTokenParam,
 						defaultOperand,
 					});
-					// Separating commas are optional, matching the call site.
-					if ((this.#token.type as TokenType) === ",") this.#consume();
+					// Commas are required between params (a trailing one before
+					// the newline is tolerated, like everywhere else).
+					if ((this.#token.type as TokenType) !== ",") break;
+					this.#consume();
 				}
 				this.#expect("newline");
 				const body: Statement[] = [];
@@ -726,25 +728,24 @@ class Parser {
 		return null;
 	}
 
+	// Comma-separated expressions. Separators are required between items -
+	// juxtaposition (`.byte 1 2`) is an error; a trailing comma is accepted,
+	// matching dict literals.
 	#expressionList(): [Expression, Token<",">?][] {
 		const result: [Expression, Token<",">?][] = [];
-		let head = this.#expression(1);
+		let expression: Expression | null = this.#expression(1);
 
 		for (;;) {
-			let comma: Token<","> | undefined;
-			if (this.#token.type === ",") {
-				comma = this.#token;
-				this.#consume();
+			if (this.#token.type !== ",") {
+				result.push([expression]);
+				return result;
 			}
-			result.push([head, comma]);
-			const next = this.#maybeExpression(1);
-
-			if (!next) break;
-
-			head = next;
+			const comma = this.#token;
+			this.#consume();
+			result.push([expression, comma]);
+			expression = this.#maybeExpression(1);
+			if (!expression) return result; // trailing comma
 		}
-
-		return result;
 	}
 
 	#expression(precedence: number): Expression {
@@ -1209,8 +1210,9 @@ class Parser {
 				}
 			}
 			params.push({ nameToken, defaultExpression });
-			// Separating commas are optional, matching macro params.
-			if ((this.#token.type as TokenType) === ",") this.#consume();
+			// Commas are required between params, matching macro params.
+			if ((this.#token.type as TokenType) !== ",") break;
+			this.#consume();
 		}
 		if ((this.#token.type as TokenType) !== ")") return null;
 		this.#consume();

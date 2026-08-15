@@ -105,6 +105,8 @@ function content(c: StatementContent): string {
 			return `.byte ${list(c.list)}`;
 		case "word":
 			return `.word ${list(c.list)}`;
+		case "addr-data":
+			return `.${c.keywordToken.type} ${list(c.list)}`;
 		case "define-segment":
 			return `.define_segment ${c.nameToken.text}`;
 		case "segment":

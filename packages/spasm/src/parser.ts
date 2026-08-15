@@ -213,6 +213,21 @@ class Parser {
 				};
 			}
 
+			// The address emitters: `.addr` (2 bytes), `.zpaddr` (1 byte,
+			// asserts zeropage), `.rtsaddr` (2 bytes of address minus one, for
+			// RTS-dispatch tables). `.byte`/`.word` are integers-only; these
+			// take addresses (and untyped all-literal expressions).
+			case "addr":
+			case "zpaddr":
+			case "rtsaddr": {
+				this.#consume();
+				return {
+					type: "addr-data",
+					keywordToken: token,
+					list: this.#expressionList(),
+				};
+			}
+
 			case "define_segment": {
 				this.#consume();
 				return {
@@ -1901,6 +1916,7 @@ export type StatementContent =
 	| DbgTrace
 	| DbgAssert
 	| DbgChannel
+	| AddrData
 	| ForBlock
 	| RepeatBlock
 	| ScopeBlock;
@@ -2180,6 +2196,13 @@ export interface Byte {
 export interface Word {
 	type: "word";
 	wordToken: Token<"word">;
+	list: [Expression, Token<",">?][];
+}
+
+/** `.addr`/`.zpaddr`/`.rtsaddr` - the address-emitting data statements. */
+export interface AddrData {
+	type: "addr-data";
+	keywordToken: Token<"addr" | "zpaddr" | "rtsaddr">;
 	list: [Expression, Token<",">?][];
 }
 

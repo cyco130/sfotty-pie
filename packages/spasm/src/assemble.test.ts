@@ -59,7 +59,7 @@ describe("basics", () => {
 
 describe("multipass", () => {
 	test("forward references resolve across passes", () => {
-		const { bytes, symbols } = asm(".word later\nlater:\n");
+		const { bytes, symbols } = asm(".addr later\nlater:\n");
 		expect(loc(symbols.get("later"))).toBe(0x0002n);
 		expect(bytes).toEqual([0x02, 0x00]);
 	});
@@ -99,11 +99,11 @@ describe("segments", () => {
 	test("OUTPUT can reference a label in a not-yet-emitted segment", () => {
 		const { bytes, symbols } = asm(
 			'.define_segment "CODE"\n' +
-				'.segment "OUTPUT"\n.word start\n.org $0400\n.emit "CODE"\n' +
+				'.segment "OUTPUT"\n.addr start\n.org $0400\n.emit "CODE"\n' +
 				'.segment "CODE"\nstart:\n\tnop\n',
 		);
 		expect(loc(symbols.get("start"))).toBe(0x0400n);
-		expect(bytes).toEqual([0x00, 0x04, 0xea]); // .word start ($0400), then nop
+		expect(bytes).toEqual([0x00, 0x04, 0xea]); // .addr start ($0400), then nop
 	});
 
 	test("emplace reserves address space without emitting bytes", () => {
@@ -237,7 +237,7 @@ describe("segments", () => {
 
 	test("a reference into a discarded segment errors, with an explanation", () => {
 		const r = assemble(
-			'.discard "A"\n.word entry\n.segment "A"\nentry: .byte 1\n',
+			'.discard "A"\n.addr entry\n.segment "A"\nentry: .byte 1\n',
 			"t",
 		);
 		const error = r.diagnostics.find(
@@ -378,7 +378,7 @@ STDOUT := $0202
 .segment "OUTPUT"
 \t.byte "SFOTTY", 0, 0, 0, 0
 \t.word 0
-\t.word start
+\t.addr start
 \t.word 0
 \t.org $0000
 \t.emplace "ZEROPAGE"
@@ -440,7 +440,7 @@ STDOUT := $0202
 
 ; Vectors
 .word 0       ; NMI (unused)
-.word start   ; reset / entry
+.addr start   ; reset / entry
 .word 0       ; IRQ (unused)
 
 .org $0400
@@ -509,7 +509,7 @@ describe("modules", () => {
 	test("an exported macro is the entry-point channel (no globals)", async () => {
 		const host = memHost({
 			main: '.import "fmt"\nxex start\nstart:\n\tnop\n',
-			fmt: ".export .macro xex entry\n\t.word entry\n.endmacro\n",
+			fmt: ".export .macro xex entry\n\t.addr entry\n.endmacro\n",
 		});
 		const r = await assemble("main", host);
 		expect(r.diagnostics.map((d) => d.message)).toEqual([]);
@@ -601,7 +601,7 @@ describe("modules", () => {
 .segment "OUTPUT"
 \t.byte "SFOTTY", 0, 0, 0, 0
 \t.word 0
-\t.word start
+\t.addr start
 \t.word 0
 \t.org $0000
 \t.emplace "ZEROPAGE"
@@ -1728,7 +1728,7 @@ describe("conditional assembly (.if/.elseif/.else/.endif)", () => {
 
 	test("a label on the .if statement names the winning arm's address", () => {
 		const { bytes, symbols, messages } = asm(
-			".org $0400\nentry: .if 1\n\tnop\n.endif\n.word entry\n",
+			".org $0400\nentry: .if 1\n\tnop\n.endif\n.addr entry\n",
 		);
 		expect(messages).toEqual([]);
 		expect(loc(symbols.get("entry"))).toBe(0x0400n);
@@ -1967,7 +1967,7 @@ describe("export name forms", () => {
 
 	test(".export label: defines and exports in place", async () => {
 		const host = memHost({
-			main: '.import "lib"\n.word start\n',
+			main: '.import "lib"\n.addr start\n',
 			lib: "\t.byte 9\n.export start:\n\tnop\n",
 		});
 		const r = await assemble("main", host);
@@ -3361,7 +3361,7 @@ describe("lists", () => {
 
 	test("labels work as elements (addresses through the fixpoint)", () => {
 		const { bytes, messages } = asm(
-			".org $0600\nT = { here, there }\nhere:\n\trts\nthere:\n\trts\n.word T[1]\n",
+			".org $0600\nT = { here, there }\nhere:\n\trts\nthere:\n\trts\n.addr T[1]\n",
 		);
 		expect(messages).toEqual([]);
 		expect(bytes).toEqual([0x60, 0x60, 0x01, 0x06]);
@@ -4530,5 +4530,67 @@ describe("operand typing", () => {
 		);
 		expect(messages).toEqual([]);
 		expect(bytes).toEqual([0xd0, 0xfe, 0xf0, 0xfc]);
+	});
+});
+
+describe("address data statements", () => {
+	test(".addr emits an address's two bytes", () => {
+		const { bytes, messages } = asm(
+			".org $0600\nstart:\n\trts\n.addr start, $1234\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([0x60, 0x00, 0x06, 0x34, 0x12]);
+	});
+
+	test(".rtsaddr emits address minus one, wrapping", () => {
+		const { bytes, messages } = asm(
+			".org $0600\nstart:\n\trts\n.rtsaddr start, $0000\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([0x60, 0xff, 0x05, 0xff, 0xff]);
+	});
+
+	test(".zpaddr emits a zeropage address's byte and asserts the range", () => {
+		const { bytes, messages } = asm("ptr := $20\n.zpaddr ptr, $34\n");
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([0x20, 0x34]);
+		expect(asm("far := $0600\n.zpaddr far\n").messages).toEqual([
+			"Address out of range - zeropage is $00-$FF",
+		]);
+		expect(asm(".zpaddr .absolute($20)\n").messages).toEqual([
+			"`.zpaddr` emits a zeropage address - it cannot take one forced wider",
+		]);
+	});
+
+	test("a list of addresses splats (the jump-table idiom)", () => {
+		const { bytes, messages } = asm(
+			".org $0600\na_:\n\trts\nb_:\n\trts\n.rtsaddr { a_, b_ }\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([0x60, 0x60, 0xff, 0x05, 0x00, 0x06]);
+	});
+
+	test("the address emitters reject non-addresses", () => {
+		expect(asm("N = 5\n.addr N\n").messages).toEqual([
+			"`.addr` takes addresses, not an integer",
+		]);
+		expect(asm('.addr "text"\n').messages).toEqual([
+			"`.addr` takes addresses, not a string",
+		]);
+	});
+
+	test(".byte/.word reject addresses with pointers to the emitters", () => {
+		expect(asm(".org $0600\nhere:\n.word here\n").messages).toEqual([
+			"An address is not `.word` data - `.addr`/`.rtsaddr` emit addresses, `.integer()` lowers",
+		]);
+		expect(asm(".org $0600\nhere:\n.byte here\n").messages).toEqual([
+			"An address is not `.byte` data - `.zpaddr` emits zeropage addresses, `<`/`>` take bytes",
+		]);
+	});
+
+	test("byte extraction still feeds .byte", () => {
+		const { bytes, messages } = asm(".org $0600\nhere:\n.byte <here, >here\n");
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([0x00, 0x06]);
 	});
 });

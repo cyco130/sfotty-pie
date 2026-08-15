@@ -90,6 +90,8 @@ export const Codes = {
 	AddressInImmediate: "SP2067",
 	IntegerOperand: "SP2068",
 	ForcedModeUnavailable: "SP2069",
+	AddressAsData: "SP2070",
+	AddrRequiresAddress: "SP2071",
 
 	// 3xxx - encoding, layout, and segments
 	UnknownMnemonic: "SP3001",

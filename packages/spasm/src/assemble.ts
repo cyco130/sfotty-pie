@@ -6,7 +6,13 @@ import {
 	type PendingDebugRecord,
 } from "./debug-info.ts";
 import { encodeInstruction } from "./encode.ts";
-import { aKind, constructAddress, evaluate, type EvalEnv } from "./evaluate.ts";
+import {
+	aKind,
+	allLiterals,
+	constructAddress,
+	evaluate,
+	type EvalEnv,
+} from "./evaluate.ts";
 import { render, Segment } from "./layout.ts";
 import { loadModules, type Host, type LoadedModule } from "./loader.ts";
 import {
@@ -2050,6 +2056,21 @@ function collectContent(
 			return location + BigInt(bytes.length);
 		}
 
+		case "addr-data": {
+			const keyword = content.keywordToken;
+			const bytes: number[] = [];
+			for (const [expr] of content.list) {
+				emitAddrData(expr, env, bytes, keyword.type);
+			}
+			output.items.push({
+				kind: "bytes",
+				bytes,
+				moduleId,
+				span: [keyword.start, keyword.end],
+			});
+			return location + BigInt(bytes.length);
+		}
+
 		case "res": {
 			// Deferred to render, where the count evaluates at the exact LC - a
 			// collect-time count would bake the previous pass's segment base into
@@ -2173,11 +2194,17 @@ function emitData(
 		return; // the transparent empty: an empty list, zero bytes
 	}
 
-	// TODO(addresses A4): `.byte`/`.word` go integers-only and the address
-	// emitters (`.addr`/`.zpaddr`/`.rtsaddr`) take over; until then an
-	// address lowers to its base so label data keeps assembling.
+	// `.byte`/`.word` are integers-only: an address belongs in the address
+	// emitters, or lowers a byte at a time.
 	if (typeof value === "object" && value.type === "address") {
-		emitScalar(value.base, env, output, size, span);
+		env.report(
+			Codes.AddressAsData,
+			size === 2
+				? "An address is not `.word` data - `.addr`/`.rtsaddr` emit addresses, `.integer()` lowers"
+				: "An address is not `.byte` data - `.zpaddr` emits zeropage addresses, `<`/`>` take bytes",
+			span,
+		);
+		for (let i = 0; i < size; i++) output.push(0);
 		return;
 	}
 
@@ -2229,6 +2256,98 @@ function emitData(
 	}
 
 	emitScalar(value, env, output, size, span);
+}
+
+/**
+ * Emit one entry of an address-emitting data statement: `.addr` the two
+ * bytes of an address, `.rtsaddr` of the address minus one (RTS pushes
+ * return-minus-one, so dispatch tables pre-decrement), `.zpaddr` the one
+ * byte of a zeropage address. Addresses only - plus untyped all-literal
+ * expressions, which adopt, and lists of addresses, which splat one level
+ * like `.byte`'s. An absolute/far-marked address in `.zpaddr` is as
+ * unsatisfiable as it is in an indirect pointer.
+ */
+function emitAddrData(
+	expr: Expression,
+	env: EvalEnv,
+	output: number[],
+	keyword: "addr" | "zpaddr" | "rtsaddr",
+): void {
+	const size = keyword === "zpaddr" ? 1 : 2;
+	const value = evaluate(expr, env);
+	const span = getExpressionLocation(expr);
+	if (value === undefined) {
+		for (let i = 0; i < size; i++) output.push(0); // placeholder
+		return;
+	}
+	const entries =
+		typeof value === "object" && value.type === "list"
+			? value.entries
+			: typeof value === "object" &&
+				  value.type === "dict" &&
+				  value.entries.size === 0
+				? []
+				: [value];
+	for (const element of entries) {
+		if (element === undefined) {
+			for (let i = 0; i < size; i++) output.push(0); // placeholder
+			continue;
+		}
+		let base: bigint;
+		let addrsize: 1 | 2 | 3 | null = null;
+		if (typeof element === "object" && element.type === "address") {
+			base = element.base;
+			addrsize = element.addrsize;
+		} else if (
+			typeof element === "bigint" &&
+			element === value &&
+			allLiterals(expr)
+		) {
+			base = element; // untyped literal adopts
+		} else {
+			env.report(
+				Codes.AddrRequiresAddress,
+				`\`.${keyword}\` takes addresses, not ${aKind(element)}`,
+				span,
+			);
+			for (let i = 0; i < size; i++) output.push(0);
+			continue;
+		}
+		if (keyword === "zpaddr") {
+			if (addrsize === 2 || addrsize === 3) {
+				env.report(
+					Codes.ForcedModeUnavailable,
+					"`.zpaddr` emits a zeropage address - it cannot take one forced wider",
+					span,
+				);
+				output.push(0);
+				continue;
+			}
+			if (base < 0n || base > 0xffn) {
+				env.report(
+					Codes.AddressRange,
+					"Address out of range - zeropage is $00-$FF",
+					span,
+				);
+				output.push(0);
+				continue;
+			}
+			output.push(Number(base & 0xffn));
+			continue;
+		}
+		const emitted =
+			keyword === "rtsaddr" ? (base - 1n + 0x10000n) % 0x10000n : base;
+		if (emitted < 0n || emitted > 0xffffn) {
+			env.report(
+				Codes.AddressRange,
+				"Address out of range - the address space is $0000-$FFFF",
+				span,
+			);
+			output.push(0, 0);
+			continue;
+		}
+		output.push(Number(emitted & 0xffn), Number((emitted >> 8n) & 0xffn));
+	}
 }
 
 /** Emit one integer at the data size, range-checked. */

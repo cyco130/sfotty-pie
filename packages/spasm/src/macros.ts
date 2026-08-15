@@ -963,6 +963,7 @@ function recordParamUses(
 			switch (content?.type) {
 				case "byte":
 				case "word":
+				case "addr-data":
 				case "dbgtrace":
 				case "dbgassert":
 					for (const [expression] of content.list) walkExpr(expression);
@@ -1273,6 +1274,7 @@ function substituteContent(
 	switch (content.type) {
 		case "byte":
 		case "word":
+		case "addr-data":
 			content.list = content.list.map(([e, comma]) => [
 				substituteExpr(e, subst, origin, report),
 				comma,
@@ -1801,6 +1803,7 @@ function validateBody(
 			switch (content.type) {
 				case "byte":
 				case "word":
+				case "addr-data":
 				case "dbgtrace":
 				case "dbgassert":
 					for (const [e] of content.list) check(e);
@@ -2040,6 +2043,7 @@ function visitContentExpressions(
 	switch (content.type) {
 		case "byte":
 		case "word":
+		case "addr-data":
 		case "dbgtrace":
 		case "dbgassert":
 			for (const [expression] of content.list)

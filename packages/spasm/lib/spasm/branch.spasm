@@ -1,0 +1,199 @@
+; Relaxing long branches and known-condition jumps.
+;
+; The j-family is a branch without the range limit: a plain 2-byte branch
+; when the target is in reach, the inverted branch over a jmp when not. The
+; in-range test below: a branch's operand is relative to the byte after it
+; (* + 2 at the branch), so -128 <= target - (* + 2) <= 127 - spelled as
+; `target - * < 130 && * - target < 127`. Multipass shrinks these like any
+; operand: sizes only shrink, so distances only shrink, and an in-range
+; branch never grows back.
+;
+; The k-family is an unconditional jump riding a flag the caller asserts
+; (`clc` then `kvc target` - "always taken"): the 2-byte branch when in
+; reach, a plain jmp when not. Under -g the branch form carries a .dbgassert
+; verifying the claimed flag - a wrong claim is a fall-through bug, and the
+; assert catches it where it happens.
+
+; Long-range bne: branch to `target` when the zero flag is clear.
+
+.export .macro jne target
+	.if target - * < 130 && * - target < 127
+		bne target
+	.else
+		beq :+
+		jmp target
+	:
+	.endif
+.endmacro
+
+; Long-range beq: branch to `target` when the zero flag is set.
+
+.export .macro jeq target
+	.if target - * < 130 && * - target < 127
+		beq target
+	.else
+		bne :+
+		jmp target
+	:
+	.endif
+.endmacro
+
+; Long-range bcc: branch to `target` when the carry flag is clear.
+
+.export .macro jcc target
+	.if target - * < 130 && * - target < 127
+		bcc target
+	.else
+		bcs :+
+		jmp target
+	:
+	.endif
+.endmacro
+
+; Long-range bcs: branch to `target` when the carry flag is set.
+
+.export .macro jcs target
+	.if target - * < 130 && * - target < 127
+		bcs target
+	.else
+		bcc :+
+		jmp target
+	:
+	.endif
+.endmacro
+
+; Long-range bmi: branch to `target` when the negative flag is set.
+
+.export .macro jmi target
+	.if target - * < 130 && * - target < 127
+		bmi target
+	.else
+		bpl :+
+		jmp target
+	:
+	.endif
+.endmacro
+
+; Long-range bpl: branch to `target` when the negative flag is clear.
+
+.export .macro jpl target
+	.if target - * < 130 && * - target < 127
+		bpl target
+	.else
+		bmi :+
+		jmp target
+	:
+	.endif
+.endmacro
+
+; Long-range bvc: branch to `target` when the overflow flag is clear.
+
+.export .macro jvc target
+	.if target - * < 130 && * - target < 127
+		bvc target
+	.else
+		bvs :+
+		jmp target
+	:
+	.endif
+.endmacro
+
+; Long-range bvs: branch to `target` when the overflow flag is set.
+
+.export .macro jvs target
+	.if target - * < 130 && * - target < 127
+		bvs target
+	.else
+		bvc :+
+		jmp target
+	:
+	.endif
+.endmacro
+
+; Jump to `target`, the zero flag known clear: bne, or jmp out of range.
+
+.export .macro kne target
+	.if target - * < 130 && * - target < 127
+		.dbgassert .cpu::ne
+		bne target
+	.else
+		jmp target
+	.endif
+.endmacro
+
+; Jump to `target`, the zero flag known set: beq, or jmp out of range.
+
+.export .macro keq target
+	.if target - * < 130 && * - target < 127
+		.dbgassert .cpu::eq
+		beq target
+	.else
+		jmp target
+	.endif
+.endmacro
+
+; Jump to `target`, the carry flag known clear: bcc, or jmp out of range.
+
+.export .macro kcc target
+	.if target - * < 130 && * - target < 127
+		.dbgassert .cpu::cc
+		bcc target
+	.else
+		jmp target
+	.endif
+.endmacro
+
+; Jump to `target`, the carry flag known set: bcs, or jmp out of range.
+
+.export .macro kcs target
+	.if target - * < 130 && * - target < 127
+		.dbgassert .cpu::cs
+		bcs target
+	.else
+		jmp target
+	.endif
+.endmacro
+
+; Jump to `target`, the negative flag known set: bmi, or jmp out of range.
+
+.export .macro kmi target
+	.if target - * < 130 && * - target < 127
+		.dbgassert .cpu::mi
+		bmi target
+	.else
+		jmp target
+	.endif
+.endmacro
+
+; Jump to `target`, the negative flag known clear: bpl, or jmp out of range.
+
+.export .macro kpl target
+	.if target - * < 130 && * - target < 127
+		.dbgassert .cpu::pl
+		bpl target
+	.else
+		jmp target
+	.endif
+.endmacro
+
+; Jump to `target`, the overflow flag known clear: bvc, or jmp out of range.
+
+.export .macro kvc target
+	.if target - * < 130 && * - target < 127
+		.dbgassert .cpu::vc
+		bvc target
+	.else
+		jmp target
+	.endif
+.endmacro
+
+; Jump to `target`, the overflow flag known set: bvs, or jmp out of range.
+
+.export .macro kvs target
+	.if target - * < 130 && * - target < 127
+		.dbgassert .cpu::vs
+		bvs target
+	.else
+		jmp target
+	.endif
+.endmacro

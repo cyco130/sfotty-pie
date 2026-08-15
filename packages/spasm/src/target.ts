@@ -15,10 +15,10 @@ export interface ResolvedTarget {
 	/** The default text encoding (`.encode`/`.length`, `'c'` literals, and
 	 *  `"string"` data lowering). */
 	encoding: Encoding;
-	/** The standard-library directories this target searches, in order -
-	 * subdirectory names under the shipped `lib/` root. Target-specific
-	 * modules shadow `common` ones; a directory that doesn't exist (yet)
-	 * is skipped. */
+	/** The standard-library *prefixes* this target exposes - top-level
+	 * directories under the shipped `lib/` root, named in imports
+	 * (`.import "spasm/branch"`, `.import "atari/pokey"`). Everything is
+	 * scoped; a prefix outside this list doesn't resolve for the target. */
 	libraries: readonly string[];
 }
 
@@ -27,13 +27,13 @@ export const TARGETS: Record<TargetName, ResolvedTarget> = {
 		name: "generic",
 		cpu: "nmos",
 		encoding: "utf8",
-		libraries: ["common"],
+		libraries: ["spasm"],
 	},
 	atari: {
 		name: "atari",
 		cpu: "nmos",
 		encoding: "atari",
-		libraries: ["atari", "common"],
+		libraries: ["atari", "spasm"],
 	},
 };
 

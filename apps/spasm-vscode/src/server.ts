@@ -13,7 +13,7 @@ import {
 } from "@sfotty-pie/spasm";
 import {
 	createFileHost,
-	librarySearchPaths,
+	libraryModules,
 	type FileHostOptions,
 } from "@sfotty-pie/spasm/file-host";
 
@@ -522,45 +522,17 @@ async function libraryModuleItems(
 ) {
 	const configPath = await findConfig(dirname(docPath));
 	const options = configPath ? (await readConfig(configPath)).options : {};
-	const seen = new Set<string>();
-	const items: {
-		label: string;
-		kind: 9;
-		detail: string;
-		textEdit: { range: Range; newText: string };
-	}[] = [];
 	const range = {
 		start: doc.positionAt(offset - partial.length),
 		end: doc.positionAt(offset),
 	};
-	for (const searchPath of librarySearchPaths(options)) {
-		let entries;
-		try {
-			entries = await readdir(searchPath, {
-				withFileTypes: true,
-				recursive: true,
-			});
-		} catch {
-			continue; // a not-yet-existing library directory
-		}
-		for (const entry of entries) {
-			if (!entry.isFile() || !entry.name.endsWith(".spasm")) continue;
-			const full = join(entry.parentPath, entry.name);
-			const name = relative(searchPath, full)
-				.split(sep)
-				.join("/")
-				.replace(/\.spasm$/, "");
-			if (seen.has(name)) continue; // shadowed, like resolution
-			seen.add(name);
-			items.push({
-				label: name,
-				kind: 9, // LSP CompletionItemKind.Module
-				detail: relative(dirname(docPath), searchPath) || searchPath,
-				textEdit: { range, newText: name },
-			});
-		}
-	}
-	return items;
+	const modules = await libraryModules(options);
+	return [...modules.entries()].map(([name, file]) => ({
+		label: name,
+		kind: 9 as const, // LSP CompletionItemKind.Module
+		detail: relative(dirname(docPath), dirname(file)) || dirname(file),
+		textEdit: { range, newText: name },
+	}));
 }
 
 /** The qualified symbol under `offset` in `path` - a reference, or the

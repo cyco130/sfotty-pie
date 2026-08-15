@@ -82,10 +82,10 @@ test("a failed search lists the paths it tried", async () => {
 	expect(errors[0]).toContain(join(root, "liba"));
 });
 
-test("the standard library resolves `spasm` and matches package.json", async () => {
+test("the standard library resolves `spasm/version`, matching package.json", async () => {
 	const entry = write(
 		"proj5/main.spasm",
-		'spasm = .import "spasm"\n.byte spasm::MAJOR, spasm::MINOR\n',
+		'spasm = .import "spasm/version"\n.byte spasm::MAJOR, spasm::MINOR\n',
 	);
 	const { version } = (await import("../package.json")) as unknown as {
 		version: string;
@@ -98,10 +98,10 @@ test("the standard library resolves `spasm` and matches package.json", async () 
 });
 
 test("a user library path shadows the standard library", async () => {
-	write("shadow/spasm.spasm", '.export VERSION = "not-really"\n');
+	write("shadow/spasm/version.spasm", '.export VERSION = "not-really"\n');
 	const entry = write(
 		"proj6/main.spasm",
-		'spasm = .import "spasm"\n.byte spasm::VERSION = "not-really" ? 1 : 0\n',
+		'spasm = .import "spasm/version"\n.byte spasm::VERSION = "not-really" ? 1 : 0\n',
 	);
 	expect((await messages(entry, { libraryPaths: ["shadow"] })).bytes).toEqual([
 		1,
@@ -109,11 +109,18 @@ test("a user library path shadows the standard library", async () => {
 });
 
 test("--no-std-lib disables the standard library", async () => {
-	const entry = write("proj7/main.spasm", '.import "spasm"\n');
+	const entry = write("proj7/main.spasm", '.import "spasm/version"\n');
 	const { messages: errors } = await messages(entry, {
 		standardLibrary: false,
 	});
-	expect(errors[0]).toContain('Cannot resolve module "spasm"');
+	expect(errors[0]).toContain('Cannot resolve module "spasm/version"');
+});
+
+test("a prefix outside the target's libraries does not resolve", async () => {
+	// `atari/...` is gated behind the atari target even if a file existed.
+	const entry = write("proj9/main.spasm", '.import "atari/pokey"\n');
+	const { messages: errors } = await messages(entry, {});
+	expect(errors[0]).toContain('Cannot resolve module "atari/pokey"');
 });
 
 test("the same library module reached two ways is one module", async () => {

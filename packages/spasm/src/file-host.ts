@@ -3,9 +3,9 @@
 // drift. Node-only (filesystem probing) - shipped as the `./file-host`
 // subpath export so browser bundles of the core never pull `node:fs`.
 import { existsSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Host } from "./loader.ts";
 import { resolveTarget, type AssembleOptions } from "./target.ts";
@@ -61,31 +61,73 @@ export interface FileHostOptions extends AssembleOptions {
  * - Bare never checks the importing file's directory; relative never
  *   searches library paths. Every import spells its intent.
  */
-/**
- * The ordered directories a bare import searches under `options`: the
- * configured library paths, then the target's standard-library directories.
- * Exported for tooling (import completion) so its idea of "what's
- * importable" is the resolver's.
- */
-export function librarySearchPaths(
-	options: FileHostOptions = {},
-): readonly string[] {
+/** The user-configured library directories, resolved absolute, in order. */
+function userLibraryPaths(options: FileHostOptions): readonly string[] {
 	const baseDir = options.baseDir ?? process.cwd();
-	const userPaths = (options.libraryPaths ?? []).map((p) =>
-		resolve(baseDir, p),
-	);
-	const target = resolveTarget(options);
-	const standardPaths =
-		options.standardLibrary === false
-			? []
-			: target.libraries.map((name) =>
-					join(options.standardLibraryRoot ?? standardLibraryRoot(), name),
-				);
-	return [...userPaths, ...standardPaths];
+	return (options.libraryPaths ?? []).map((p) => resolve(baseDir, p));
+}
+
+/** The stdlib root plus the target's visible prefixes, or null when the
+ * standard library is disabled. Everything in the library is scoped
+ * (`spasm/...`, `atari/...`); a name outside the target's prefixes doesn't
+ * resolve. */
+function standardLibrary(
+	options: FileHostOptions,
+): { root: string; prefixes: readonly string[] } | null {
+	if (options.standardLibrary === false) return null;
+	return {
+		root: options.standardLibraryRoot ?? standardLibraryRoot(),
+		prefixes: resolveTarget(options).libraries,
+	};
+}
+
+/**
+ * Every importable bare name visible under `options`, name -> resolved
+ * file - the user library paths first, then the target-visible slice of
+ * the standard library; first occurrence wins, like resolution. Exported
+ * for tooling (import completion) so its idea of "what's importable" is
+ * the resolver's.
+ */
+export async function libraryModules(
+	options: FileHostOptions = {},
+): Promise<Map<string, string>> {
+	const modules = new Map<string, string>();
+	const collect = async (
+		dir: string,
+		visible: (name: string) => boolean,
+	): Promise<void> => {
+		let entries;
+		try {
+			entries = await readdir(dir, { withFileTypes: true, recursive: true });
+		} catch {
+			return; // a not-yet-existing library directory
+		}
+		for (const entry of entries) {
+			if (!entry.isFile() || !entry.name.endsWith(".spasm")) continue;
+			const full = join(entry.parentPath, entry.name);
+			const name = relative(dir, full)
+				.split(sep)
+				.join("/")
+				.replace(/\.spasm$/, "");
+			if (!visible(name) || modules.has(name)) continue;
+			modules.set(name, full);
+		}
+	};
+	for (const path of userLibraryPaths(options)) {
+		await collect(path, () => true);
+	}
+	const standard = standardLibrary(options);
+	if (standard) {
+		await collect(standard.root, (name) =>
+			standard.prefixes.includes(name.slice(0, name.indexOf("/"))),
+		);
+	}
+	return modules;
 }
 
 export function createFileHost(options: FileHostOptions = {}): Host {
-	const searchPaths = librarySearchPaths(options);
+	const userPaths = userLibraryPaths(options);
+	const standard = standardLibrary(options);
 
 	return {
 		resolve: (specifier, fromId) => {
@@ -105,14 +147,29 @@ export function createFileHost(options: FileHostOptions = {}): Host {
 			const fileName = hasExtension(specifier)
 				? specifier
 				: specifier + ".spasm";
-			for (const path of searchPaths) {
+			for (const path of userPaths) {
 				const candidate = join(path, fileName);
 				if (existsSync(candidate)) return candidate;
 			}
+			// The standard library: scoped names only, gated by the target's
+			// visible prefixes.
+			if (standard) {
+				const prefix = fileName.slice(0, fileName.indexOf("/"));
+				if (standard.prefixes.includes(prefix)) {
+					const candidate = join(standard.root, fileName);
+					if (existsSync(candidate)) return candidate;
+				}
+			}
+			const searched = [
+				...userPaths,
+				...(standard
+					? standard.prefixes.map((p) => join(standard.root, p))
+					: []),
+			];
 			throw new Error(
 				`"${fileName}" is not in the library paths (searched ${
-					searchPaths.length
-						? searchPaths.join(", ")
+					searched.length
+						? searched.join(", ")
 						: "none - no library paths configured"
 				})`,
 			);

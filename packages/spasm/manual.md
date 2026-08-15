@@ -33,12 +33,12 @@ Spasm is a multipass cross-assembler for the 6502 (documented opcodes only). Its
 The simplest program uses none of that machinery. Everything you write goes, by default, straight into the output file:
 
 ```
-; hello.s - every byte lands in the output file directly
+; hello.spasm - every byte lands in the output file directly
 	.byte "HELLO", $0A, 0
 ```
 
 ```
-$ spasm hello.s -o hello.bin
+$ spasm hello.spasm -o hello.bin
 ```
 
 A more realistic flat program mixes raw file bytes (headers) with code placed at a run address:
@@ -358,7 +358,7 @@ To select a _value_ conditionally, use an expression instead of an `.if` (compar
 
 ## Modules
 
-A source file is a module. Modules form a graph through imports, each module is loaded and evaluated once (a diamond does not duplicate), and import cycles are reported as errors. With the CLI, the module id is the file path and `.import` specifiers resolve like relative paths: `.import "./lib/atari/pia.s"`. Imports conventionally sit at the top of the file, though the loader accepts them anywhere at top level.
+A source file is a module. Modules form a graph through imports, each module is loaded and evaluated once (a diamond does not duplicate), and import cycles are reported as errors. With the CLI, the module id is the file path and `.import` specifiers resolve like relative paths: `.import "./lib/atari/pia.spasm"`. Imports conventionally sit at the top of the file, though the loader accepts them anywhere at top level.
 
 A module's symbols are **private by default**. `.export` publishes them, in several forms:
 
@@ -381,8 +381,8 @@ Importing has two forms:
 **Splat import** - `.import "m"` makes all of `m`'s exports resolvable by their bare names in the importing module:
 
 ```
-.import "./lib.s"
-	lda RAND        ; RAND is exported by lib.s
+.import "./lib.spasm"
+	lda RAND        ; RAND is exported by lib.spasm
 ```
 
 Name resolution checks the module's own symbols first, then its splat imports in source order (first import that exports the name wins).
@@ -390,12 +390,12 @@ Name resolution checks the module's own symbols first, then its splat imports in
 **Namespaced import** - `name = .import "m"` binds the module's exports to a namespace instead. Values are reached with `::`, and exported macros are called through the same path:
 
 ```
-pia = .import "./lib/atari/pia.s"
+pia = .import "./lib/atari/pia.spasm"
 
 	lda pia::PORTA
 	and #pia::JoystickBits::UP    ; paths chain into exported dictionaries
 
-utils = .import "./utils.s"
+utils = .import "./utils.spasm"
 	utils::memcpy dest, src, 8    ; statement position: an exported macro call
 ```
 
@@ -467,7 +467,7 @@ Other rules:
 Output formats are ordinary exported macros that script segment layout, taking the program's entry point (and anything else they need) as parameters. The Atari XEX format used by the samples:
 
 ```
-; xex.s
+; xex.spasm
 .export .macro output_xex start, load
 	.define_segment "CODE"
 	.define_segment "RODATA"
@@ -498,8 +498,8 @@ chunk_end:
 A program applies it with one call and then just fills the segments:
 
 ```
-; game.s
-.import "./xex.s"
+; game.spasm
+.import "./xex.spasm"
 
 output_xex start, $2000
 

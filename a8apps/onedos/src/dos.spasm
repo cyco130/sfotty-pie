@@ -1,11 +1,11 @@
-.import "./lib/xex-output.s"
+.import "./lib/xex-output.spasm"
 
-sio = .import "./lib/sio.s"
-cio = .import "./lib/cio.s"
+sio = .import "./lib/sio.spasm"
+cio = .import "./lib/cio.spasm"
 
-.import "./public.s"
+.import "./public.spasm"
 
-adfs = .import "./adfs/adfs.s"
+adfs = .import "./adfs/adfs.spasm"
 
 output_xex cold_init, DOSLOAD, dos_end
 

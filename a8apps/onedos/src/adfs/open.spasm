@@ -1,11 +1,11 @@
-.import "../public.s"
-.import "../lib/error.s"
-cio = .import "../lib/cio.s"
-.import "./constants.s"
+.import "../public.spasm"
+.import "../lib/error.spasm"
+cio = .import "../lib/cio.spasm"
+.import "./constants.spasm"
 
-.import "../enter-exit.s"
-.import "../disk-io.s"
-fcb = .import "../fcb.s"
+.import "../enter-exit.spasm"
+.import "../disk-io.spasm"
+fcb = .import "../fcb.spasm"
 
 .export open
 

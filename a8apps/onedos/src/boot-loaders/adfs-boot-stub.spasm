@@ -1,5 +1,5 @@
-.import "../lib/boot-output.s"
-cio = .import "../lib/cio.s"
+.import "../lib/boot-output.spasm"
+cio = .import "../lib/cio.spasm"
 
 output_atari_boot LOAD_ADDRESS, init, boot_continuation
 

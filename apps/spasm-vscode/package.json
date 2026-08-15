@@ -30,7 +30,7 @@
           "spasm"
         ],
         "extensions": [
-          ".s"
+          ".spasm"
         ],
         "configuration": "./language-configuration.json"
       }

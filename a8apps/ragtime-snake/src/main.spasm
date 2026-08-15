@@ -1,9 +1,9 @@
 ; Ragtime Snake - scaffold. Proof of life: plays the song, one player tick
 ; per frame, and starts it over when it ends. Replace with an actual game.
 
-.import "./xex.s"
-player = .import "./music-player.s"
-music = .import "./music.s"
+.import "./xex.spasm"
+player = .import "./music-player.spasm"
+music = .import "./music.spasm"
 
 output_xex start, $2000
 

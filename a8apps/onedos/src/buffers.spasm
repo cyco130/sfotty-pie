@@ -1,8 +1,8 @@
-.import "./config.s"
+.import "./config.spasm"
 
-.import "./public.s"
-.import "./lib/error.s"
-sio = .import "./lib/sio.s"
+.import "./public.spasm"
+.import "./lib/error.spasm"
+sio = .import "./lib/sio.spasm"
 
 .code
 

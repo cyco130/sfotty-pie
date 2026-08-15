@@ -1,4 +1,4 @@
-sio = .import "./lib/sio.s"
+sio = .import "./lib/sio.spasm"
 
 .code
 

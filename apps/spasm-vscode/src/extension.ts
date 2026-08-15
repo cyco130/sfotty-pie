@@ -26,7 +26,7 @@ export function activate(context: ExtensionContext): void {
 			// closed modules of an open project.
 			fileEvents: [
 				workspace.createFileSystemWatcher("**/spasm.jsonc"),
-				workspace.createFileSystemWatcher("**/*.s"),
+				workspace.createFileSystemWatcher("**/*.spasm"),
 			],
 		},
 	};

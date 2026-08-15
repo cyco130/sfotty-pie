@@ -5,8 +5,8 @@
 ; from sector 4 onward - `file_size` is patched by the image builder - and
 ; honors the INITAD/RUNAD protocol like DOS does.
 
-.import "./atari.s"
-.import "./atari-boot.s"
+.import "./atari.spasm"
+.import "./atari-boot.spasm"
 
 ; Loaded at the standard boot address
 LOAD_ADDRESS := $0700

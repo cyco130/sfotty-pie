@@ -19,7 +19,7 @@ interface RunOptions {
 
 /** Assemble a sample with spasm and run the image on the core, like the CLI. */
 async function runSample(name: string, options: RunOptions = {}) {
-	const result = await assemble(resolve(samplesDir, `${name}.s`), host);
+	const result = await assemble(resolve(samplesDir, `${name}.spasm`), host);
 	expect(result.diagnostics.map((d) => d.message)).toEqual([]);
 
 	const ram = new Uint8Array(65536);

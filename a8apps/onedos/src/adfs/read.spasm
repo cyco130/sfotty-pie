@@ -1,8 +1,8 @@
-.import "../lib/error.s"
-.import "./constants.s"
-.import "../fcb.s"
-cio = .import "../lib/cio.s"
-.import "../disk-io.s"
+.import "../lib/error.spasm"
+.import "./constants.spasm"
+.import "../fcb.spasm"
+cio = .import "../lib/cio.spasm"
+.import "../disk-io.spasm"
 
 .code
 

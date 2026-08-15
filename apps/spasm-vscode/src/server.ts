@@ -456,7 +456,7 @@ async function importPathItems(
 			.filter(
 				(entry) =>
 					!entry.name.startsWith(".") &&
-					(entry.isDirectory() || entry.name.endsWith(".s")),
+					(entry.isDirectory() || entry.name.endsWith(".spasm")),
 			)
 			.map((entry) => ({
 				label: entry.isDirectory() ? entry.name + "/" : entry.name,
@@ -805,7 +805,7 @@ interface ProjectConfig {
  *  the CLI is where they error loudly). */
 /**
  * An entry from spasm.jsonc: a plain module path, or an object
- * (`{ "module": "src/dos.s", "name": "dos" }`) whose future members will
+ * (`{ "module": "src/dos.spasm", "name": "dos" }`) whose future members will
  * grow build context (injected defines, target, CPU type). The name labels
  * the entry in multi-entry displays; it defaults to the module's basename.
  */

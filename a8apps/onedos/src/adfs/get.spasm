@@ -1,6 +1,6 @@
-.import "../lib/error.s"
-cio = .import "../lib/cio.s"
-sio = .import "../lib/sio.s"
+.import "../lib/error.spasm"
+cio = .import "../lib/cio.spasm"
+sio = .import "../lib/sio.spasm"
 
 .code
 

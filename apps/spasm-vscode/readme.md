@@ -16,7 +16,7 @@ A lone module often can't assemble standalone - a library that fills segments th
 {
   // Entry modules, relative to this file. An entry is a path, or an
   // object when the default name (the module's basename) won't do.
-  "entries": ["src/main.s", { "module": "src/dos.s", "name": "dos" }],
+  "entries": ["src/main.spasm", { "module": "src/dos.spasm", "name": "dos" }],
 }
 ```
 

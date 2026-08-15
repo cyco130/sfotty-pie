@@ -1,4 +1,4 @@
-.import "./lib.s"
+.import "./lib.spasm"
 
 output_sfotty_exe start
 

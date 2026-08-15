@@ -1,8 +1,8 @@
-.import "./public.s"
-sio = .import "./lib/sio.s"
-cio = .import "./lib/cio.s"
+.import "./public.spasm"
+sio = .import "./lib/sio.spasm"
+cio = .import "./lib/cio.spasm"
 
-.import "./enter-exit.s"
+.import "./enter-exit.spasm"
 
 .dbgchannel "!diskio"
 

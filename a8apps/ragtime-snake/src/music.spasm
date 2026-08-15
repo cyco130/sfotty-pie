@@ -1,6 +1,6 @@
 ; Generated from ragtime-snake.mid by midi2s.ts - do not edit by hand.
 
-.import "./lib/atari/pokey.s"
+.import "./lib/atari/pokey.spasm"
 
 ; The instruction set: one byte each, volume and duration sticky. A
 ; section sets its own duration before its first note, since it can be

@@ -8,8 +8,8 @@
 ; when BASIC first reads input. The E: patch removes itself at the end of
 ; that line; CLOSE removes the B: device again.
 
-.import "./atari.s"
-.import "./atari-boot.s"
+.import "./atari.spasm"
+.import "./atari-boot.spasm"
 
 ; Top of the free memory - 512 bytes
 LOAD_ADDRESS := $9a20

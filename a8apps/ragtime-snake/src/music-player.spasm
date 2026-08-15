@@ -12,8 +12,8 @@
 ; offset from AUDF1/AUDC1 to that channel's POKEY registers and the stride of
 ; the tables below.
 
-.import "./lib/atari/pokey.s"
-.import "./lib/atari/gtia.s"
+.import "./lib/atari/pokey.spasm"
+.import "./lib/atari/gtia.spasm"
 
 CHANNELS = 4
 

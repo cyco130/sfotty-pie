@@ -97,7 +97,7 @@ async function buildNoDosLoaderResult(): Promise<{
 	debugInfo: DebugInfo;
 }> {
 	const { output, symbols, debugInfo } = await build(
-		"src/boot-loaders/adfs-boot-stub.s",
+		"src/boot-loaders/adfs-boot-stub.spasm",
 	);
 	const boot = new Uint8Array(output);
 	patch(boot, symbols, "sector_link_offset", SECTOR_LINK_OFFSET);
@@ -111,7 +111,7 @@ export async function buildNoDosDisk(): Promise<Uint8Array> {
 
 /** The DOS itself: a binary-load file at $0700. */
 export async function buildDos(): Promise<Uint8Array> {
-	return (await build("src/dos.s")).output;
+	return (await build("src/dos.spasm")).output;
 }
 
 /**
@@ -130,7 +130,7 @@ async function buildAdfsBootLoaderResult(dosFirstSector: number): Promise<{
 	debugInfo: DebugInfo;
 }> {
 	const { output, symbols, debugInfo } = await build(
-		"src/boot-loaders/adfs-boot.s",
+		"src/boot-loaders/adfs-boot.spasm",
 	);
 	const boot = new Uint8Array(output);
 	patch(boot, symbols, "boot_drive", 0x31); // SIO device: disk (D1:)
@@ -160,7 +160,7 @@ export async function buildOneDosDisk(): Promise<{
 	files: PlannedFile[];
 	debugInfo: DebugInfo;
 }> {
-	const { output: dos, debugInfo: dosDebug } = await build("src/dos.s");
+	const { output: dos, debugInfo: dosDebug } = await build("src/dos.spasm");
 	const files = planFiles([{ name: "ONEDOS.DOS", data: dos }]);
 	const { boot, debugInfo: bootDebug } = await buildAdfsBootLoaderResult(
 		files[0]!.sectors[0]!,
@@ -178,7 +178,7 @@ export async function buildOneDosDisk(): Promise<{
 if (process.argv[1] === import.meta.filename) {
 	const [noDos, dosResult, onedos] = await Promise.all([
 		buildNoDosLoaderResult(),
-		build("src/dos.s"),
+		build("src/dos.spasm"),
 		buildOneDosDisk(),
 	]);
 	const disk = buildDiskImage(noDos.boot);

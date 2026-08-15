@@ -1,6 +1,6 @@
-.import "./public.s"
-.import "./lib/error.s"
-cio = .import "./lib/cio.s"
+.import "./public.spasm"
+.import "./lib/error.spasm"
+cio = .import "./lib/cio.spasm"
 
 .export enter_cio
 

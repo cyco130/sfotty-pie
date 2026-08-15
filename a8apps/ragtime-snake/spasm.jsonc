@@ -1,4 +1,4 @@
 {
 	// Entry modules, relative to this file.
-	"entries": ["src/main.s"],
+	"entries": ["src/main.spasm"],
 }

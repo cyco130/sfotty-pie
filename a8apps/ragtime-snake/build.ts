@@ -14,7 +14,7 @@ const host: Host = {
 
 /** Assemble the game, throwing on assembly errors. */
 export async function buildGame(): Promise<Uint8Array> {
-	const entry = resolve(import.meta.dirname, "src/main.s");
+	const entry = resolve(import.meta.dirname, "src/main.spasm");
 	const result = await assemble(entry, host);
 	const useColor = process.stderr.isTTY && !process.env.NO_COLOR;
 	const rendered = result.diagnostics.map(

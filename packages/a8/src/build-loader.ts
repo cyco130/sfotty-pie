@@ -16,13 +16,13 @@ const host: Host = {
 
 const LOADERS = [
 	{
-		source: "xex-loader.s",
+		source: "xex-loader.spasm",
 		out: "xex-loader-bytes.ts",
 		constant: "XEX_LOADER",
 		doc: "The assembled XEX boot loader: three single-density boot sectors.",
 	},
 	{
-		source: "bas-loader.s",
+		source: "bas-loader.spasm",
 		out: "bas-loader-bytes.ts",
 		constant: "BAS_LOADER",
 		doc: "The assembled BASIC boot loader: three single-density boot sectors.",

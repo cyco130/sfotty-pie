@@ -3595,3 +3595,38 @@ describe(".slice", () => {
 		]);
 	});
 });
+
+describe("concatenation", () => {
+	test("strings concatenate with +, composing with keys and .encode", () => {
+		const { bytes, messages } = asm(
+			'D = { alpha: 7 }\nK = "al" + "pha"\n' +
+				'.byte D[K], .length("ab" + "cd"), .has_key(D, "al" + "pha")\n',
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([7, 4, 1]);
+	});
+
+	test("lists concatenate with +, transparent {} included", () => {
+		const { bytes, messages } = asm(
+			"A_ = { 1, 2 }\nB_ = { 3 }\n.byte A_ + B_ + {}, .length({} + A_)\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([1, 2, 3, 2]);
+	});
+
+	test("mixing types is an error, not a coercion", () => {
+		expect(asm('.byte .length("a" + 1)\n').messages).toEqual([
+			"Cannot add a string and a number - concatenation is same-type only",
+		]);
+		expect(asm("T = { 1 }\n.byte .length(T + 2)\n").messages).toEqual([
+			"Cannot add a list and a number - concatenation is same-type only",
+		]);
+		expect(asm('T = { 1 }\n.byte .length(T + "x")\n').messages).toEqual([
+			"Cannot add a list and a string - concatenation is same-type only",
+		]);
+	});
+
+	test("numeric + is untouched", () => {
+		expect(asm(".byte 2 + 3\n").bytes).toEqual([5]);
+	});
+});

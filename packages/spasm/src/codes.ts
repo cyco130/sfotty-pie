@@ -71,6 +71,7 @@ export const Codes = {
 	HasKeyType: "SP2048",
 	BuiltinKeywords: "SP2049",
 	SliceType: "SP2050",
+	ConcatType: "SP2051",
 
 	// 3xxx - encoding, layout, and segments
 	UnknownMnemonic: "SP3001",

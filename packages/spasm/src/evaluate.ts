@@ -1250,6 +1250,43 @@ function infix(expr: InfixExpression, env: EvalEnv): Value | undefined {
 		return (op === "=") === isEqual(lv, rv) ? 1n : 0n;
 	}
 
+	// `+` also concatenates - strings with strings, lists with lists (the
+	// transparent `{}` counts as an empty list). Same-type only: mixing a
+	// string or list with anything else is an error, never a coercion.
+	if (op === "+") {
+		const lv = evaluate(expr.left, env);
+		const rv = evaluate(expr.right, env);
+		if (lv === undefined || rv === undefined) return undefined;
+		if (typeof lv === "string" || typeof rv === "string") {
+			if (typeof lv !== "string" || typeof rv !== "string") {
+				env.report(
+					Codes.ConcatType,
+					`Cannot add ${aKind(lv)} and ${aKind(rv)} - concatenation is same-type only`,
+					getExpressionLocation(expr),
+				);
+				return undefined;
+			}
+			return lv + rv;
+		}
+		const lList = listEntries(lv);
+		const rList = listEntries(rv);
+		if (lList !== undefined || rList !== undefined) {
+			if (lList === undefined || rList === undefined) {
+				env.report(
+					Codes.ConcatType,
+					`Cannot add ${aKind(lv)} and ${aKind(rv)} - concatenation is same-type only`,
+					getExpressionLocation(expr),
+				);
+				return undefined;
+			}
+			return { type: "list", entries: [...lList, ...rList] };
+		}
+		const lNum = asNumber(lv, expr.left, env);
+		const rNum = asNumber(rv, expr.right, env);
+		if (lNum === undefined || rNum === undefined) return undefined;
+		return lNum + rNum;
+	}
+
 	const l = asNumber(evaluate(expr.left, env), expr.left, env);
 	const r = asNumber(evaluate(expr.right, env), expr.right, env);
 	if (l === undefined || r === undefined) return undefined;
@@ -1285,8 +1322,6 @@ function infix(expr: InfixExpression, env: EvalEnv): Value | undefined {
 				return undefined;
 			}
 			return op === "/" ? l / r : l % r;
-		case "+":
-			return l + r;
 		case "-":
 			return l - r;
 		case "<":

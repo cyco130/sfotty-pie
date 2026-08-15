@@ -141,7 +141,9 @@ describe("errors", () => {
 	test("a string in arithmetic is a type error", () => {
 		expect(evalSrc('"a" + 1')).toEqual({
 			value: undefined,
-			reports: ["Expected a number, got a string"],
+			reports: [
+				"Cannot add a string and a number - concatenation is same-type only",
+			],
 		});
 	});
 

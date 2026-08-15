@@ -61,6 +61,10 @@ interface ScopedMacro {
 	macro: Macro;
 	chain: readonly string[];
 	memberSubst: ReadonlyMap<string, string>;
+	/** The module the macro was written in, when it entered this module's
+	 * table through a barrel re-export - hygiene and lexical lookup follow
+	 * the *writing* module, not the barrel. */
+	definingId?: string;
 }
 
 interface ModuleMacros {
@@ -121,7 +125,7 @@ export function expandModules(
 	const symbolExports = new Map<string, ReadonlySet<string>>();
 	const stripped = new Map<string, Statement[]>();
 	for (const module of modules) {
-		symbolExports.set(module.id, exportedNames(module));
+		const symbolNames = new Set(exportedNames(module));
 		splats.set(
 			module.id,
 			module.imports.filter((i) => i.binding === null).map((i) => i.id),
@@ -242,6 +246,34 @@ export function expandModules(
 			module.id,
 			collectFrom(module.statements, [], new Map(), false),
 		);
+		// Barrel re-exports: the child modules' exported macros join this
+		// module's table and export set (the loader emits dependency-first,
+		// so children are final). Own definitions win over re-exports; among
+		// children, first import wins - both mirroring symbol resolution.
+		for (const record of module.imports) {
+			if (!record.reexport) continue;
+			if (record.binding !== null) {
+				// `.export cio = .import`: the binding name is the export;
+				// macros stay behind the namespace path.
+				symbolNames.add(record.binding);
+				continue;
+			}
+			const theirs = macros.get(record.id);
+			if (!theirs) continue;
+			for (const name of theirs.exported) {
+				if (own.has(name)) continue;
+				const scoped = theirs.own.get(name)!;
+				own.set(name, {
+					...scoped,
+					definingId: scoped.definingId ?? record.id,
+				});
+				exported.add(name);
+			}
+			for (const name of symbolExports.get(record.id) ?? []) {
+				symbolNames.add(name);
+			}
+		}
+		symbolExports.set(module.id, symbolNames);
 		macros.set(module.id, { own, exported });
 		nav?.exports.set(module.id, exported);
 	}
@@ -250,7 +282,12 @@ export function expandModules(
 		definingId: string,
 		key: string,
 		scoped: ScopedMacro,
-	): FoundMacro => ({ macro: scoped.macro, definingId, key, scoped });
+	): FoundMacro => ({
+		macro: scoped.macro,
+		definingId: scoped.definingId ?? definingId,
+		key,
+		scoped,
+	});
 
 	// Lexical lookup: the enclosing scopes' macros innermost-first, then the
 	// module's own, then the splat imports' exported ones (first import wins,

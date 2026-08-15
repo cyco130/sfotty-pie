@@ -28,6 +28,10 @@ export interface ImportRecord {
 	binding: string | null;
 	/** The specifier string token's span, in the importing module's source. */
 	span: readonly [number, number];
+	/** A barrel re-export (`.export .import "x"`): the import is a normal
+	 * splat, and every export of the imported module joins this module's
+	 * export set - symbols and macros both, transitively. */
+	reexport?: boolean;
 }
 
 export interface LoadedModule {
@@ -112,8 +116,16 @@ export async function loadModules(
 
 			const imports: ImportRecord[] = [];
 			for (const statement of module.statements) {
-				if (statement.content?.type === "import") {
-					const { specToken, binding } = statement.content;
+				const importContent =
+					statement.content?.type === "import"
+						? statement.content
+						: statement.content?.type === "export" &&
+							  statement.content.content?.type === "import"
+							? statement.content.content
+							: undefined;
+				if (importContent) {
+					const { specToken, binding } = importContent;
+					const reexport = statement.content?.type === "export";
 					const span: readonly [number, number] = [
 						specToken.start,
 						specToken.end,
@@ -138,7 +150,12 @@ export async function loadModules(
 						);
 					}
 					if (depId !== undefined) {
-						imports.push({ id: depId, binding: binding?.text ?? null, span });
+						imports.push({
+							id: depId,
+							binding: binding?.text ?? null,
+							span,
+							...(reexport && { reexport }),
+						});
 						await load(depId, span, id);
 					}
 				}

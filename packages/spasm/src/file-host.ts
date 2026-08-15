@@ -118,9 +118,12 @@ export async function libraryModules(
 	}
 	const standard = standardLibrary(options);
 	if (standard) {
-		await collect(standard.root, (name) =>
-			standard.prefixes.includes(name.slice(0, name.indexOf("/"))),
-		);
+		await collect(standard.root, (name) => {
+			const slash = name.indexOf("/");
+			return standard.prefixes.includes(
+				slash === -1 ? name : name.slice(0, slash),
+			);
+		});
 	}
 	return modules;
 }
@@ -152,9 +155,15 @@ export function createFileHost(options: FileHostOptions = {}): Host {
 				if (existsSync(candidate)) return candidate;
 			}
 			// The standard library: scoped names only, gated by the target's
-			// visible prefixes.
+			// visible prefixes. A slashless name gates on itself - that's a
+			// prefix's barrel (`.import "atari"` -> lib/atari.spasm beside
+			// lib/atari/).
 			if (standard) {
-				const prefix = fileName.slice(0, fileName.indexOf("/"));
+				const slash = fileName.indexOf("/");
+				const prefix =
+					slash === -1
+						? fileName.replace(/\.[^.]*$/, "")
+						: fileName.slice(0, slash);
 				if (standard.prefixes.includes(prefix)) {
 					const candidate = join(standard.root, fileName);
 					if (existsSync(candidate)) return candidate;

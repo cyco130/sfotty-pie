@@ -67,6 +67,23 @@ export class Scopes {
 			);
 			this.#exports.set(module.id, exportedNames(module));
 		}
+		// Barrel re-exports (`.export .import "x"`): union the re-exported
+		// modules' sets in. The loader emits modules dependency-first, so a
+		// child's (possibly itself unioned) set is final by the time its
+		// barrel is processed - barrels of barrels chain for free.
+		for (const module of modules) {
+			const reexports = module.imports.filter(
+				(record) => record.reexport && record.binding === null,
+			);
+			if (!reexports.length) continue;
+			const union = new Set(this.#exports.get(module.id));
+			for (const record of reexports) {
+				for (const name of this.#exports.get(record.id) ?? []) {
+					union.add(name);
+				}
+			}
+			this.#exports.set(module.id, union);
+		}
 	}
 
 	beginPass(): void {
@@ -310,6 +327,11 @@ export function exportedNames(module: {
 			content.content.nameToken
 		) {
 			names.add(content.content.nameToken.text);
+		} else if (content.content?.type === "import" && content.content.binding) {
+			// `.export cio = .import "x"`: bind and export in one statement -
+			// the *binding* is the export (importers get `ns::cio::...`), not
+			// the bound module's names. The nameless form is the barrel.
+			names.add(content.content.binding.text);
 		}
 	}
 	return names;

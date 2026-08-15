@@ -1075,6 +1075,9 @@ function collect(
 							);
 						}
 						collectScopeBlock(content.content, scope);
+					} else if (content.content?.type === "import") {
+						// A barrel re-export - the loader and expansion did the
+						// work; nothing collects.
 					} else {
 						report(
 							Codes.OnlyDefinitionExportable,

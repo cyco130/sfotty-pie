@@ -135,3 +135,80 @@ test("the same library module reached two ways is one module", async () => {
 		bytes: [8],
 	});
 });
+
+test("a barrel re-exports its children's symbols and macros", async () => {
+	write("libd/pokey.spasm", ".export AUDF1 := $D200\n.export SKCTL := $D20F\n");
+	write(
+		"libd/cio.spasm",
+		".export IOCB0 := $0340\n.export .macro open ch\n.byte $03, ch\n.endmacro\n",
+	);
+	write(
+		"libd/all.spasm",
+		'; The barrel.\n.export .import "pokey"\n.export .import "cio"\n',
+	);
+	const entry = write(
+		"proj10/main.spasm",
+		'.import "all"\n.byte <AUDF1\nopen 1\n.addr IOCB0\n',
+	);
+	const result = await messages(entry, { libraryPaths: ["libd"] });
+	expect(result.messages).toEqual([]);
+	expect(result.bytes).toEqual([0x00, 0x03, 0x01, 0x40, 0x03]);
+});
+
+test("a named import of a barrel reaches re-exported names", async () => {
+	const entry = write(
+		"proj11/main.spasm",
+		'atari = .import "all"\n.addr atari::AUDF1\natari::open 2\n',
+	);
+	const result = await messages(entry, { libraryPaths: ["libd"] });
+	expect(result.messages).toEqual([]);
+	expect(result.bytes).toEqual([0x00, 0xd2, 0x03, 0x02]);
+});
+
+test("barrels of barrels chain; the barrel's own export wins a collision", async () => {
+	write("libe/deep.spasm", ".export DEPTH = 3\n.export WHO = 1\n");
+	write("libe/mid.spasm", '.export .import "deep"\n.export WHO = 2\n');
+	write("libe/top.spasm", '.export .import "mid"\n');
+	const entry = write("proj12/main.spasm", '.import "top"\n.byte DEPTH, WHO\n');
+	const result = await messages(entry, { libraryPaths: ["libe"] });
+	expect(result.messages).toEqual([]);
+	expect(result.bytes).toEqual([3, 2]);
+});
+
+test("a barrel's macro keeps its defining module's scope", async () => {
+	// The macro's free name must resolve where it was written, not in the
+	// barrel or at the call site.
+	write(
+		"libf/inner.spasm",
+		"SECRET = 7\n.export .macro tell\n.byte SECRET\n.endmacro\n",
+	);
+	write("libf/all.spasm", '.export .import "inner"\n');
+	const entry = write("proj13/main.spasm", '.import "all"\nSECRET = 9\ntell\n');
+	const result = await messages(entry, { libraryPaths: ["libf"] });
+	expect(result.messages).toEqual([]);
+	expect(result.bytes).toEqual([7]);
+});
+
+test(".export name = .import binds and exports in one statement", async () => {
+	write(
+		"libg/cio.spasm",
+		".export OPEN = 3\n.export .macro hello\n.byte 9\n.endmacro\n",
+	);
+	write("libg/lib.spasm", '.export cio = .import "cio"\n');
+	const entry = write(
+		"proj14/main.spasm",
+		'ns = .import "lib"\n.byte ns::cio::OPEN\nns::cio::hello\n',
+	);
+	const result = await messages(entry, { libraryPaths: ["libg"] });
+	expect(result.messages).toEqual([]);
+	expect(result.bytes).toEqual([3, 9]);
+});
+
+test("a binding re-export does not splat the bound module's names", async () => {
+	const entry = write(
+		"proj15/main.spasm",
+		'ns = .import "lib"\n.byte ns::OPEN\n',
+	);
+	const result = await messages(entry, { libraryPaths: ["libg"] });
+	expect(result.messages).toEqual(['Undefined symbol "ns::OPEN"']);
+});

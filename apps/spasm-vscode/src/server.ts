@@ -814,8 +814,11 @@ connection.onDocumentSymbol((params) => {
 });
 
 /**
- * The line containing `offset` plus the contiguous run of whole-line comments
- * directly above it (capped, for pathological comment walls).
+ * The line containing `offset` plus the run of whole-line comments above it
+ * (capped, for pathological comment walls). A single empty line may sit
+ * between the comment block and the definition - so doc comments don't have
+ * to touch the `.macro` they describe - but a blank *within* the run still
+ * ends it (a paragraph gap ends the doc).
  */
 function definitionExcerpt(text: string, offset: number): string[] {
 	const lineStart = (from: number): number =>
@@ -828,9 +831,15 @@ function definitionExcerpt(text: string, offset: number): string[] {
 		.trimEnd();
 
 	const comments: string[] = [];
+	let separatorBudget = 1;
 	while (start > 0 && comments.length < 16) {
 		const previousStart = lineStart(start - 1);
 		const line = text.slice(previousStart, start - 1).trim();
+		if (line === "" && comments.length === 0 && separatorBudget > 0) {
+			separatorBudget--;
+			start = previousStart;
+			continue;
+		}
 		if (!line.startsWith(";")) break;
 		comments.unshift(line);
 		start = previousStart;

@@ -1227,17 +1227,20 @@ function resolvePath(
 	let written = path.root.text;
 	let seen = path.root.text;
 	if (value === undefined) {
-		// Not a value in scope; try the namespace-binding reading. (A root that
-		// is defined but merely unresolved this pass also lands here, and gets
-		// the same "undefined" answer it would have got anyway.)
-		const key0 = path.keyTokens[0]!;
-		value = env.resolve(path.root.text + SEP + path.keys[0]!, origin, [
-			key0.start,
-			key0.end,
-		]);
-		index = 1;
-		written += SEP + path.keys[0]!;
-		seen = path.root.text + "::" + path.keys[0]!;
+		// Not a value in scope; try the namespace-binding reading, spending
+		// as many leading keys as it takes to reach a value: a re-exported
+		// binding makes intermediate segments namespaces too
+		// (`ns::cio::OPEN`), and a namespace is never itself a value. (A
+		// root that is defined but merely unresolved this pass also lands
+		// here, and gets the same "undefined" answer it would have got
+		// anyway.)
+		while (value === undefined && index < path.keys.length) {
+			const token = path.keyTokens[index]!;
+			written += SEP + path.keys[index]!;
+			seen += "::" + path.keys[index]!;
+			value = env.resolve(written, origin, [token.start, token.end]);
+			index++;
+		}
 		if (value === undefined) {
 			reportUndefined(seen);
 			return undefined;

@@ -250,10 +250,14 @@ export class Scopes {
 	// The qualified key `moduleId`'s export `name` ultimately denotes: its own
 	// definition - or, a *re-export* (`.import "./open.s"` then `.export
 	// open`), what the name resolves to through the module's splat imports,
-	// transitively, so facades chain. `name` may be a dictionary path; export
-	// sets are tested on its root. A name defined nowhere along the chain
-	// still answers this module's structural key, so diagnostics that match
-	// undefined references (the discarded-label annotation) keep a target.
+	// transitively, so facades chain. A re-exported *namespace binding*
+	// (`cio = .import "./cio.s"` then `.export cio`) hops the same way: the
+	// path's tail resolves in the bound module's exports, so importers reach
+	// `lib::cio::OPEN`. `name` may be a dictionary path; export sets are
+	// tested on its root (the caller already verified this module exports
+	// it). A name defined nowhere along the chain still answers this module's
+	// structural key, so diagnostics that match undefined references (the
+	// discarded-label annotation) keep a target.
 	// Import cycles are rejected at load; the seen-set is a backstop.
 	#exportKey(moduleId: string, name: string, seen = new Set<string>()): string {
 		const own = moduleId + SEP + name;
@@ -261,12 +265,28 @@ export class Scopes {
 		seen.add(moduleId);
 		const sep = name.indexOf(SEP);
 		const root = sep === -1 ? name : name.slice(0, sep);
+		const bound = this.#bindings.get(moduleId)?.get(root);
+		if (bound !== undefined && sep !== -1) {
+			// A bare binding stays structural (it is not a value); with a
+			// tail, resolution continues past the hop.
+			const rest = name.slice(sep + 1);
+			const restSep = rest.indexOf(SEP);
+			const restRoot = restSep === -1 ? rest : rest.slice(0, restSep);
+			if (this.#exports.get(bound)?.has(restRoot)) {
+				return this.#exportKey(bound, rest, seen);
+			}
+		}
 		for (const importId of this.#splats.get(moduleId) ?? []) {
 			if (this.#exports.get(importId)?.has(root)) {
 				return this.#exportKey(importId, name, seen);
 			}
 		}
 		return own;
+	}
+
+	/** Whether `name` is one of `moduleId`'s namespace import bindings. */
+	hasBinding(moduleId: string, name: string): boolean {
+		return this.#bindings.get(moduleId)?.has(name) ?? false;
 	}
 }
 

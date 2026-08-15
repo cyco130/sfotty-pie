@@ -614,6 +614,9 @@ function assembleModules(
 				content.nameToken &&
 				!content.definesLabel &&
 				!scopes.isDefined(module.id, content.nameToken.text) &&
+				// A namespace binding exports as a namespace - importers reach
+				// the bound module's exports through it.
+				!scopes.hasBinding(module.id, content.nameToken.text) &&
 				// A name that resolves through the module's imports is a
 				// re-export (`.import "./open.s"` + `.export open`), not a
 				// typo; if it's defined nowhere along the chain, the origin

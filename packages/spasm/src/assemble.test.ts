@@ -3095,6 +3095,64 @@ describe("re-exports", () => {
 			[Codes.ExportNeverDefined, "leaf"],
 		]);
 	});
+
+	test("a namespace binding re-exports as a namespace", async () => {
+		const host = memHost({
+			main: 'ns = .import "lib"\n.byte ns::cio::OPEN\n',
+			lib: 'cio = .import "cio"\n.export cio\n',
+			cio: ".export OPEN = 3\n.export CLOSE = 12\n",
+		});
+		const r = await assemble("main", host);
+		expect(r.diagnostics).toEqual([]);
+		expect([...r.output]).toEqual([3]);
+	});
+
+	test("a re-exported binding reaches splat importers too", async () => {
+		const host = memHost({
+			main: '.import "lib"\n.byte cio::CLOSE\n',
+			lib: 'cio = .import "cio"\n.export cio\n',
+			cio: ".export CLOSE = 12\n",
+		});
+		const r = await assemble("main", host);
+		expect(r.diagnostics).toEqual([]);
+		expect([...r.output]).toEqual([12]);
+	});
+
+	test("binding re-exports chain, .scope entries included", async () => {
+		const host = memHost({
+			main: 'atari = .import "atari"\n.byte atari::os::cio::Command::OPEN\n',
+			atari: 'os = .import "os"\n.export os\n',
+			os: 'cio = .import "cio"\n.export cio\n',
+			cio: ".export .scope Command\nOPEN = $03\n.endscope\n",
+		});
+		const r = await assemble("main", host);
+		expect(r.diagnostics).toEqual([]);
+		expect([...r.output]).toEqual([0x03]);
+	});
+
+	test("a bare re-exported binding is still not a value", async () => {
+		const host = memHost({
+			main: 'ns = .import "lib"\n.byte ns::cio\n',
+			lib: 'cio = .import "cio"\n.export cio\n',
+			cio: ".export OPEN = 3\n",
+		});
+		const r = await assemble("main", host);
+		expect(r.diagnostics.map((d) => d.message)).toEqual([
+			'Undefined symbol "ns::cio"',
+		]);
+	});
+
+	test("a binding hop only reaches the bound module's exports", async () => {
+		const host = memHost({
+			main: 'ns = .import "lib"\n.byte ns::cio::SECRET\n',
+			lib: 'cio = .import "cio"\n.export cio\n',
+			cio: ".export OPEN = 3\nSECRET = 9\n",
+		});
+		const r = await assemble("main", host);
+		expect(r.diagnostics.map((d) => d.message)).toEqual([
+			'Undefined symbol "ns::cio::SECRET"',
+		]);
+	});
 });
 
 describe("conditional expressions", () => {

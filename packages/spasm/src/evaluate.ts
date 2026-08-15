@@ -9,6 +9,7 @@ import {
 	type PrefixExpression,
 } from "./parser.ts";
 import { SEP } from "./symbols.ts";
+import { encodeText, isEncoding, type Encoding } from "./text-encoding.ts";
 import {
 	decodeStringLiteral,
 	isEqual,
@@ -488,6 +489,119 @@ function evaluateBuiltin(
 		);
 		return undefined;
 	}
+	// `.encode(str, encoding?)`: host text to a byte list. The default is
+	// "utf8" for now; the plan is a target encoding settable from the command
+	// line, with string literals lowered at the last step (see notes).
+	if (name === "encode") {
+		if (expr.args.length < 1 || expr.args.length > 2) {
+			env.report(
+				Codes.BuiltinArity,
+				`\`.encode\` takes 1-2 arguments, got ${expr.args.length}`,
+				span,
+				origin,
+			);
+			return undefined;
+		}
+		const text = evaluate(expr.args[0]!, env);
+		if (text === undefined) return undefined;
+		if (typeof text !== "string") {
+			env.report(
+				Codes.EncodeType,
+				`\`.encode\` takes a string, not ${aKind(text)}`,
+				getExpressionLocation(expr.args[0]!),
+				origin,
+			);
+			return undefined;
+		}
+		let encoding: Encoding = "utf8";
+		if (expr.args[1] !== undefined) {
+			const named = evaluate(expr.args[1], env);
+			if (named === undefined) return undefined;
+			if (typeof named !== "string" || !isEncoding(named)) {
+				env.report(
+					Codes.UnknownEncoding,
+					`Unknown encoding${typeof named === "string" ? ` "${named}"` : ""} - "utf8", "atari", or "antic"`,
+					getExpressionLocation(expr.args[1]),
+					origin,
+				);
+				return undefined;
+			}
+			encoding = named;
+		}
+		const { bytes, errors } = encodeText(text, encoding);
+		if (errors.length > 0) {
+			for (const error of errors) {
+				env.report(Codes.EncodeError, error, span, origin);
+			}
+			return undefined;
+		}
+		return { type: "list", entries: bytes.map(BigInt) };
+	}
+
+	// `.length(v, encoding?)`: a list's element count, or a string's *encoded*
+	// byte count - its emitted size, matching what `.byte` produces (the
+	// buffer-reservation use). The encoding argument is for strings only
+	// (a list already has its length) and defaults to "utf8" for now, like
+	// `.encode` - both will default to the target encoding.
+	if (name === "length") {
+		if (expr.args.length < 1 || expr.args.length > 2) {
+			env.report(
+				Codes.BuiltinArity,
+				`\`.length\` takes 1-2 arguments, got ${expr.args.length}`,
+				span,
+				origin,
+			);
+			return undefined;
+		}
+		const value = evaluate(expr.args[0]!, env);
+		if (value === undefined) return undefined;
+		let encoding: Encoding | undefined;
+		if (expr.args[1] !== undefined) {
+			const named = evaluate(expr.args[1], env);
+			if (named === undefined) return undefined;
+			if (typeof named !== "string" || !isEncoding(named)) {
+				env.report(
+					Codes.UnknownEncoding,
+					`Unknown encoding${typeof named === "string" ? ` "${named}"` : ""} - "utf8", "atari", or "antic"`,
+					getExpressionLocation(expr.args[1]),
+					origin,
+				);
+				return undefined;
+			}
+			encoding = named;
+		}
+		const entries = listEntries(value);
+		if (entries !== undefined) {
+			if (encoding !== undefined) {
+				env.report(
+					Codes.LengthType,
+					"`.length` takes an encoding only for a string - a list already has its length",
+					getExpressionLocation(expr.args[1]!),
+					origin,
+				);
+				return undefined;
+			}
+			return BigInt(entries.length);
+		}
+		if (typeof value === "string") {
+			const { bytes, errors } = encodeText(value, encoding ?? "utf8");
+			if (errors.length > 0) {
+				for (const error of errors) {
+					env.report(Codes.EncodeError, error, span, origin);
+				}
+				return undefined;
+			}
+			return BigInt(bytes.length);
+		}
+		env.report(
+			Codes.LengthType,
+			`\`.length\` takes a list or a string, not ${aKind(value)}`,
+			span,
+			origin,
+		);
+		return undefined;
+	}
+
 	const constructed = CONSTRUCTOR_SHAPES[name];
 	const arity =
 		constructed !== undefined && REGISTER_SHAPES.has(constructed) ? 0 : 1;
@@ -544,22 +658,6 @@ function evaluateBuiltin(
 					(value.type === "dict" && value.entries.size === 0))
 				? 1n
 				: 0n;
-		case "length": {
-			const entries = listEntries(value);
-			if (entries !== undefined) return BigInt(entries.length);
-			// A string's length is its emitted size: UTF-8 bytes, matching
-			// what `.byte` produces (the buffer-reservation use).
-			if (typeof value === "string") {
-				return BigInt(new TextEncoder().encode(value).length);
-			}
-			env.report(
-				Codes.LengthType,
-				`\`.length\` takes a list or a string, not ${aKind(value)}`,
-				span,
-				origin,
-			);
-			return undefined;
-		}
 		case "is_function":
 			return typeof value === "object" && value.type === "function" ? 1n : 0n;
 		case "is_operand":

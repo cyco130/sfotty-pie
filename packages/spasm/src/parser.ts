@@ -1001,6 +1001,7 @@ class Parser {
 			case "is_null":
 			case "is_list":
 			case "length":
+			case "encode":
 			case "peek":
 			case "dpeek":
 			case "dump":
@@ -2039,6 +2040,7 @@ export const BUILTIN_NAMES = [
 	"is_null",
 	"is_list",
 	"length",
+	"encode",
 	"peek",
 	"dpeek",
 	"dump",

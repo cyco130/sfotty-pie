@@ -3315,3 +3315,93 @@ describe("lists", () => {
 		expect(bytes).toEqual([0, 1]);
 	});
 });
+
+describe(".encode", () => {
+	test("defaults to utf8", () => {
+		const { bytes, messages } = asm('.byte .encode("AB\\n")\n');
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([0x41, 0x42, 0x0a]);
+	});
+
+	test("atari: glyphs, inverse video, escapes, and EOL", () => {
+		const { bytes, messages } = asm(
+			'.byte .encode("A~B~{155}{$9B}{!125}c\\n", "atari")\n',
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([
+			0x41, // A
+			0xc2, // B, inverse
+			155, // {155}
+			0x9b, // {$9B}
+			125, // {!125} - the "!" is accepted and ignored
+			0x63, // c
+			0x9b, // \n -> EOL
+		]);
+	});
+
+	test("antic: same input, screen codes", () => {
+		const { bytes, messages } = asm('.byte .encode(" A~a~\\n", "antic")\n');
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([
+			0x00, // space: atascii $20 -> screen $00
+			0x21, // A: $41 -> $21
+			0xe1, // a inverse: $E1 -> low $61 unchanged, bit 7 kept
+			0xdb, // EOL $9B -> $5B | $80
+		]);
+	});
+
+	test("strict tilde: unclosed inverse video is an error", () => {
+		expect(asm('.byte .encode("~AB", "atari")\n').messages).toEqual([
+			'"~" opens inverse video and is never closed',
+		]);
+		expect(asm('.byte .encode("~AB\\nC", "atari")\n').messages).toEqual([
+			'"~" opens inverse video and the line ending closes it - close it with "~"',
+		]);
+	});
+
+	test("characters without an ATASCII code are errors, not ?", () => {
+		expect(asm('.byte .encode("A`B", "atari")\n').messages).toEqual([
+			'"`" has no ATASCII character',
+		]);
+	});
+
+	test("composes with .length and indexing", () => {
+		const { bytes, messages } = asm(
+			'T = .encode("HELLO", "atari")\n.byte .length(T), T[1]\n',
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([5, 0x45]);
+	});
+
+	test("type and encoding-name errors", () => {
+		expect(asm(".byte .encode(5)\n").messages).toEqual([
+			"`.encode` takes a string, not a number",
+		]);
+		expect(asm('.byte .encode("A", "petscii")\n').messages).toEqual([
+			'Unknown encoding "petscii" - "utf8", "atari", or "antic"',
+		]);
+	});
+});
+
+describe(".length with an encoding", () => {
+	test("counts a string's encoded bytes", () => {
+		const { bytes, messages } = asm(
+			'.byte .length("A~B~C", "atari"), .length("{155}x", "atari"), .length("ABC", "utf8")\n',
+		);
+		expect(messages).toEqual([]);
+		// Tildes are markup, not bytes; the escape is one byte.
+		expect(bytes).toEqual([3, 2, 3]);
+	});
+
+	test("an encoding with a list is an error", () => {
+		expect(asm('T = { 1, 2 }\n.byte .length(T, "atari")\n').messages).toEqual([
+			"`.length` takes an encoding only for a string - a list already has its length",
+		]);
+	});
+
+	test("codec errors surface through .length", () => {
+		expect(asm('.byte .length("~x", "atari")\n').messages).toEqual([
+			'"~" opens inverse video and is never closed',
+		]);
+	});
+});

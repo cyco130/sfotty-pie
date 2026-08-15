@@ -63,6 +63,9 @@ export const Codes = {
 	ListIndexOutOfRange: "SP2040",
 	ListAsData: "SP2041",
 	LengthType: "SP2042",
+	EncodeType: "SP2043",
+	UnknownEncoding: "SP2044",
+	EncodeError: "SP2045",
 
 	// 3xxx - encoding, layout, and segments
 	UnknownMnemonic: "SP3001",

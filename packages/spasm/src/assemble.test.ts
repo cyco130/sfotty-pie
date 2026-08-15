@@ -3934,3 +3934,184 @@ describe(".repeat", () => {
 		expect(bytes).toEqual([8, 8, 8]);
 	});
 });
+
+describe(".scope", () => {
+	test("constants become dict members, accessible via ::", () => {
+		const { bytes, messages } = asm(
+			".scope Command\nOPEN = $03\nCLOSE = $0c\n.endscope\n.byte Command::OPEN, Command::CLOSE\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([0x03, 0x0c]);
+	});
+
+	test("the scope is a real dict value", () => {
+		const { bytes, messages } = asm(
+			'.scope S_\nA_ = 1\nB_ = 2\n.endscope\n.byte S_["B_"], .has_key(S_, "C_") ? 9 : S_["A_"]\n',
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([2, 1]);
+	});
+
+	test("labels are members too; siblings reach each other unqualified", () => {
+		const { bytes, messages } = asm(
+			".org $0600\n.scope io\nput:\n\tjmp get\nget:\n\trts\n.endscope\n\tjsr io::get\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([0x4c, 0x03, 0x06, 0x60, 0x20, 0x03, 0x06]);
+	});
+
+	test("members do not leak unqualified", () => {
+		expect(asm(".scope S_\nval = 7\n.endscope\n.byte val\n").messages).toEqual([
+			'Undefined symbol "val"',
+		]);
+	});
+
+	test("the body sees enclosing module symbols", () => {
+		const { bytes, messages } = asm(
+			"BASE = $40\n.scope S_\nval = BASE + 2\n.endscope\n.byte S_::val\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([0x42]);
+	});
+
+	test("nested scopes qualify through the parent", () => {
+		const { bytes, messages } = asm(
+			".scope Outer\nA_ = 1\n.scope Inner\nB_ = A_ + 1\n.endscope\n.endscope\n" +
+				".byte Outer::A_, Outer::Inner::B_\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([1, 2]);
+	});
+
+	test("an anonymous scope is a hygiene wall", () => {
+		const { messages } = asm(".scope\nhidden = 5\n.endscope\n.byte hidden\n");
+		expect(messages).toEqual(['Undefined symbol "hidden"']);
+	});
+
+	test("two anonymous scopes never collide", () => {
+		const { bytes, messages } = asm(
+			".org $0600\n" +
+				".scope\nspin:\n\tbne spin\n.endscope\n" +
+				".scope\nspin:\n\tbne spin\n.endscope\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([0xd0, 0xfe, 0xd0, 0xfe]);
+	});
+
+	test("forward references into a scope settle", () => {
+		const { bytes, messages } = asm(
+			".byte Conf::size\n.scope Conf\nsize = 3\n.endscope\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([3]);
+	});
+
+	test(".res inside a scope works", () => {
+		const { bytes, messages } = asm(
+			".org $0600\n.scope buf\ndata:\n.res 2\nend:\n.endscope\n.byte buf::end - buf::data\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([0, 0, 2]);
+	});
+
+	test(".if inside a scope: arm definitions stay arm-local, members win", () => {
+		const { bytes, messages } = asm(
+			".scope S_\nval = 1\n.if val\nother = val + 1\n.byte other\n.endif\n.endscope\n.byte S_::val\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([2, 1]);
+	});
+
+	test(".for inside a scope sees members; its locals are not members", () => {
+		const { bytes, messages } = asm(
+			".scope tbl\nn = 3\n.for v : .range(0, n)\nsq = v * v\n.byte sq\n.endfor\n.endscope\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([0, 1, 4, 9]);
+	});
+
+	test("redefining the scope name is a duplicate", () => {
+		expect(asm("S_ = 1\n.scope S_\nA_ = 2\n.endscope\n").messages).toEqual([
+			'Symbol "S_" is already defined',
+		]);
+	});
+
+	test(".export .scope exports the dict; a named import reaches members", async () => {
+		const host = memHost({
+			main: 'lib = .import "lib"\n.byte lib::Command::OPEN, lib::Command::CLOSE\n',
+			lib: ".export .scope Command\nOPEN = $03\nCLOSE = $0c\n.endscope\n",
+		});
+		const r = await assemble("main", host);
+		expect(r.diagnostics).toEqual([]);
+		expect([...r.output]).toEqual([0x03, 0x0c]);
+	});
+
+	test(".export .scope splat-imports as the scope name", async () => {
+		const host = memHost({
+			main: '.import "lib"\n.byte Command::OPEN\n',
+			lib: ".export .scope Command\nOPEN = $03\n.endscope\n",
+		});
+		const r = await assemble("main", host);
+		expect(r.diagnostics).toEqual([]);
+		expect([...r.output]).toEqual([0x03]);
+	});
+
+	test(".export .scope without a name is an error", () => {
+		expect(asm(".export .scope\nA_ = 1\n.endscope\n").messages).toEqual([
+			"`.export .scope` requires a scope name",
+		]);
+	});
+
+	test("static directives are rejected in scope bodies", () => {
+		expect(asm('.scope S_\n.import "m"\n.endscope\n').messages).toEqual([
+			"`.import` is not allowed inside `.scope`",
+		]);
+		expect(
+			asm(".scope S_\n.macro m_\nnop\n.endmacro\n.endscope\n").messages,
+		).toEqual(["`.macro` is not allowed inside `.scope`"]);
+		expect(asm(".scope S_\n.export A_ = 1\n.endscope\n").messages).toEqual([
+			"`.export` is not allowed inside `.scope`",
+		]);
+	});
+
+	test(".scope inside .for/.repeat is rejected", () => {
+		expect(
+			asm(".for v : { 1 }\n.scope S_\nA_ = v\n.endscope\n.endfor\n").messages,
+		).toEqual(["`.scope` is not allowed inside `.for`/`.repeat`"]);
+	});
+
+	test("a stray .endscope is diagnosed", () => {
+		expect(asm(".endscope\n").messages).toEqual([
+			"`.endscope` without a matching `.scope`",
+		]);
+	});
+
+	test("a named scope inside a macro body is hygienic per expansion", () => {
+		const { bytes, messages } = asm(
+			".macro pair base\n" +
+				".scope P_\nlo = base\nhi = base + 1\n.endscope\n" +
+				".byte P_::lo, P_::hi\n" +
+				".endmacro\n" +
+				"pair 10\n" +
+				"pair 20\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([10, 11, 20, 21]);
+	});
+
+	test("a macro-body scope does not leak to the call site", () => {
+		const { messages } = asm(
+			".macro def\n.scope P_\nv = 1\n.endscope\n.endmacro\ndef\n.byte P_::v\n",
+		);
+		expect(messages).toEqual(['Undefined symbol "P_::v"']);
+	});
+
+	test("local labels inside a scope stay local, not members", () => {
+		const { bytes, messages } = asm(
+			".org $0600\n.scope S_\nentry:\n@spin:\n\tbne @spin\n.endscope\n" +
+				"\tjmp S_::entry\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([0xd0, 0xfe, 0x4c, 0x00, 0x06]);
+	});
+});

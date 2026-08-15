@@ -156,6 +156,10 @@ function content(c: StatementContent): string {
 			return `.repeat ${expr(c.count)} [${c.body
 				.map(stmt)
 				.join("; ")}] .endrepeat`;
+		case "scope-block":
+			return `.scope${c.nameToken ? ` ${c.nameToken.text}` : ""} [${c.body
+				.map(stmt)
+				.join("; ")}] .endscope`;
 	}
 }
 

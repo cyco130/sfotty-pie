@@ -440,6 +440,35 @@ class Parser {
 				};
 			}
 
+			// `.scope [name] ... .endscope` - a namespace for the body's
+			// non-local definitions: named, they become entries of a dict
+			// bound to the name (`Command::OPEN`, labels included); unnamed,
+			// the body is a pure hygiene wall - nothing inside is reachable.
+			case "scope": {
+				this.#consume();
+				let nameToken: Token<"identifier"> | undefined;
+				if (this.#token.type === "identifier") {
+					nameToken = this.#token;
+					this.#consume();
+				}
+				this.#expect("newline");
+				const body: Statement[] = [];
+				while (
+					this.#token.type !== "endscope" &&
+					(this.#token.type as TokenType) !== "eof"
+				) {
+					body.push(this.#statement());
+				}
+				const endscopeToken = this.#expect("endscope");
+				return {
+					type: "scope-block",
+					scopeToken: token,
+					nameToken,
+					body,
+					endscopeToken,
+				};
+			}
+
 			// An arm/end keyword only appears inside `#ifBlock`'s body loop; in
 			// statement position it's stray (or carries a label, which arms and
 			// `.endif` can't).
@@ -447,7 +476,8 @@ class Parser {
 			case "else":
 			case "endif":
 			case "endfor":
-			case "endrepeat": {
+			case "endrepeat":
+			case "endscope": {
 				const error = new ParseError(token, ["a statement"]);
 				error.code = Codes.StrayConditionalKeyword;
 				error.message = `\`.${token.type}\` without a matching \`.${
@@ -455,7 +485,9 @@ class Parser {
 						? "for"
 						: token.type === "endrepeat"
 							? "repeat"
-							: "if"
+							: token.type === "endscope"
+								? "scope"
+								: "if"
 				}\``;
 				throw error;
 			}
@@ -1861,7 +1893,8 @@ export type StatementContent =
 	| DbgAssert
 	| DbgChannel
 	| ForBlock
-	| RepeatBlock;
+	| RepeatBlock
+	| ScopeBlock;
 
 /**
  * `.for element : list ... .endfor` (C++ range-for style). Iterative, like
@@ -1879,6 +1912,25 @@ export interface ForBlock {
 	iterable: Expression;
 	body: Statement[];
 	endforToken: Token<"endfor">;
+}
+
+/**
+ * `.scope [name] ... .endscope` - the body's non-local definitions (labels
+ * and assignments alike - they are one binding mechanism) become entries of
+ * a namespace. Named: a dict-valued symbol, `name::member` outside,
+ * unqualified between siblings inside; exportable wholesale with
+ * `.export .scope name`. Unnamed: a hygiene wall - the definitions are
+ * renamed unreachably and nothing inside can be referenced from outside.
+ * Implemented by static qualification: members are renamed to the same
+ * `name\0member` table spelling dict-literal entries use, so `::` access,
+ * export chains, and navigation ride the existing machinery.
+ */
+export interface ScopeBlock {
+	type: "scope-block";
+	scopeToken: Token<"scope">;
+	nameToken?: Token<"identifier"> | undefined;
+	body: Statement[];
+	endscopeToken: Token<"endscope">;
 }
 
 /**

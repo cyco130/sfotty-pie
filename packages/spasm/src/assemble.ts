@@ -10,10 +10,12 @@ import { evaluate, type EvalEnv } from "./evaluate.ts";
 import { render, Segment } from "./layout.ts";
 import { loadModules, type Host, type LoadedModule } from "./loader.ts";
 import {
+	directNames,
 	expandModules,
 	resolveAnonymousLabels,
 	scopeIfArms,
 	scopeLocalLabels,
+	scopeScopes,
 	type MacroNav,
 } from "./macros.ts";
 import { Scopes, type ModuleScope, type Reference } from "./scopes.ts";
@@ -30,6 +32,7 @@ import {
 	type Message,
 	type MessageNote,
 	type Operand,
+	type ScopeBlock,
 	type Statement,
 	type StatementContent,
 	type ExpansionSite,
@@ -47,6 +50,7 @@ import { encodeText } from "./text-encoding.ts";
 import { SEP, type Definition } from "./symbols.ts";
 import {
 	decodeStringLiteral,
+	type DictValue,
 	type FunctionValue,
 	type Value,
 } from "./value.ts";
@@ -106,11 +110,13 @@ function rejectInForBodies(
 									? content.macroToken
 									: content.type === "res"
 										? content.resToken
-										: undefined;
+										: content.type === "scope-block"
+											? content.scopeToken
+											: undefined;
 					if (keyword) {
 						report(
 							Codes.DirectiveInForBody,
-							`\`.${content.type}\` is not allowed inside \`.for\`/\`.repeat\``,
+							`\`.${content.type === "scope-block" ? "scope" : content.type}\` is not allowed inside \`.for\`/\`.repeat\``,
 							[keyword.start, keyword.end],
 							keyword.origin ?? module.id,
 						);
@@ -122,6 +128,64 @@ function rejectInForBodies(
 				}
 				if (content.type === "for-block") walk(content.body, true);
 				if (content.type === "repeat-block") walk(content.body, true);
+				if (content.type === "scope-block") walk(content.body, insideFor);
+			}
+		};
+		walk(module.statements, false);
+	}
+}
+
+/**
+ * Report the directives a `.scope` body may not contain. Runs before macro
+ * expansion (macro bodies can't contain these either - `checkBody` - so
+ * expansion never introduces one into a scope body); macro bodies are walked
+ * here too, so a `.scope` written inside one is checked at its definition.
+ */
+function rejectInScopeBodies(
+	modules: readonly LoadedModule[],
+	report: Reporter,
+): void {
+	for (const module of modules) {
+		const walk = (
+			statements: readonly Statement[],
+			insideScope: boolean,
+		): void => {
+			for (const statement of statements) {
+				const content = statement.content;
+				if (!content) continue;
+				if (insideScope) {
+					const keyword =
+						content.type === "import"
+							? content.importToken
+							: content.type === "export"
+								? content.exportToken
+								: content.type === "macro"
+									? content.macroToken
+									: undefined;
+					if (keyword) {
+						report(
+							Codes.DirectiveInScope,
+							`\`.${content.type}\` is not allowed inside \`.scope\``,
+							[keyword.start, keyword.end],
+							keyword.origin ?? module.id,
+						);
+						continue;
+					}
+				}
+				if (content.type === "if-block") {
+					for (const arm of content.arms) walk(arm.body, insideScope);
+				}
+				if (content.type === "for-block" || content.type === "repeat-block") {
+					walk(content.body, insideScope);
+				}
+				if (content.type === "macro") walk(content.body, insideScope);
+				if (content.type === "scope-block") walk(content.body, true);
+				if (
+					content.type === "export" &&
+					content.content?.type === "scope-block"
+				) {
+					walk(content.content.body, true);
+				}
 			}
 		};
 		walk(module.statements, false);
@@ -266,6 +330,9 @@ function assembleModules(
 	// written: qualifying `@name` before expansion keeps macro hygiene and
 	// local scoping from reaching into each other.
 	scopeLocalLabels(loaded, expandReport);
+	// `.scope` body restrictions are checked pre-expansion, while `.macro`
+	// statements are still in the stream.
+	rejectInScopeBodies(loaded, expandReport);
 	const macroNav: MacroNav = {
 		definitions: new Map(),
 		references: new Map(),
@@ -280,6 +347,9 @@ function assembleModules(
 	// iteration, and `.res` re-evaluates at render, where the iteration
 	// scope is gone.
 	rejectInForBodies(modules, expandReport);
+	// Qualify `.scope` members (static, run-once): members rename to their
+	// dict-entry table spelling, so collection below sees final names.
+	scopeScopes(modules, expandReport);
 
 	const scopes = new Scopes(modules);
 	let output: number[] = [];
@@ -300,9 +370,13 @@ function assembleModules(
 				(s.content?.type === "if-block"
 					? s.content.arms.reduce((m, a) => m + countStatements(a.body), 0)
 					: s.content?.type === "for-block" ||
-						  s.content?.type === "repeat-block"
+						  s.content?.type === "repeat-block" ||
+						  s.content?.type === "scope-block"
 						? countStatements(s.content.body)
-						: 0),
+						: s.content?.type === "export" &&
+							  s.content.content?.type === "scope-block"
+							? countStatements(s.content.content.body)
+							: 0),
 			0,
 		);
 	const statementCount = modules.reduce(
@@ -931,6 +1005,21 @@ function collect(
 							target,
 							hooks,
 						);
+					} else if (content.content?.type === "scope-block") {
+						// `.export .scope name` - the scope collects as usual and
+						// its name joins the export set (see `exportedNames`).
+						if (!content.content.nameToken) {
+							report(
+								Codes.ScopeNeedsName,
+								"`.export .scope` requires a scope name",
+								[
+									content.content.scopeToken.start,
+									content.content.scopeToken.end,
+								],
+								moduleId,
+							);
+						}
+						collectScopeBlock(content.content, scope);
 					} else {
 						report(
 							Codes.OnlyDefinitionExportable,
@@ -951,6 +1040,9 @@ function collect(
 						hooks,
 						scope,
 					);
+					break;
+				case "scope-block":
+					collectScopeBlock(content, scope);
 					break;
 				case "if-block": {
 					// Re-decided every pass: collect only the taken arm. Segment
@@ -1255,6 +1347,52 @@ function collect(
 					);
 			}
 		};
+
+		// A `.scope` is transparent to segments and location - its body
+		// collects inline. A named scope additionally defines a dict value:
+		// the members were statically renamed to `name` + SEP + member (the
+		// dict-entry table spelling), so entries just read those symbols
+		// back. Member values may settle a pass late (labels resolve at
+		// render) - until every member resolves, the dict stays undefined,
+		// which the fixpoint absorbs like any other lagging value.
+		function collectScopeBlock(block: ScopeBlock, scope?: ForScope): void {
+			for (const bodyStatement of block.body) {
+				collectStatement(bodyStatement, scope);
+			}
+			const nameToken = block.nameToken;
+			if (!nameToken) return;
+			const name = nameToken.text;
+			const definitionModule = nameToken.origin ?? moduleId;
+			const entries = new Map<string, Value>();
+			let complete = true;
+			for (const qualified of directNames(block.body)) {
+				const key = qualified.slice(name.length + 1);
+				// Hygiene-renamed definitions (local labels, `.if`-arm and
+				// iteration locals) are not members - their names are
+				// unspellable, so they'd only pollute the dict.
+				if (key.includes("@") || key.includes(SEP)) continue;
+				const value = scopes.resolve(definitionModule, qualified);
+				if (value === undefined) complete = false;
+				else entries.set(key, value);
+			}
+			const dict: DictValue = { type: "dict", entries };
+			const prior = scopes.defineLocal(
+				definitionModule,
+				name,
+				complete ? dict : undefined,
+				"namespace",
+				[nameToken.start, nameToken.end],
+			);
+			if (prior) {
+				report(
+					Codes.AlreadyDefined,
+					`Symbol "${name}" is already defined`,
+					[nameToken.start, nameToken.end],
+					definitionModule,
+					{ notes: [noteAt("First defined here", prior, definitionModule)] },
+				);
+			}
+		}
 
 		for (const statement of module.statements) collectStatement(statement);
 

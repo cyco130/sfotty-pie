@@ -285,6 +285,11 @@ export function exportedNames(module: {
 		if (content.nameToken) names.add(content.nameToken.text);
 		else if (content.content?.type === "assignment") {
 			names.add(content.content.identifier.text);
+		} else if (
+			content.content?.type === "scope-block" &&
+			content.content.nameToken
+		) {
+			names.add(content.content.nameToken.text);
 		}
 	}
 	return names;

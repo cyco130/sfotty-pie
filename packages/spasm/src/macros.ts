@@ -377,7 +377,11 @@ export function expandModules(
 				});
 				continue;
 			}
-			if (content?.type === "for-block" || content?.type === "repeat-block") {
+			if (
+				content?.type === "for-block" ||
+				content?.type === "repeat-block" ||
+				content?.type === "scope-block"
+			) {
 				out.push({
 					...statement,
 					content: { ...content, body: expand(content.body, scopeId, depth) },
@@ -501,6 +505,7 @@ function checkBody(macro: Macro, report: Reporter, file: string): void {
 			}
 			if (content?.type === "for-block") walk(content.body);
 			if (content?.type === "repeat-block") walk(content.body);
+			if (content?.type === "scope-block") walk(content.body);
 		}
 	};
 	walk(macro.body);
@@ -699,6 +704,7 @@ function validateParams(
 			}
 			if (content?.type === "for-block") walk(content.body, true);
 			if (content?.type === "repeat-block") walk(content.body, true);
+			if (content?.type === "scope-block") walk(content.body, insideArm);
 			if (content?.type === "instruction") {
 				const callee = getMacro(content.mnemonic.text);
 				if (!callee) continue;
@@ -819,6 +825,9 @@ function recordParamUses(
 					walkExpr(content.count);
 					walk(content.body);
 					break;
+				case "scope-block":
+					walk(content.body);
+					break;
 				case "error-directive":
 					walkExpr(content.message);
 					if (content.anchor) walkExpr(content.anchor);
@@ -899,6 +908,7 @@ function attachTrail(
 			}
 			if (content?.type === "for-block") stamp(content.body);
 			if (content?.type === "repeat-block") stamp(content.body);
+			if (content?.type === "scope-block") stamp(content.body);
 		}
 	};
 	stamp(body);
@@ -932,36 +942,58 @@ function expandCall(
 
 // Names defined inside the body (labels and assignments, `.if` arms
 // included) are local to each expansion; references to anything else bind in
-// the defining module.
+// the defining module. A `.scope`'s *members* are the exception: they are
+// hygienic through the scope name alone (the name renames per expansion, or
+// the scope-scoping pass gensyms an anonymous one), so they keep their plain
+// spelling - which is what lets `Scope::member` written in the body find the
+// member after qualification. Non-member locals nested deeper inside a scope
+// body (`.if`-arm and `.for`/`.repeat` definitions) still rename per
+// expansion as usual.
 function localNames(body: Statement[]): Set<string> {
 	const names = new Set<string>();
-	const walk = (statements: readonly Statement[]): void => {
+	const walk = (
+		statements: readonly Statement[],
+		atScopeLevel: boolean,
+	): void => {
 		for (const statement of statements) {
-			for (const label of statement.labels) names.add(label.identifier.text);
+			if (!atScopeLevel) {
+				for (const label of statement.labels) names.add(label.identifier.text);
+			}
 			const content = statement.content;
-			if (content?.type === "assignment") names.add(content.identifier.text);
+			if (content?.type === "assignment" && !atScopeLevel) {
+				names.add(content.identifier.text);
+			}
 			if (content?.type === "if-block") {
-				for (const arm of content.arms) walk(arm.body);
+				for (const arm of content.arms) walk(arm.body, false);
 			}
 			if (content?.type === "for-block") {
 				names.add(content.nameToken.text);
-				walk(content.body);
+				walk(content.body, false);
 			}
-			if (content?.type === "repeat-block") walk(content.body);
+			if (content?.type === "repeat-block") walk(content.body, false);
+			if (content?.type === "scope-block") {
+				if (!atScopeLevel && content.nameToken) {
+					names.add(content.nameToken.text);
+				}
+				walk(content.body, true);
+			}
 		}
 	};
-	walk(body);
+	walk(body, false);
 	return names;
 }
 
-// Names defined directly by these statements - labels and assignments, but
-// NOT inside nested `.if` blocks (those belong to the nested arms).
-function directNames(statements: readonly Statement[]): Set<string> {
+// Names defined directly by these statements - labels, assignments, and
+// named `.scope`s, but NOT inside nested `.if` blocks (those belong to the
+// nested arms) or block bodies.
+export function directNames(statements: readonly Statement[]): Set<string> {
 	const names = new Set<string>();
 	for (const statement of statements) {
 		for (const label of statement.labels) names.add(label.identifier.text);
-		if (statement.content?.type === "assignment") {
-			names.add(statement.content.identifier.text);
+		const content = statement.content;
+		if (content?.type === "assignment") names.add(content.identifier.text);
+		if (content?.type === "scope-block" && content.nameToken) {
+			names.add(content.nameToken.text);
 		}
 	}
 	return names;
@@ -1107,6 +1139,33 @@ function substituteContent(
 				}
 			}
 			break;
+		case "scope-block": {
+			content.scopeToken.origin = content.scopeToken.origin ?? origin;
+			// The scope's name is a defining occurrence - a macro-body-local
+			// scope renames per expansion like any body-local definition.
+			if (content.nameToken) {
+				content.nameToken = substituteName(
+					content.nameToken,
+					subst,
+					origin,
+					report,
+				);
+			}
+			// The scope's own members shadow outer substitutions: a member is
+			// reached through the scope name (which *was* substituted above),
+			// so renaming its occurrences from outside would detach them from
+			// the qualification the scope-scoping pass applies later.
+			const members = directNames(content.body);
+			let inner = subst;
+			if (members.size) {
+				inner = new Map(subst);
+				for (const name of members) inner.delete(name);
+			}
+			for (const statement of content.body) {
+				substituteStatement(statement, inner, origin, report);
+			}
+			break;
+		}
 		case "repeat-block":
 			content.repeatToken.origin = content.repeatToken.origin ?? origin;
 			content.count = substituteExpr(content.count, subst, origin, report);
@@ -1577,6 +1636,9 @@ function validateBody(
 					check(content.count);
 					walk(content.body);
 					break;
+				case "scope-block":
+					walk(content.body);
+					break;
 				case "error-directive":
 					check(content.message);
 					break;
@@ -1747,6 +1809,10 @@ function walkAnonymous(
 		}
 		if (content.type === "repeat-block") {
 			visitExpression(content.count, visit.expression);
+			walkAnonymous(content.body, visit);
+			continue;
+		}
+		if (content.type === "scope-block") {
 			walkAnonymous(content.body, visit);
 			continue;
 		}
@@ -1969,7 +2035,8 @@ function collectLocalDefinitions(
 			for (const arm of content.arms) collectLocalDefinitions(arm.body, into);
 		} else if (
 			content?.type === "for-block" ||
-			content?.type === "repeat-block"
+			content?.type === "repeat-block" ||
+			content?.type === "scope-block"
 		) {
 			collectLocalDefinitions(content.body, into);
 		}
@@ -2003,7 +2070,11 @@ function scopeStatements(
 ): void {
 	for (const statement of statements) {
 		const content = statement.content;
-		if (content?.type === "for-block" || content?.type === "repeat-block") {
+		if (
+			content?.type === "for-block" ||
+			content?.type === "repeat-block" ||
+			content?.type === "scope-block"
+		) {
 			scopeStatements(content.body, outer, file, gensym, report);
 			continue;
 		}
@@ -2037,7 +2108,11 @@ function scopeStatements(
 					);
 					continue;
 				}
-				if (inner?.type === "for-block" || inner?.type === "repeat-block") {
+				if (
+					inner?.type === "for-block" ||
+					inner?.type === "repeat-block" ||
+					inner?.type === "scope-block"
+				) {
 					// The arm's renames apply through the body; nested `.if`s
 					// inside it then arm-scope with the same outer renames.
 					if (merged.size) {
@@ -2066,6 +2141,92 @@ function scopeStatements(
 			}
 		}
 	}
+}
+
+/**
+ * Qualify `.scope` members - the pass that makes a scope a namespace. Each
+ * scope's direct definitions (labels, assignments, nested scope names - the
+ * same set `directNames` answers everywhere) are renamed to the qualified
+ * table spelling dict-literal entries use, `name` + SEP + member, so member
+ * access (`Command::OPEN`), export chains, and navigation all ride the
+ * existing dictionary machinery unchanged. References inside the body rename
+ * with the definitions, so siblings keep reaching each other unqualified.
+ *
+ * An anonymous scope is a hygiene wall: members get an unspellable gensym
+ * suffix instead, so nothing inside is reachable from outside.
+ *
+ * Nested scopes qualify outermost-first: the outer pass renames the inner
+ * scope's *name* (it is a member), then recursion prefixes the inner members
+ * with that already-qualified name - `Outer` SEP `Inner` SEP `member` - which
+ * is exactly the nested-dict table shape.
+ *
+ * Runs after macro expansion (macro hygiene has already per-expansion-renamed
+ * scope names defined in macro bodies) and after `scopeIfArms` (arm-local
+ * definitions already carry their arm suffix, so they are never mistaken for
+ * members and member substitution inside arms only touches genuine member
+ * references).
+ */
+export function scopeScopes(
+	modules: readonly LoadedModule[],
+	report: Reporter,
+): void {
+	let counter = 0;
+	for (const module of modules) {
+		walkScopeBlocks(module.statements, module.id, () => ++counter, report);
+	}
+}
+
+function walkScopeBlocks(
+	statements: readonly Statement[],
+	file: string,
+	gensym: () => number,
+	report: Reporter,
+): void {
+	for (const statement of statements) {
+		const content = statement.content;
+		if (!content) continue;
+		if (content.type === "if-block") {
+			for (const arm of content.arms) {
+				walkScopeBlocks(arm.body, file, gensym, report);
+			}
+		} else if (
+			content.type === "for-block" ||
+			content.type === "repeat-block"
+		) {
+			walkScopeBlocks(content.body, file, gensym, report);
+		} else if (content.type === "export") {
+			if (content.content?.type === "scope-block") {
+				qualifyScope(content.content, file, gensym, report);
+			}
+		} else if (content.type === "scope-block") {
+			qualifyScope(content, file, gensym, report);
+		}
+	}
+}
+
+function qualifyScope(
+	block: Extract<StatementContent, { type: "scope-block" }>,
+	file: string,
+	gensym: () => number,
+	report: Reporter,
+): void {
+	const members = directNames(block.body);
+	if (members.size) {
+		const subst = new Map<string, Substitution>();
+		const suffix = block.nameToken ? undefined : `@scope${gensym()}`;
+		for (const name of members) {
+			subst.set(name, {
+				kind: "rename",
+				name: suffix ? name + suffix : block.nameToken!.text + SEP + name,
+			});
+		}
+		for (const statement of block.body) {
+			substituteStatement(statement, subst, file, report);
+		}
+	}
+	// Outer members renamed; now the inner scopes' turn (their name tokens
+	// carry the outer qualification already).
+	walkScopeBlocks(block.body, file, gensym, report);
 }
 
 function tokenSpan(token: {

@@ -77,6 +77,7 @@ export const Codes = {
 	ReduceEmpty: "SP2054",
 	ForIterableType: "SP2055",
 	RepeatCount: "SP2056",
+	ScopeNeedsName: "SP2057",
 
 	// 3xxx - encoding, layout, and segments
 	UnknownMnemonic: "SP3001",
@@ -138,6 +139,7 @@ export const Codes = {
 	MissingArg: "SP4019",
 	KeywordArgsOnInstruction: "SP3037",
 	DirectiveInForBody: "SP4020",
+	DirectiveInScope: "SP4021",
 
 	// 5xxx - modules
 	ImportCycle: "SP5001",

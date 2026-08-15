@@ -15,11 +15,26 @@ export interface ResolvedTarget {
 	/** The default text encoding (`.encode`/`.length`, `'c'` literals, and
 	 *  `"string"` data lowering). */
 	encoding: Encoding;
+	/** The standard-library directories this target searches, in order -
+	 * subdirectory names under the shipped `lib/` root. Target-specific
+	 * modules shadow `common` ones; a directory that doesn't exist (yet)
+	 * is skipped. */
+	libraries: readonly string[];
 }
 
 export const TARGETS: Record<TargetName, ResolvedTarget> = {
-	generic: { name: "generic", cpu: "nmos", encoding: "utf8" },
-	atari: { name: "atari", cpu: "nmos", encoding: "atari" },
+	generic: {
+		name: "generic",
+		cpu: "nmos",
+		encoding: "utf8",
+		libraries: ["common"],
+	},
+	atari: {
+		name: "atari",
+		cpu: "nmos",
+		encoding: "atari",
+		libraries: ["atari", "common"],
+	},
 };
 
 export function isTargetName(name: string): name is TargetName {

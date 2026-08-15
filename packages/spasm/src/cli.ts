@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-import { readFile, writeFile } from "node:fs/promises";
-import { dirname, relative, resolve } from "node:path";
+import { writeFile } from "node:fs/promises";
+import { relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import {
 	assemble,
@@ -8,8 +8,8 @@ import {
 	isEncoding,
 	isTargetName,
 	TARGETS,
-	type Host,
 } from "./index.ts";
+import { createFileHost } from "./file-host.ts";
 
 async function main(): Promise<void> {
 	const { values, positionals } = parseArgs({
@@ -18,6 +18,8 @@ async function main(): Promise<void> {
 			"debug-info": { type: "boolean", short: "g" },
 			target: { type: "string", short: "t" },
 			encoding: { type: "string" },
+			lib: { type: "string", multiple: true },
+			"no-std-lib": { type: "boolean" },
 		},
 		allowPositionals: true,
 	});
@@ -25,7 +27,7 @@ async function main(): Promise<void> {
 	const [input, ...extra] = positionals;
 	if (!input || extra.length > 0 || !values.output) {
 		process.stderr.write(
-			"usage: spasm INPUT_FILE -o OUTPUT_FILE [-g] [-t TARGET] [--encoding ENCODING]\n",
+			"usage: spasm INPUT_FILE -o OUTPUT_FILE [-g] [-t TARGET] [--encoding ENCODING] [--lib PATH]... [--no-std-lib]\n",
 		);
 		process.exit(2);
 	}
@@ -44,17 +46,19 @@ async function main(): Promise<void> {
 		process.exit(2);
 	}
 
-	// Node-like module resolution: ids are absolute paths, and a relative
-	// specifier resolves against the importing file's directory. Diagnostics
-	// print cwd-relative paths when that's shorter.
-	const host: Host = {
-		resolve: (specifier, fromId) => resolve(dirname(fromId), specifier),
-		read: (id) => readFile(id, "utf8"),
+	// The reference filesystem host: relative imports are exact, bare
+	// imports search `--lib` paths then the target's standard library.
+	// Diagnostics print cwd-relative paths when that's shorter.
+	const host = createFileHost({
+		target,
+		encoding,
+		libraryPaths: values.lib ?? [],
+		standardLibrary: !values["no-std-lib"],
 		shortName: (id) => {
 			const rel = relative(process.cwd(), id);
 			return rel.length < id.length ? rel : id;
 		},
-	};
+	});
 
 	const result = await assemble(resolve(input), host, { target, encoding });
 

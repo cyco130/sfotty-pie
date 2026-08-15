@@ -122,12 +122,18 @@ export async function loadModules(
 					let depId: string | undefined;
 					try {
 						depId = await host.resolve(specifier, id);
-					} catch {
+					} catch (error) {
+						// The host's message carries the useful part - which
+						// paths were searched, or the missing extension.
+						const detail =
+							error instanceof Error && error.message
+								? ` - ${error.message}`
+								: "";
 						report(
 							diagnostics,
 							Codes.ModuleResolveFailed,
 							span,
-							`Cannot resolve module "${specifier}"`,
+							`Cannot resolve module "${specifier}"${detail}`,
 							id,
 						);
 					}

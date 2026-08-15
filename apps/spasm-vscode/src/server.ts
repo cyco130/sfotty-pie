@@ -5,13 +5,16 @@ import {
 	assemble,
 	isEncoding,
 	isTargetName,
-	type AssembleOptions,
 	type Definition,
 	type Host,
 	type Message,
 	type ModuleScope,
 	type Reference,
 } from "@sfotty-pie/spasm";
+import {
+	createFileHost,
+	type FileHostOptions,
+} from "@sfotty-pie/spasm/file-host";
 
 import { buildCompletions } from "./completion.ts";
 import { buildOutline, formatValue } from "./outline.ts";
@@ -141,15 +144,19 @@ async function validateAll(): Promise<void> {
 	/** Dedupes identical diagnostics reached through multiple entries. */
 	const seen = new Set<string>();
 
-	const host: Host = {
-		resolve: (specifier, fromId) => resolve(dirname(fromId), specifier),
+	// Per-project hosts: resolution (library paths, standard library) comes
+	// from the project's spasm.jsonc via the shared resolver; reads shadow
+	// open buffers. Standalone documents get the default resolution, so a
+	// lone file can still `.import "spasm"`.
+	const hostFor = (options: FileHostOptions): Host => ({
+		resolve: createFileHost(options).resolve,
 		read: async (id) => {
 			const text =
 				openByPath.get(id)?.getText() ?? (await readFile(id, "utf8"));
 			texts.set(id, text);
 			return text;
 		},
-	};
+	});
 
 	function docFor(path: string): TextDocument | undefined {
 		const open = openByPath.get(path);
@@ -243,9 +250,9 @@ async function validateAll(): Promise<void> {
 
 	async function runEntry(
 		entry: EntrySpec,
-		options: AssembleOptions,
+		options: FileHostOptions,
 	): Promise<void> {
-		const result = await assemble(entry.module, host, options);
+		const result = await assemble(entry.module, hostFor(options), options);
 		for (const message of result.diagnostics) {
 			addMessage(message, entry.module);
 		}
@@ -794,10 +801,12 @@ async function exists(path: string): Promise<boolean> {
 	}
 }
 
-/** A project's spasm.jsonc: its entries plus assembly options. */
+/** A project's spasm.jsonc: its entries plus assembly and resolution
+ * options (the same set the CLI takes - editor diagnostics must match the
+ * build). */
 interface ProjectConfig {
 	entries: EntrySpec[];
-	options: AssembleOptions;
+	options: FileHostOptions;
 }
 
 /** Read a spasm.jsonc's `entries` (resolved relative to the config file)
@@ -818,15 +827,30 @@ async function readConfig(configPath: string): Promise<ProjectConfig> {
 	try {
 		const parsed: unknown = parseJsonc(await readFile(configPath, "utf8"));
 		const config = parsed as
-			| { entries?: unknown; target?: unknown; encoding?: unknown }
+			| {
+					entries?: unknown;
+					target?: unknown;
+					encoding?: unknown;
+					libraryPaths?: unknown;
+					standardLibrary?: unknown;
+			  }
 			| null
 			| undefined;
-		const options: AssembleOptions = {};
+		const options: FileHostOptions = {};
 		if (typeof config?.target === "string" && isTargetName(config.target)) {
 			options.target = config.target;
 		}
 		if (typeof config?.encoding === "string" && isEncoding(config.encoding)) {
 			options.encoding = config.encoding;
+		}
+		if (Array.isArray(config?.libraryPaths)) {
+			// Project-relative, like entries.
+			options.libraryPaths = config.libraryPaths
+				.filter((p): p is string => typeof p === "string")
+				.map((p) => resolve(dirname(configPath), p));
+		}
+		if (typeof config?.standardLibrary === "boolean") {
+			options.standardLibrary = config.standardLibrary;
 		}
 		const entries = config?.entries;
 		if (!Array.isArray(entries)) return { entries: [], options };
@@ -853,7 +877,7 @@ async function readConfig(configPath: string): Promise<ProjectConfig> {
 }
 
 function defaultEntryName(module: string): string {
-	return basename(module).replace(/\.s$/, "");
+	return basename(module).replace(/\.spasm$/, "");
 }
 
 documents.listen(connection);

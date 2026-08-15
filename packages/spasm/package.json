@@ -14,12 +14,14 @@
   "license": "MIT",
   "repository": "github:cyco130/sfotty-pie",
   "files": [
-    "dist"
+    "dist",
+    "lib"
   ],
   "type": "module",
   "sideEffects": false,
   "exports": {
-    ".": "./dist/index.js"
+    ".": "./dist/index.js",
+    "./file-host": "./dist/file-host.js"
   },
   "bin": {
     "spasm": "./dist/cli.js"
@@ -28,7 +30,7 @@
     "access": "public"
   },
   "scripts": {
-    "build": "tsdown --clean",
+    "build": "node src/generate-library.ts && tsdown --clean",
     "dev": "tsdown --watch",
     "prepack": "pnpm build",
     "test": "pnpm run /^test:/",

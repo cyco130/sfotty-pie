@@ -401,10 +401,16 @@ describe("addresses", () => {
 		expect(reports[0]).toContain("Cannot compare an address with an integer");
 	});
 
-	test("equality: same place regardless of attributes; total across kinds", () => {
+	test("equality: same place regardless of attributes; literals adopt", () => {
 		expect(val(".address($10) = .zeropage($10)")).toBe(1n);
 		expect(val(".address($10, size: 4) != .address($10)")).toBe(0n);
-		expect(val(".address($10) = 16")).toBe(0n);
+		// An all-literal side adopts (`.assert CIOV = $E456` works); a
+		// symbolic integer is a different kind and compares unequal.
+		expect(val(".address($10) = 16")).toBe(1n);
+		expect(val("$0E != .address($10)")).toBe(1n);
+		expect(evalSrc(".address($10) = N", { symbols: { N: 16n } }).value).toBe(
+			0n,
+		);
 		expect(val(".address($10) = .null")).toBe(0n);
 	});
 

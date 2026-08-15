@@ -4657,3 +4657,86 @@ describe("collect-time evaluation errors in macro expansions", () => {
 		expect(error.notes ?? []).toEqual([]);
 	});
 });
+
+describe(".assert", () => {
+	test("a holding assertion is silent; a failing one reports", () => {
+		expect(asm(".assert 1 = 1\n.byte 5\n").messages).toEqual([]);
+		expect(asm(".assert 1 = 2\n").messages).toEqual(["Assertion failed"]);
+	});
+
+	test("the message is optional and must be a string", () => {
+		expect(asm('.assert 0, "boot sector overflow"\n').messages).toEqual([
+			"boot sector overflow",
+		]);
+		expect(asm(".assert 0, 42\n").messages).toEqual([
+			"`.assert` requires a string message",
+		]);
+	});
+
+	test("a non-integer condition is an error", () => {
+		expect(asm('.assert "x"\n').messages).toEqual([
+			"`.assert` requires an integer condition",
+		]);
+	});
+
+	test("forward references settle through the fixpoint", () => {
+		const { messages } = asm(".assert LATER = 7\nLATER = 7\n");
+		expect(messages).toEqual([]);
+	});
+
+	test("addresses assert against literal expectations", () => {
+		expect(
+			asm("CIOV := $E456, size: .null\n.assert CIOV = $E456\n").messages,
+		).toEqual([]);
+		expect(
+			asm('CIOV := $E456, size: .null\n.assert CIOV = $E457, "CIOV moved"\n')
+				.messages,
+		).toEqual(["CIOV moved"]);
+	});
+
+	test("the run-size idiom: assert a region stays within bounds", () => {
+		const { messages } = asm(
+			".org $0600\nstart:\n.res 100\nfin:\n.assert fin - start <= 128\n",
+		);
+		expect(messages).toEqual([]);
+		expect(
+			asm(
+				'.org $0600\nstart:\n.res 200\nfin:\n.assert fin - start <= 128, "overflow"\n',
+			).messages,
+		).toEqual(["overflow"]);
+	});
+
+	test("an anchored failure attributes to the symbol's definition", () => {
+		const src = 'SIZE = 200\n.assert SIZE <= 128, "too big", SIZE\n';
+		const r = assemble(src, "t");
+		expect(r.diagnostics).toHaveLength(1);
+		const error = r.diagnostics[0]!;
+		expect(error.message).toBe("too big");
+		expect([error.start, error.end]).toEqual([
+			src.indexOf("SIZE"),
+			src.indexOf("SIZE") + 4,
+		]);
+		expect(error.notes![0]!.message).toBe("Reported here");
+	});
+
+	test("a macro-body failure attributes to the call, narrating inward", async () => {
+		const host = memHost({
+			main: '.import "lib"\ncheck 200\n',
+			lib: '.export .macro check n\n.assert n <= 128, "too big"\n.endmacro\n',
+		});
+		const r = await assemble("main", host);
+		expect(r.diagnostics).toHaveLength(1);
+		const error = r.diagnostics[0]!;
+		expect(error.message).toBe("too big");
+		expect(error.file).toBe("main");
+		expect(error.notes!.map((n) => n.message)).toEqual([
+			"While expanding `check`",
+		]);
+	});
+
+	test("asserts run per iteration inside .for", () => {
+		expect(
+			asm('.for v : { 1, 2, 3 }\n.assert v < 3, "v hit 3"\n.endfor\n').messages,
+		).toEqual(["v hit 3"]);
+	});
+});

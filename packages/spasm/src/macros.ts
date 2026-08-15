@@ -1433,6 +1433,26 @@ function substituteContent(
 				content.anchor = substituteExpr(content.anchor, subst, origin, report);
 			}
 			break;
+		case "assert-directive":
+			content.assertToken.origin = content.assertToken.origin ?? origin;
+			content.condition = substituteExpr(
+				content.condition,
+				subst,
+				origin,
+				report,
+			);
+			if (content.message) {
+				content.message = substituteExpr(
+					content.message,
+					subst,
+					origin,
+					report,
+				);
+			}
+			if (content.anchor) {
+				content.anchor = substituteExpr(content.anchor, subst, origin, report);
+			}
+			break;
 		case "segment":
 			content.expression = substituteExpr(
 				content.expression,
@@ -1876,6 +1896,10 @@ function validateBody(
 				case "error-directive":
 					check(content.message);
 					break;
+				case "assert-directive":
+					check(content.condition);
+					if (content.message) check(content.message);
+					break;
 				case "dbgchannel":
 					check(content.expression);
 					break;
@@ -2092,6 +2116,11 @@ function visitContentExpressions(
 			break;
 		case "error-directive":
 			visitExpression(content.message, visit);
+			if (content.anchor) visitExpression(content.anchor, visit);
+			break;
+		case "assert-directive":
+			visitExpression(content.condition, visit);
+			if (content.message) visitExpression(content.message, visit);
 			if (content.anchor) visitExpression(content.anchor, visit);
 			break;
 		case "dbgchannel":

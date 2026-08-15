@@ -92,6 +92,9 @@ export const Codes = {
 	ForcedModeUnavailable: "SP2069",
 	AddressAsData: "SP2070",
 	AddrRequiresAddress: "SP2071",
+	AssertionFailed: "SP2072",
+	AssertConditionType: "SP2073",
+	AssertMessageType: "SP2074",
 
 	// 3xxx - encoding, layout, and segments
 	UnknownMnemonic: "SP3001",

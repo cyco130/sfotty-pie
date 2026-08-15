@@ -124,6 +124,7 @@ export const DOT_KEYWORDS = [
 	"zpaddr",
 	"rtsaddr",
 	"error",
+	"assert",
 	"dbgtrace",
 	"dbgassert",
 	"dbgchannel",

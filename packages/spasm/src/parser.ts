@@ -367,6 +367,28 @@ class Parser {
 				};
 			}
 
+			case "assert": {
+				this.#consume();
+				const condition = this.#expression(1);
+				let message: Expression | null = null;
+				let anchor: Expression | null = null;
+				if ((this.#token.type as TokenType) === ",") {
+					this.#consume();
+					message = this.#expression(1);
+					if ((this.#token.type as TokenType) === ",") {
+						this.#consume();
+						anchor = this.#expression(1);
+					}
+				}
+				return {
+					type: "assert-directive",
+					assertToken: token,
+					condition,
+					message,
+					anchor,
+				};
+			}
+
 			// `.dbgtrace item, ...` / `.dbgassert cond, item...` - runtime debug
 			// directives. Zero bytes; the emulator evaluates them (see the
 			// debug-info module). Same list shape as `.byte`; for `.dbgassert`
@@ -1912,6 +1934,7 @@ export type StatementContent =
 	| Macro
 	| IfBlock
 	| ErrorDirective
+	| AssertDirective
 	| Push
 	| DbgTrace
 	| DbgAssert
@@ -2013,6 +2036,19 @@ export interface ErrorDirective {
 	 * provenance - spliced from a macro argument, that's the caller's
 	 * argument at the call site. Location-only, never evaluated.
 	 */
+	anchor: Expression | null;
+}
+
+/** `.assert condition[, message[, anchor]]` - a static assertion: the
+ * condition evaluates like an `.if`'s, and a zero result reports like
+ * `.error` (same anchoring and expansion narration; the message defaults to
+ * "Assertion failed"). */
+export interface AssertDirective {
+	type: "assert-directive";
+	assertToken: Token<"assert">;
+	condition: Expression;
+	message: Expression | null;
+	/** Location anchor, exactly `.error`'s. */
 	anchor: Expression | null;
 }
 

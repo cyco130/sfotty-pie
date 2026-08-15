@@ -1771,9 +1771,27 @@ function infix(expr: InfixExpression, env: EvalEnv): Value | undefined {
 		if (lv === undefined || rv === undefined) return undefined;
 		// Two addresses are the same place if their bases agree - attributes
 		// are metadata, and `.if * = start` must not care how `start` was
-		// sized. (The fixpoint's `isEqual` stays fully structural.)
+		// sized. (The fixpoint's `isEqual` stays fully structural.) An
+		// all-literal side is untyped and adopts, so `.assert CIOV = $E456`
+		// asks the question it looks like it asks; a *symbolic* integer
+		// stays a different kind and compares unequal, like any other
+		// cross-kind equality.
 		if (isAddressValue(lv) && isAddressValue(rv)) {
 			return (op === "=") === (lv.base === rv.base) ? 1n : 0n;
+		}
+		if (
+			isAddressValue(lv) &&
+			typeof rv === "bigint" &&
+			allLiterals(expr.right)
+		) {
+			return (op === "=") === (lv.base === rv) ? 1n : 0n;
+		}
+		if (
+			isAddressValue(rv) &&
+			typeof lv === "bigint" &&
+			allLiterals(expr.left)
+		) {
+			return (op === "=") === (rv.base === lv) ? 1n : 0n;
 		}
 		return (op === "=") === isEqual(lv, rv) ? 1n : 0n;
 	}

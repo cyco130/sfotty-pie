@@ -1293,96 +1293,79 @@ function collect(
 						);
 						break;
 					}
-					if (content.anchor) {
-						// An anchored `.error` attributes to the anchor's
-						// provenance - a spliced macro argument lands on the
-						// caller's argument at the call site, narrated like
-						// any other operand diagnostic. Location-only: the
-						// anchor is never evaluated.
-						//
-						// A *plain symbol* anchor (not spliced - a config check,
-						// say) attributes to the symbol's definition instead:
-						// the rejected value was written there, not at the
-						// check; a note points back at the check.
-						const anchorToken = getExpressionAnchorToken(content.anchor);
-						if (!anchorToken?.substitutedAt?.length) {
-							const definition = anchorDefinition(
-								content.anchor,
-								moduleId,
-								scopes,
-							);
-							if (definition) {
-								report(
-									Codes.UserError,
-									value,
-									[definition.start, definition.end],
-									definition.file,
-									{
-										notes: [
-											noteAt(
-												"Reported here",
-												[
-													content.errorToken.start,
-													getExpressionLocation(content.message)[1],
-												],
-												file,
-											),
-										],
-									},
-								);
-								break;
-							}
-						}
-						const anchorSpan = getExpressionLocation(content.anchor);
-						const anchorFile = getExpressionOrigin(content.anchor) ?? moduleId;
-						const anchorTrail = statement.expansionTrail;
-						const notes =
-							anchorTrail?.length && anchorFile !== file
-								? expansionNotes(
-										anchorTrail,
-										getExpressionAnchorToken(content.anchor)?.substitutedAt ??
-											[],
-										anchorSpan,
-										anchorFile,
-									)
-								: [];
-						report(
-							Codes.UserError,
-							value,
-							anchorSpan,
-							anchorFile,
-							notes.length ? { notes } : undefined,
+					reportUserDiagnostic(
+						Codes.UserError,
+						value,
+						[
+							content.errorToken.start,
+							getExpressionLocation(content.message)[1],
+						],
+						file,
+						content.anchor,
+						statement.expansionTrail,
+						moduleId,
+						scopes,
+						report,
+					);
+					break;
+				}
+				case "assert-directive": {
+					// `.if`'s condition semantics, `.error`'s reporting: a zero
+					// result reports the (optional) message with the same
+					// anchoring and expansion narration.
+					const env = scopedEnv(
+						moduleEnv(
+							moduleId,
+							scopes,
+							locationOf(current.name),
+							report,
+							target,
+							hooks,
+						),
+						scope,
+					);
+					const file = content.assertToken.origin ?? moduleId;
+					const condition = evaluate(content.condition, env);
+					if (condition === undefined) break; // settles on a later pass
+					if (typeof condition !== "bigint") {
+						env.report(
+							Codes.AssertConditionType,
+							"`.assert` requires an integer condition",
+							getExpressionLocation(content.condition),
+							file,
 						);
 						break;
 					}
-					const span: readonly [number, number] = [
-						content.errorToken.start,
-						getExpressionLocation(content.message)[1],
-					];
-					const trail = statement.expansionTrail;
-					if (trail?.length) {
-						// A body `.error` is the macro rejecting its call:
-						// attribute to the source-level call, narrating inward
-						// down to the directive itself.
-						const hops = [...trail].reverse();
-						const notes = hops.map((hop, i) => {
-							const inner = hops[i + 1];
-							return noteAt(
-								`While expanding \`${hop.macro}\``,
-								inner ? [inner.start, inner.end] : span,
-								inner ? inner.file : file,
+					if (condition !== 0n) break; // holds
+					let message = "Assertion failed";
+					if (content.message) {
+						const value = evaluate(content.message, env);
+						if (value === undefined) break; // resolves or strict-reports
+						if (typeof value !== "string") {
+							env.report(
+								Codes.AssertMessageType,
+								"`.assert` requires a string message",
+								getExpressionLocation(content.message),
+								file,
 							);
-						});
-						report(
-							Codes.UserError,
-							value,
-							[hops[0]!.start, hops[0]!.end],
-							hops[0]!.file,
-							{ notes },
-						);
-					} else {
-						report(Codes.UserError, value, span, file);
+							break;
+						}
+						message = value;
 					}
+					reportUserDiagnostic(
+						Codes.AssertionFailed,
+						message,
+						[
+							content.assertToken.start,
+							getExpressionLocation(content.message ?? content.condition)[1],
+						],
+						file,
+						content.anchor,
+						statement.expansionTrail,
+						moduleId,
+						scopes,
+						report,
+					);
 					break;
 				}
 				default:
@@ -1543,6 +1526,80 @@ function segmentName(
 			file,
 		),
 	);
+}
+
+/**
+ * Report a user-authored diagnostic (`.error`, a failed `.assert`) with the
+ * shared attribution rules. An anchored one lands on the anchor's
+ * provenance: a spliced macro argument attributes to the caller's argument
+ * at the call site (narrated like any operand diagnostic), and a *plain
+ * symbol* anchor to the symbol's definition, with a note pointing back at
+ * the directive. Without an anchor, a macro-body directive is the macro
+ * rejecting its call: it attributes to the source-level call, narrating
+ * inward down to the directive itself.
+ */
+function reportUserDiagnostic(
+	code: string,
+	message: string,
+	directiveSpan: readonly [number, number],
+	file: string,
+	anchor: Expression | null,
+	trail: readonly ExpansionSite[] | undefined,
+	moduleId: string,
+	scopes: Scopes,
+	report: Reporter,
+): void {
+	if (anchor) {
+		const anchorToken = getExpressionAnchorToken(anchor);
+		if (!anchorToken?.substitutedAt?.length) {
+			const definition = anchorDefinition(anchor, moduleId, scopes);
+			if (definition) {
+				report(
+					code,
+					message,
+					[definition.start, definition.end],
+					definition.file,
+					{ notes: [noteAt("Reported here", directiveSpan, file)] },
+				);
+				return;
+			}
+		}
+		const anchorSpan = getExpressionLocation(anchor);
+		const anchorFile = getExpressionOrigin(anchor) ?? moduleId;
+		const notes =
+			trail?.length && anchorFile !== file
+				? expansionNotes(
+						trail,
+						getExpressionAnchorToken(anchor)?.substitutedAt ?? [],
+						anchorSpan,
+						anchorFile,
+					)
+				: [];
+		report(
+			code,
+			message,
+			anchorSpan,
+			anchorFile,
+			notes.length ? { notes } : undefined,
+		);
+		return;
+	}
+	if (trail?.length) {
+		const hops = [...trail].reverse();
+		const notes = hops.map((hop, i) => {
+			const inner = hops[i + 1];
+			return noteAt(
+				`While expanding \`${hop.macro}\``,
+				inner ? [inner.start, inner.end] : directiveSpan,
+				inner ? inner.file : file,
+			);
+		});
+		report(code, message, [hops[0]!.start, hops[0]!.end], hops[0]!.file, {
+			notes,
+		});
+	} else {
+		report(code, message, directiveSpan, file);
+	}
 }
 
 /**

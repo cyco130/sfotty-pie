@@ -144,6 +144,8 @@ function content(c: StatementContent): string {
 			);
 		case "error-directive":
 			return `.error ${expr(c.message)}`;
+		case "assert-directive":
+			return `.assert ${expr(c.condition)}${c.message ? `, ${expr(c.message)}` : ""}${c.anchor ? `, ${expr(c.anchor)}` : ""}`;
 		case "dbgtrace":
 			return `.dbgtrace ${list(c.list)}`;
 		case "dbgassert":

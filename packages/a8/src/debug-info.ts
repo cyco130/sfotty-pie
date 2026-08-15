@@ -430,6 +430,10 @@ export function evaluateDebugExpr(
 			return arg(0) === 0n ? 1n : 0n;
 		case "cpl":
 			return ~arg(0);
+		// The conditional: lazy like the assembler's - only the taken branch
+		// evaluates.
+		case "?":
+			return arg(0) !== 0n ? arg(1) : arg(2);
 		// Binary. `&&`/`||` short-circuit like spasm's.
 		case "&&":
 			return arg(0) === 0n ? 0n : arg(1) === 0n ? 0n : 1n;

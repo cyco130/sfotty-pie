@@ -318,6 +318,15 @@ function foldDebugExpr(expr: Expression, env: EvalEnv): DebugExpr {
 				foldDebugExpr(expr.left, env),
 				foldDebugExpr(expr.right, env),
 			];
+		case "conditional-expression":
+			// Runtime-conditional: both branches fold (either may run); the
+			// emulator's evaluator takes only the chosen one, lazily.
+			return [
+				"?",
+				foldDebugExpr(expr.condition, env),
+				foldDebugExpr(expr.thenExpression, env),
+				foldDebugExpr(expr.elseExpression, env),
+			];
 		case "register-expression":
 			return [expr.token.text.toLowerCase()];
 		case "cpu-expression": {
@@ -427,6 +436,12 @@ function containsRuntime(expr: Expression): boolean {
 			return containsRuntime(expr.expression);
 		case "infix-expression":
 			return containsRuntime(expr.left) || containsRuntime(expr.right);
+		case "conditional-expression":
+			return (
+				containsRuntime(expr.condition) ||
+				containsRuntime(expr.thenExpression) ||
+				containsRuntime(expr.elseExpression)
+			);
 		case "member-expression":
 			return containsRuntime(expr.object);
 		case "call-expression":

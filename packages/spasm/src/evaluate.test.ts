@@ -159,3 +159,43 @@ describe("unresolved propagation", () => {
 		expect(evalSrc("foo * (1 + 2)")).toEqual({ value: undefined, reports: [] });
 	});
 });
+
+describe("conditional expressions", () => {
+	const env = {
+		resolve: () => undefined,
+		locationCounter: undefined,
+		report: (_code: string, message: string) => {
+			throw new Error(message);
+		},
+	};
+
+	function evalText(source: string) {
+		const { module, errors } = parse(new SourceFile("t", source + "\n"));
+		expect(errors).toEqual([]);
+		const content = module.statements[0]!.content;
+		if (content?.type !== "assignment") throw new Error("not an assignment");
+		return evaluate(content.expression, env);
+	}
+
+	test("takes the matching branch", () => {
+		expect(evalText("V = 1 ? 10 : 20")).toBe(10n);
+		expect(evalText("V = 0 ? 10 : 20")).toBe(20n);
+	});
+
+	test("precedence: below ||, above nothing; comparisons bind tighter", () => {
+		expect(evalText("V = 2 = 2 ? 1 : 0")).toBe(1n);
+		expect(evalText("V = 0 || 1 ? 3 : 4")).toBe(3n);
+		expect(evalText("V = 1 + 1 ? 5 : 6")).toBe(5n);
+	});
+
+	test("right-associative chains and nested then-branches", () => {
+		expect(evalText("V = 0 ? 1 : 0 ? 2 : 3")).toBe(3n);
+		expect(evalText("V = 1 ? 0 ? 4 : 5 : 6")).toBe(5n);
+	});
+
+	test("lazy: the untaken branch never evaluates", () => {
+		// The untaken branch divides by zero - an error if evaluated.
+		expect(evalText("V = 1 ? 7 : 1 / 0")).toBe(7n);
+		expect(evalText("V = 0 ? 1 / 0 : 8")).toBe(8n);
+	});
+});

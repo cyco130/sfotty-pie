@@ -349,3 +349,13 @@ describe("parseDebugInfo", () => {
 		).toThrow("Malformed");
 	});
 });
+
+describe("conditional operator", () => {
+	test("lazy: only the taken branch evaluates", () => {
+		const machine = new FakeMachine();
+		machine.cpu.zFlag = true;
+		expect(evaluateDebugExpr(["?", ["z"], 1, ["/", 1, 0]], machine)).toBe(1n);
+		machine.cpu.zFlag = false;
+		expect(evaluateDebugExpr(["?", ["z"], ["/", 1, 0], 2], machine)).toBe(2n);
+	});
+});

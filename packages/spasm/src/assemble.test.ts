@@ -3096,3 +3096,50 @@ describe("re-exports", () => {
 		]);
 	});
 });
+
+describe("conditional expressions", () => {
+	test("recursion bottoms out through the lazy branch", () => {
+		const { bytes, messages } = asm(
+			"SUM(n) = n = 0 ? 0 : n + SUM(n - 1)\n.byte SUM(3)\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([6]);
+	});
+
+	test("the untaken branch's undefined symbols never report", () => {
+		const { bytes, messages } = asm(".byte 1 ? 5 : never_defined\n");
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([5]);
+	});
+
+	test("a forward-referenced condition defers and settles", () => {
+		const { bytes, messages } = asm(
+			".byte FLAG ? hi_v : lo_v\nFLAG = 1\nhi_v = 7\nlo_v = 8\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([7]);
+	});
+
+	test("a non-numeric condition is rejected", () => {
+		expect(asm('.byte "s" ? 1 : 2\n').messages).toEqual([
+			"Expected a number, got a string",
+		]);
+	});
+
+	test("operand positions: immediate and the (cond) continuation", () => {
+		// `lda (flag) ? 1 : 2` is a computed value, not indirect addressing.
+		const { bytes, messages } = asm(
+			"flag = 0\nlda #flag ? 3 : 4\nlda (flag) ? $10 : $20\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([0xa9, 0x04, 0xa5, 0x20]);
+	});
+
+	test("dict values and keyword contexts keep their own colons", () => {
+		const { bytes, messages } = asm(
+			"N = { pick: 1 ? 10 : 20, other: 0 ? 1 : 2 }\n.byte N::pick, N::other\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([10, 2]);
+	});
+});

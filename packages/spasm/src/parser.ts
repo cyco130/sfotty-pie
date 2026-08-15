@@ -654,6 +654,13 @@ class Parser {
 						head = next;
 					}
 
+					// A conditional continues the operand like any tail:
+					// `lda (flag) ? 1 : 2` is a computed value, not indirect
+					// (this branch hand-rolls its tail loop, so the ternary
+					// needs wiring here too).
+					const conditional = this.#maybeConditional(head);
+					if (conditional) head = conditional;
+
 					if (
 						this.#token.type === "," &&
 						(this.#lookahead.type === "x" || this.#lookahead.type === "y")
@@ -763,7 +770,36 @@ class Parser {
 			head = tail;
 		}
 
+		// The conditional engages only at the lowest precedence - the new
+		// bottom tier, below `||`.
+		if (precedence === 1) {
+			const conditional = this.#maybeConditional(head);
+			if (conditional) return conditional;
+		}
+
 		return head;
+	}
+
+	// `cond ? then : else`, right-associative. The `:` is unambiguous: every
+	// other colon is either a distinct token (`::`, `:=`), consumed by its
+	// owning structure before the value expression parses (dict keys, keyword
+	// args, attributes, labels), or adjacency-gated (`:+`/`:-` - which is why
+	// an anonymous-label ref as the else branch needs the space: `c ? a : :+`).
+	#maybeConditional(condition: Expression): Expression | null {
+		if (this.#token.type !== "?") return null;
+		const questionToken = this.#token;
+		this.#consume();
+		const thenExpression = this.#expression(1);
+		const colonToken = this.#expect(":");
+		const elseExpression = this.#expression(1);
+		return {
+			type: "conditional-expression",
+			condition,
+			questionToken,
+			thenExpression,
+			colonToken,
+			elseExpression,
+		};
 	}
 
 	#expressionHead(): Expression | null {
@@ -1370,6 +1406,11 @@ export function getExpressionLocation(
 				expression.keywordToken.start,
 				expression.closingBracketToken.end,
 			];
+		case "conditional-expression":
+			return [
+				getExpressionLocation(expression.condition)[0],
+				getExpressionLocation(expression.elseExpression)[1],
+			];
 		case "prefix-expression":
 			return [
 				expression.operator.start,
@@ -1444,6 +1485,8 @@ export function getExpressionAnchorToken(
 			return expression.token;
 		case "dbgchannel-expression":
 			return expression.keywordToken;
+		case "conditional-expression":
+			return getExpressionAnchorToken(expression.condition);
 		case "operand-literal": {
 			const operand = expression.operand;
 			if (operand.type === "accumulator-operand") {
@@ -1473,6 +1516,11 @@ export function forEachIdentifier(
 		case "grouped-expression":
 		case "prefix-expression":
 			forEachIdentifier(expression.expression, visit);
+			return;
+		case "conditional-expression":
+			forEachIdentifier(expression.condition, visit);
+			forEachIdentifier(expression.thenExpression, visit);
+			forEachIdentifier(expression.elseExpression, visit);
 			return;
 		case "infix-expression":
 			forEachIdentifier(expression.left, visit);
@@ -2043,7 +2091,23 @@ export type Expression =
 	| NullLiteral
 	| CpuExpression
 	| RegisterExpression
-	| DbgChannelExpression;
+	| DbgChannelExpression
+	| ConditionalExpression;
+
+/**
+ * `cond ? then : else` - the lazy conditional, the expression language's
+ * lowest-precedence tier (below `||`), right-associative. Lazy: only the
+ * taken branch evaluates, which is what lets a recursive expression macro
+ * bottom out (`SUM(n) = n = 0 ? 0 : n + SUM(n-1)`).
+ */
+export interface ConditionalExpression {
+	type: "conditional-expression";
+	condition: Expression;
+	questionToken: Token<"?">;
+	thenExpression: Expression;
+	colonToken: Token<":">;
+	elseExpression: Expression;
+}
 
 /**
  * `.cpu::name` - a live CPU register (`a/x/y/s/p/pc`) or flag

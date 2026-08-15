@@ -260,6 +260,22 @@ export function evaluate(expr: Expression, env: EvalEnv): Value | undefined {
 			return prefix(expr, env);
 		case "infix-expression":
 			return infix(expr, env);
+		case "conditional-expression": {
+			// Lazy: only the taken branch evaluates - the untaken branch's
+			// undefined symbols don't defer and its errors don't fire, which
+			// is what lets a recursive expression macro bottom out. Selection
+			// re-decides per pass, like `.if` arms.
+			const condition = asNumber(
+				evaluate(expr.condition, env),
+				expr.condition,
+				env,
+			);
+			if (condition === undefined) return undefined;
+			return evaluate(
+				condition !== 0n ? expr.thenExpression : expr.elseExpression,
+				env,
+			);
+		}
 		case "member-expression": {
 			// A path: `N::key`, chaining for nested dictionaries. The root's
 			// hygiene origin applies to the whole path.

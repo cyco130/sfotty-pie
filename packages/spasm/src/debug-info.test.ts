@@ -288,3 +288,23 @@ describe(".dbgchannel", () => {
 		expect(messages).toEqual(["`.dbgchannel` requires a string name"]);
 	});
 });
+
+describe("conditional expressions in debug records", () => {
+	test("a runtime conditional folds to a lazy ternary node", () => {
+		const { messages, debug } = asm(
+			"vx = $80\n.org $0600\n.dbgtrace .cpu::eq ? .peek(vx) : x\nrts\n",
+		);
+		expect(messages).toEqual([]);
+		expect(debug.records[0]!.items).toEqual([
+			["?", ["z"], ["peek", 0x80], ["x"]],
+		]);
+	});
+
+	test("a static conditional folds to its taken branch", () => {
+		const { messages, debug } = asm(
+			".org $0600\n.dbgtrace 1 ? $11 : $22, .peek(0 ? 1 : 2)\nrts\n",
+		);
+		expect(messages).toEqual([]);
+		expect(debug.records[0]!.items).toEqual([0x11, ["peek", 2]]);
+	});
+});

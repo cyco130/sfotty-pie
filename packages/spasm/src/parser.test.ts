@@ -43,6 +43,8 @@ function expr(e: Expression): string {
 			return `reg(${e.token.text})`;
 		case "dbgchannel-expression":
 			return ".dbgchannel()";
+		case "conditional-expression":
+			return `(${expr(e.condition)} ? ${expr(e.thenExpression)} : ${expr(e.elseExpression)})`;
 		default:
 			return e.text;
 	}

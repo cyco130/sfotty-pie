@@ -1225,6 +1225,31 @@ function substituteExpr(
 				left: substituteExpr(expr.left, subst, origin, report, shadowed),
 				right: substituteExpr(expr.right, subst, origin, report, shadowed),
 			};
+		case "conditional-expression":
+			return {
+				...expr,
+				condition: substituteExpr(
+					expr.condition,
+					subst,
+					origin,
+					report,
+					shadowed,
+				),
+				thenExpression: substituteExpr(
+					expr.thenExpression,
+					subst,
+					origin,
+					report,
+					shadowed,
+				),
+				elseExpression: substituteExpr(
+					expr.elseExpression,
+					subst,
+					origin,
+					report,
+					shadowed,
+				),
+			};
 		case "grouped-expression":
 			return {
 				...expr,
@@ -1391,6 +1416,11 @@ function validateBody(
 			case "infix-expression":
 				check(expr.left);
 				check(expr.right);
+				break;
+			case "conditional-expression":
+				check(expr.condition);
+				check(expr.thenExpression);
+				check(expr.elseExpression);
 				break;
 			case "member-expression":
 				check(expr.object);
@@ -1683,6 +1713,11 @@ function visitExpression(
 		case "infix-expression":
 			visitExpression(expr.left, visit);
 			visitExpression(expr.right, visit);
+			break;
+		case "conditional-expression":
+			visitExpression(expr.condition, visit);
+			visitExpression(expr.thenExpression, visit);
+			visitExpression(expr.elseExpression, visit);
 			break;
 		case "member-expression":
 			visitExpression(expr.object, visit);

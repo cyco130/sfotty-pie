@@ -39,8 +39,26 @@ export function createSioHandler(
 	const peek = (address: number) => machine.mmu.read(address, ReadOptions.PEEK);
 
 	// Finish like SIO does: status into DSTATS and Y, N mirroring bit 7,
-	// then RTS back to the caller.
+	// then RTS back to the caller - and the OS routine's durable POKEY side
+	// effects. Real SIO programs the serial clock on timers 3+4 (AUDCTL $28:
+	// channel 3 fast, 3+4 linked; AUDF3 $28 for ~19200 baud), quiets every
+	// AUDC on the way out, and leaves asynchronous receive armed (SKCTL $13)
+	// - which holds timers 3+4 in reset, so channels 3/4 stay silent for
+	// audio until the program clears bit 4 (AHRM ch. 5). Reproducing that
+	// state keeps the trap audibly identical to the wire: a program that
+	// forgets its SKCTL reset is broken the same way on both.
 	const complete = (status: number): number => {
+		const pokey = (address: number, value: number) =>
+			machine.mmu.write(address, value, ReadOptions.NONE);
+		pokey(0xd201, 0x00); // AUDC1-4: SIO's end-of-op quiet-down
+		pokey(0xd203, 0x00);
+		pokey(0xd205, 0x00);
+		pokey(0xd207, 0x00);
+		pokey(0xd204, 0x28); // AUDF3+AUDF4: the linked ~19200 baud divisor
+		pokey(0xd206, 0x00);
+		pokey(0xd208, 0x28); // AUDCTL: channel 3 fast, 3+4 linked
+		pokey(0xd20f, 0x13); // SKCTL: async receive stays armed
+		machine.mmu.write(SSKCTL, 0x13, ReadOptions.NONE);
 		machine.mmu.write(DSTATS, status, ReadOptions.NONE);
 		cpu.Y = status;
 		cpu.nFlag = status >= 0x80;
@@ -102,6 +120,7 @@ export function createSioHandler(
 }
 
 // The Device Control Block
+const SSKCTL = 0x0232; // OS shadow of SKCTL
 const DDEVIC = 0x0300;
 const DUNIT = 0x0301;
 const DCOMND = 0x0302;

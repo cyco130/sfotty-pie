@@ -4740,3 +4740,24 @@ describe(".assert", () => {
 		).toEqual(["v hit 3"]);
 	});
 });
+
+describe("mnemonic case", () => {
+	test("mnemonics are lowercase-only, with a case hint", () => {
+		expect(asm("LDA #1\n").messages).toEqual([
+			'Unknown mnemonic "LDA" - mnemonics are lowercase: `lda`',
+		]);
+		expect(asm("Jmp $0600\n").messages).toEqual([
+			'Unknown mnemonic "Jmp" - mnemonics are lowercase: `jmp`',
+		]);
+		expect(asm("frob #1\n").messages).toEqual(['Unknown mnemonic "frob"']);
+	});
+
+	test("an uppercase-named macro is first-class, no hardware collision", () => {
+		const { bytes, messages } = asm(
+			".macro JNE target\n\tbeq :+\n\tjmp target\n:\n.endmacro\n" +
+				".org $0600\nJNE done\ndone:\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([0xf0, 0x03, 0x4c, 0x05, 0x06]);
+	});
+});

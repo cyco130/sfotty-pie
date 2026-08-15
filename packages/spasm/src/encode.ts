@@ -84,13 +84,21 @@ export function encodeInstruction(
 ): number[] {
 	const { mnemonic, operands } = instruction;
 	const name = mnemonic.text.toUpperCase();
-	const modes = OPCODES[name];
+	// Mnemonics are lowercase-only: the hardware vocabulary stays out of the
+	// case-variant space, so a user macro like `jne` is exactly as
+	// first-class as the built-in set.
+	const modes =
+		mnemonic.text === mnemonic.text.toLowerCase() ? OPCODES[name] : undefined;
 	const nameSpan: readonly [number, number] = [mnemonic.start, mnemonic.end];
 
 	if (!modes) {
+		const caseHint =
+			OPCODES[name] !== undefined
+				? ` - mnemonics are lowercase: \`${mnemonic.text.toLowerCase()}\``
+				: "";
 		context.report(
 			Codes.UnknownMnemonic,
-			`Unknown mnemonic "${mnemonic.text}"`,
+			`Unknown mnemonic "${mnemonic.text}"${caseHint}`,
 			nameSpan,
 			mnemonic.origin,
 		);

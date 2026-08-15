@@ -464,7 +464,12 @@ function assembleModules(
 			if (
 				content.nameToken &&
 				!content.definesLabel &&
-				!scopes.isDefined(module.id, content.nameToken.text)
+				!scopes.isDefined(module.id, content.nameToken.text) &&
+				// A name that resolves through the module's imports is a
+				// re-export (`.import "./open.s"` + `.export open`), not a
+				// typo; if it's defined nowhere along the chain, the origin
+				// module's own export walk reports it there.
+				scopes.resolutionTarget(module.id, content.nameToken.text) === undefined
 			) {
 				diagnostics.push({
 					type: "error",

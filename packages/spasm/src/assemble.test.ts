@@ -3029,3 +3029,70 @@ describe("keyword arguments", () => {
 		expect(messages).toEqual([]);
 	});
 });
+
+describe("re-exports", () => {
+	test("a facade splat-imports and re-exports; a binding reaches through", async () => {
+		const host = memHost({
+			main:
+				'adfs = .import "facade"\n.org $0600\n\tjsr adfs::open\n' +
+				"\tjsr adfs::read\n\trts\n",
+			facade: '.import "open"\n.import "read"\n.export open\n.export read\n',
+			open: ".export open:\n\tlda #1\n\trts\n",
+			read: ".export read:\n\tlda #2\n\trts\n",
+		});
+		const r = await assemble("main", host);
+		expect(r.diagnostics).toEqual([]);
+		// jsr open ($0605: lda/rts of main then modules... just check the two
+		// jsr targets resolve to distinct in-range addresses.
+		const jsr1 = r.output[1]! | (r.output[2]! << 8);
+		const jsr2 = r.output[4]! | (r.output[5]! << 8);
+		expect(jsr1).not.toBe(jsr2);
+		expect(jsr1).toBeGreaterThanOrEqual(0x0600);
+	});
+
+	test("re-exports chain through facades of facades", async () => {
+		const host = memHost({
+			main: 'lib = .import "outer"\n.byte lib::VALUE\n',
+			outer: '.import "inner"\n.export VALUE\n',
+			inner: '.import "leaf"\n.export VALUE\n',
+			leaf: ".export VALUE = $42\n",
+		});
+		const r = await assemble("main", host);
+		expect(r.diagnostics).toEqual([]);
+		expect([...r.output]).toEqual([0x42]);
+	});
+
+	test("a splat import of a facade resolves bare names through it", async () => {
+		const host = memHost({
+			main: '.import "facade"\n.byte VALUE\n',
+			facade: '.import "leaf"\n.export VALUE\n',
+			leaf: ".export VALUE = 7\n",
+		});
+		const r = await assemble("main", host);
+		expect(r.diagnostics).toEqual([]);
+		expect([...r.output]).toEqual([7]);
+	});
+
+	test("an export defined nowhere still errors (the typo net holds)", async () => {
+		const host = memHost({
+			main: '.import "lib"\n',
+			lib: ".export oops\n",
+		});
+		const r = await assemble("main", host);
+		expect(r.diagnostics.map((d) => [d.code, d.file])).toEqual([
+			[Codes.ExportNeverDefined, "lib"],
+		]);
+	});
+
+	test("a re-export of an origin-undefined name errors at the origin only", async () => {
+		const host = memHost({
+			main: '.import "facade"\n',
+			facade: '.import "leaf"\n.export ghost\n',
+			leaf: ".export ghost\n",
+		});
+		const r = await assemble("main", host);
+		expect(r.diagnostics.map((d) => [d.code, d.file])).toEqual([
+			[Codes.ExportNeverDefined, "leaf"],
+		]);
+	});
+});

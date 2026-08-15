@@ -390,9 +390,32 @@ function addModuleExports(
 	moduleId: string,
 ): void {
 	for (const name of inputs.moduleScopes.get(moduleId)?.exports ?? []) {
-		const definition = inputs.definitions.get(moduleId + SEP + name);
+		const definition = exportDefinition(inputs, moduleId, name);
 		if (definition) out.set(name, candidateFor(name, definition));
 	}
+}
+
+/**
+ * The definition a module's export denotes: its own, or - a re-export - the
+ * origin's, found through the module's splat imports, transitively.
+ */
+function exportDefinition(
+	inputs: CompletionInputs,
+	moduleId: string,
+	name: string,
+	seen = new Set<string>(),
+): Definition | undefined {
+	if (seen.has(moduleId)) return undefined;
+	seen.add(moduleId);
+	const own = inputs.definitions.get(moduleId + SEP + name);
+	if (own) return own;
+	const scope = inputs.moduleScopes.get(moduleId);
+	for (const importId of scope?.splats ?? []) {
+		if (inputs.moduleScopes.get(importId)?.exports.has(name)) {
+			return exportDefinition(inputs, importId, name, seen);
+		}
+	}
+	return undefined;
 }
 
 /** `@` locals of the enclosing label (the nearest preceding one). */

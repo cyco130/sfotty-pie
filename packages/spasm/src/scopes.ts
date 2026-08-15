@@ -233,14 +233,40 @@ export class Scopes {
 			const rest = name.slice(sep + 1);
 			const restSep = rest.indexOf(SEP);
 			const restRoot = restSep === -1 ? rest : rest.slice(0, restSep);
-			if (this.#exports.get(bound)?.has(restRoot)) return bound + SEP + rest;
+			if (this.#exports.get(bound)?.has(restRoot)) {
+				return this.#exportKey(bound, rest);
+			}
 			return undefined;
 		}
 
 		for (const importId of this.#splats.get(moduleId) ?? []) {
-			if (this.#exports.get(importId)?.has(root)) return importId + SEP + name;
+			if (this.#exports.get(importId)?.has(root)) {
+				return this.#exportKey(importId, name);
+			}
 		}
 		return undefined;
+	}
+
+	// The qualified key `moduleId`'s export `name` ultimately denotes: its own
+	// definition - or, a *re-export* (`.import "./open.s"` then `.export
+	// open`), what the name resolves to through the module's splat imports,
+	// transitively, so facades chain. `name` may be a dictionary path; export
+	// sets are tested on its root. A name defined nowhere along the chain
+	// still answers this module's structural key, so diagnostics that match
+	// undefined references (the discarded-label annotation) keep a target.
+	// Import cycles are rejected at load; the seen-set is a backstop.
+	#exportKey(moduleId: string, name: string, seen = new Set<string>()): string {
+		const own = moduleId + SEP + name;
+		if (seen.has(moduleId) || this.#table.has(own)) return own;
+		seen.add(moduleId);
+		const sep = name.indexOf(SEP);
+		const root = sep === -1 ? name : name.slice(0, sep);
+		for (const importId of this.#splats.get(moduleId) ?? []) {
+			if (this.#exports.get(importId)?.has(root)) {
+				return this.#exportKey(importId, name, seen);
+			}
+		}
+		return own;
 	}
 }
 

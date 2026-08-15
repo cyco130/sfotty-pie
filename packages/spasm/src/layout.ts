@@ -85,6 +85,7 @@ export type EvaluateAt = (
 	expression: Expression,
 	moduleId: string,
 	location: bigint,
+	trail?: readonly ExpansionSite[],
 ) => Value | undefined;
 
 type Reporter = (
@@ -223,7 +224,12 @@ export function render(
 					}
 					break;
 				case "res": {
-					const value = evaluateAt(item.expression, item.moduleId, lc);
+					const value = evaluateAt(
+						item.expression,
+						item.moduleId,
+						lc,
+						item.trail,
+					);
 					let count = 0n; // unresolved this pass -> 0; later passes settle it
 					if (value !== undefined && typeof value !== "bigint") {
 						report(

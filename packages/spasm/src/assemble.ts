@@ -516,10 +516,17 @@ function assembleModules(
 					);
 				}
 			},
-			(expression, moduleId, location) =>
+			(expression, moduleId, location, trail) =>
 				evaluate(
 					expression,
-					moduleEnv(moduleId, scopes, location, report, target),
+					narratedEnv(
+						moduleEnv(moduleId, scopes, location, report, target),
+						trail,
+						moduleId,
+						// The hop notes then underline the value as written in
+						// each macro body, not just the call sites.
+						getExpressionAnchorToken(expression)?.substitutedAt ?? [],
+					),
 				),
 			// Render-time diagnostics from macro-expanded statements carry the
 			// expansion trail on their items; narrate it like collect does.
@@ -1050,6 +1057,8 @@ function collect(
 							report,
 							target,
 							hooks,
+							undefined,
+							statement.expansionTrail,
 						);
 					} else if (content.content?.type === "scope-block") {
 						// `.export .scope name` - the scope collects as usual and
@@ -1085,6 +1094,7 @@ function collect(
 						target,
 						hooks,
 						scope,
+						statement.expansionTrail,
 					);
 					break;
 				case "scope-block":
@@ -1109,6 +1119,7 @@ function collect(
 							currentDebugChannel: hooks.currentDebugChannel,
 						},
 						scope,
+						statement.expansionTrail,
 					);
 					for (const armStatement of arm?.body ?? []) {
 						collectStatement(armStatement, scope);
@@ -1472,10 +1483,15 @@ function selectArm(
 	target: ResolvedTarget,
 	hooks?: StackHooks,
 	scope?: ForScope,
+	trail?: readonly ExpansionSite[],
 ): IfArm | undefined {
-	const env = scopedEnv(
-		moduleEnv(moduleId, scopes, location, report, target, hooks),
-		scope,
+	const env = narratedEnv(
+		scopedEnv(
+			moduleEnv(moduleId, scopes, location, report, target, hooks),
+			scope,
+		),
+		trail,
+		moduleId,
 	);
 	for (const arm of block.arms) {
 		if (arm.condition === null) return arm; // `.else`
@@ -1651,6 +1667,35 @@ function moduleEnv(
 }
 
 /**
+ * Wrap an env so its evaluation diagnostics narrate a macro-expansion
+ * `trail`: a spliced argument's error attributes to the call site, which is
+ * baffling without the "while expanding" chain. An error attributed to a
+ * macro's own file stays bare, like encode errors - the body source explains
+ * itself.
+ */
+function narratedEnv(
+	env: EvalEnv,
+	trail: readonly ExpansionSite[] | undefined,
+	moduleId: string,
+	splices: readonly SubstitutionSite[] = [],
+): EvalEnv {
+	if (!trail?.length) return env;
+	return {
+		...env,
+		report: (code, message, span, file, options) => {
+			const notes =
+				(file ?? moduleId) === moduleId
+					? expansionNotes(trail, splices, span, moduleId)
+					: [];
+			env.report(code, message, span, file, {
+				...options,
+				notes: [...(options?.notes ?? []), ...notes],
+			});
+		},
+	};
+}
+
+/**
  * Define a dictionary literal's entries as table symbols under qualified
  * names (`N SEP key`, nesting for nested literals), spanned by their key
  * tokens. This is what makes `N::key` (and `lib::N::key`) a definition-site
@@ -1704,10 +1749,15 @@ function defineAssignment(
 	target: ResolvedTarget,
 	hooks?: StackHooks,
 	scope?: ForScope,
+	trail?: readonly ExpansionSite[],
 ): void {
-	const env = scopedEnv(
-		moduleEnv(moduleId, scopes, location, report, target, hooks),
-		scope,
+	const env = narratedEnv(
+		scopedEnv(
+			moduleEnv(moduleId, scopes, location, report, target, hooks),
+			scope,
+		),
+		trail,
+		moduleId,
 	);
 	const { start, end, origin } = assignment.identifier;
 	// Inside a `.for` iteration, a body-local assignment defines under its
@@ -2035,26 +2085,7 @@ function collectContent(
 		moduleEnv(moduleId, scopes, location, report, target, hooks),
 		scope,
 	);
-	// In a macro-expanded statement, evaluation diagnostics narrate the
-	// expansion path - a spliced argument's error attributes to the call
-	// site, which is baffling without the "while expanding" chain. An error
-	// attributed to a macro's own file stays bare, like encode errors: the
-	// body source explains itself.
-	const env: EvalEnv = trail?.length
-		? {
-				...base,
-				report: (code, message, span, file, options) => {
-					const notes =
-						(file ?? moduleId) === moduleId
-							? expansionNotes(trail, [], span, moduleId)
-							: [];
-					base.report(code, message, span, file, {
-						...options,
-						notes: [...(options?.notes ?? []), ...notes],
-					});
-				},
-			}
-		: base;
+	const env = narratedEnv(base, trail, moduleId);
 
 	switch (content.type) {
 		case "org": {

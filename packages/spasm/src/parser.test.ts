@@ -49,6 +49,8 @@ function expr(e: Expression): string {
 			return `{${e.items.map(([item]) => expr(item)).join(", ")}}`;
 		case "index-expression":
 			return `${expr(e.object)}[${expr(e.index)}]`;
+		case "target-expression":
+			return `.target::${e.member.text}`;
 		default:
 			return e.text;
 	}

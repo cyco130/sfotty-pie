@@ -3,6 +3,9 @@ import { basename, dirname, join, resolve, sep } from "node:path";
 
 import {
 	assemble,
+	isEncoding,
+	isTargetName,
+	type AssembleOptions,
 	type Definition,
 	type Host,
 	type Message,
@@ -238,8 +241,11 @@ async function validateAll(): Promise<void> {
 		{ entry: string; value: Definition["value"] }[]
 	>();
 
-	async function runEntry(entry: EntrySpec): Promise<void> {
-		const result = await assemble(entry.module, host);
+	async function runEntry(
+		entry: EntrySpec,
+		options: AssembleOptions,
+	): Promise<void> {
+		const result = await assemble(entry.module, host, options);
 		for (const message of result.diagnostics) {
 			addMessage(message, entry.module);
 		}
@@ -272,16 +278,17 @@ async function validateAll(): Promise<void> {
 	}
 
 	// Group open documents into projects by their nearest spasm.jsonc.
-	const projects = new Map<string, EntrySpec[]>();
+	const projects = new Map<string, ProjectConfig>();
 	for (const path of openByPath.keys()) {
 		const configPath = await findConfig(dirname(path));
 		if (configPath !== undefined && !projects.has(configPath)) {
-			projects.set(configPath, await readEntries(configPath));
+			projects.set(configPath, await readConfig(configPath));
 		}
 	}
 
-	const entries = [...projects.values()].flat();
-	for (const entry of entries) await runEntry(entry);
+	for (const project of projects.values()) {
+		for (const entry of project.entries) await runEntry(entry, project.options);
+	}
 
 	// Anything the configured entries didn't reach assembles standalone. This
 	// can produce whole-program noise (e.g. "segment never consumed") for a
@@ -289,7 +296,13 @@ async function validateAll(): Promise<void> {
 	// is the fix.
 	for (const path of openByPath.keys()) {
 		if (!texts.has(path)) {
-			await runEntry({ module: path, name: defaultEntryName(path) });
+			// A standalone file still assembles with its project's options.
+			const configPath = await findConfig(dirname(path));
+			const options =
+				(configPath !== undefined
+					? projects.get(configPath)?.options
+					: undefined) ?? {};
+			await runEntry({ module: path, name: defaultEntryName(path) }, options);
 		}
 	}
 
@@ -351,7 +364,9 @@ async function validateAll(): Promise<void> {
 	// now (closed documents, removed imports).
 	const touched = new Set([
 		...texts.keys(),
-		...entries.map((entry) => entry.module),
+		...[...projects.values()].flatMap((project) =>
+			project.entries.map((entry) => entry.module),
+		),
 		...openByPath.keys(),
 	]);
 	const published = new Set<string>();
@@ -779,7 +794,15 @@ async function exists(path: string): Promise<boolean> {
 	}
 }
 
-/** Read a spasm.jsonc's `entries`, resolved relative to the config file. */
+/** A project's spasm.jsonc: its entries plus assembly options. */
+interface ProjectConfig {
+	entries: EntrySpec[];
+	options: AssembleOptions;
+}
+
+/** Read a spasm.jsonc's `entries` (resolved relative to the config file)
+ *  and build context (`target`, `encoding` - invalid values are ignored;
+ *  the CLI is where they error loudly). */
 /**
  * An entry from spasm.jsonc: a plain module path, or an object
  * (`{ "module": "src/dos.s", "name": "dos" }`) whose future members will
@@ -791,12 +814,22 @@ interface EntrySpec {
 	name: string;
 }
 
-async function readEntries(configPath: string): Promise<EntrySpec[]> {
+async function readConfig(configPath: string): Promise<ProjectConfig> {
 	try {
 		const parsed: unknown = parseJsonc(await readFile(configPath, "utf8"));
-		const entries = (parsed as { entries?: unknown } | null | undefined)
-			?.entries;
-		if (!Array.isArray(entries)) return [];
+		const config = parsed as
+			| { entries?: unknown; target?: unknown; encoding?: unknown }
+			| null
+			| undefined;
+		const options: AssembleOptions = {};
+		if (typeof config?.target === "string" && isTargetName(config.target)) {
+			options.target = config.target;
+		}
+		if (typeof config?.encoding === "string" && isEncoding(config.encoding)) {
+			options.encoding = config.encoding;
+		}
+		const entries = config?.entries;
+		if (!Array.isArray(entries)) return { entries: [], options };
 
 		const out: EntrySpec[] = [];
 		for (const entry of entries) {
@@ -812,10 +845,10 @@ async function readEntries(configPath: string): Promise<EntrySpec[]> {
 					typeof spec.name === "string" ? spec.name : defaultEntryName(module),
 			});
 		}
-		return out;
+		return { entries: out, options };
 	} catch (error) {
 		connection.console.warn(`Failed to read ${configPath}: ${String(error)}`);
-		return [];
+		return { entries: [], options: {} };
 	}
 }
 

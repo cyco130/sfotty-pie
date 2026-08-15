@@ -2,20 +2,45 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { dirname, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { assemble, type Host } from "./index.ts";
+import {
+	assemble,
+	ENCODINGS,
+	isEncoding,
+	isTargetName,
+	TARGETS,
+	type Host,
+} from "./index.ts";
 
 async function main(): Promise<void> {
 	const { values, positionals } = parseArgs({
 		options: {
 			output: { type: "string", short: "o" },
 			"debug-info": { type: "boolean", short: "g" },
+			target: { type: "string", short: "t" },
+			encoding: { type: "string" },
 		},
 		allowPositionals: true,
 	});
 
 	const [input, ...extra] = positionals;
 	if (!input || extra.length > 0 || !values.output) {
-		process.stderr.write("usage: spasm INPUT_FILE -o OUTPUT_FILE [-g]\n");
+		process.stderr.write(
+			"usage: spasm INPUT_FILE -o OUTPUT_FILE [-g] [-t TARGET] [--encoding ENCODING]\n",
+		);
+		process.exit(2);
+	}
+	const target = values.target;
+	if (target !== undefined && !isTargetName(target)) {
+		process.stderr.write(
+			`unknown target "${target}" - one of: ${Object.keys(TARGETS).join(", ")}\n`,
+		);
+		process.exit(2);
+	}
+	const encoding = values.encoding;
+	if (encoding !== undefined && !isEncoding(encoding)) {
+		process.stderr.write(
+			`unknown encoding "${encoding}" - one of: ${ENCODINGS.join(", ")}\n`,
+		);
 		process.exit(2);
 	}
 
@@ -31,7 +56,7 @@ async function main(): Promise<void> {
 		},
 	};
 
-	const result = await assemble(resolve(input), host);
+	const result = await assemble(resolve(input), host, { target, encoding });
 
 	// Colors only when a human is watching (and NO_COLOR isn't set).
 	const useColor = process.stderr.isTTY && !process.env.NO_COLOR;

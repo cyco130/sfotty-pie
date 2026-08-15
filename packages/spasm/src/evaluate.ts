@@ -9,6 +9,7 @@ import {
 	type PrefixExpression,
 } from "./parser.ts";
 import { SEP } from "./symbols.ts";
+import { TARGETS, type ResolvedTarget } from "./target.ts";
 import { encodeText, isEncoding, type Encoding } from "./text-encoding.ts";
 import {
 	decodeStringLiteral,
@@ -58,6 +59,12 @@ export interface EvalEnv {
 	strict?: boolean;
 	/** Function-application nesting depth, for the recursion cap. */
 	depth?: number;
+	/**
+	 * The effective target (`.target::`, and the default encoding for
+	 * `.encode`/`.length`, `'c'` literals, and string data). Absent = the
+	 * generic target (plain evaluation contexts).
+	 */
+	target?: ResolvedTarget;
 	/**
 	 * `.segment()` support: the current segment's name at this evaluation
 	 * point. Absent where there is no segment context (reported as an error).
@@ -112,9 +119,17 @@ export function evaluate(expr: Expression, env: EvalEnv): Value | undefined {
 					getExpressionLocation(expr),
 				),
 			);
-			// A character literal is a single byte in the target encoding (UTF-8
-			// for now, like `.byte` strings), so multi-byte chars such as 'ü' fail.
-			const bytes = new TextEncoder().encode(decoded);
+			// A character literal is a single byte in the target encoding, so
+			// multi-byte chars fail - and so does markup that encodes to zero
+			// bytes (a lone `~` under "atari"), while `'{155}'` is one byte.
+			const { bytes, errors } = encodeText(
+				decoded,
+				(env.target ?? TARGETS.generic).encoding,
+			);
+			for (const error of errors) {
+				env.report(Codes.EncodeError, error, getExpressionLocation(expr));
+			}
+			if (errors.length > 0) return undefined;
 			if (bytes.length !== 1) {
 				env.report(
 					Codes.CharacterNotSingleByte,
@@ -151,6 +166,25 @@ export function evaluate(expr: Expression, env: EvalEnv): Value | undefined {
 				return undefined;
 			}
 			return env.currentSegment();
+		}
+		case "target-expression": {
+			const target = env.target ?? TARGETS.generic;
+			switch (expr.member.text.toLowerCase()) {
+				case "name":
+					return target.name;
+				case "cpu":
+					return target.cpu;
+				case "encoding":
+					return target.encoding;
+				default:
+					env.report(
+						Codes.UnknownTargetKey,
+						`Unknown target key "${expr.member.text}" - "name", "cpu", or "encoding"`,
+						getExpressionLocation(expr),
+						expr.keywordToken.origin,
+					);
+					return undefined;
+			}
 		}
 		case "dbgchannel-expression": {
 			if (!env.currentDebugChannel) {
@@ -341,11 +375,12 @@ export function evaluate(expr: Expression, env: EvalEnv): Value | undefined {
 				report: env.report,
 				strict: env.strict,
 				depth,
-				// `.segment()`/`.dbgchannel()` read ambient state like `*`;
-				// `.pop` is deliberately NOT forwarded - bodies are pure and
-				// evaluate once per application.
+				// `.segment()`/`.dbgchannel()`/`.target::` read ambient state
+				// like `*`; `.pop` is deliberately NOT forwarded - bodies are
+				// pure and evaluate once per application.
 				currentSegment: env.currentSegment,
 				currentDebugChannel: env.currentDebugChannel,
+				target: env.target,
 			};
 			fn.params.forEach((param, i) => {
 				const provided = expr.args[i];
@@ -513,7 +548,7 @@ function evaluateBuiltin(
 			);
 			return undefined;
 		}
-		let encoding: Encoding = "utf8";
+		let encoding: Encoding = (env.target ?? TARGETS.generic).encoding;
 		if (expr.args[1] !== undefined) {
 			const named = evaluate(expr.args[1], env);
 			if (named === undefined) return undefined;
@@ -584,7 +619,10 @@ function evaluateBuiltin(
 			return BigInt(entries.length);
 		}
 		if (typeof value === "string") {
-			const { bytes, errors } = encodeText(value, encoding ?? "utf8");
+			const { bytes, errors } = encodeText(
+				value,
+				encoding ?? (env.target ?? TARGETS.generic).encoding,
+			);
 			if (errors.length > 0) {
 				for (const error of errors) {
 					env.report(Codes.EncodeError, error, span, origin);

@@ -106,6 +106,7 @@ export const DOT_KEYWORDS = [
 	"dpeek",
 	"dump",
 	"cpu",
+	"target",
 ] as const;
 
 const REGISTER_NAMES = ["a", "x", "y"] as const;

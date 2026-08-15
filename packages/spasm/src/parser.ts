@@ -1069,6 +1069,20 @@ class Parser {
 				return { type: "register-expression", token };
 			}
 
+			// `.target::name` / `::cpu` / `::encoding` - the target bundle,
+			// readable. Static, unlike `.cpu::` - legal anywhere.
+			case "target": {
+				this.#consume();
+				const colonColonToken = this.#expect("::");
+				const member = this.#expect("identifier");
+				return {
+					type: "target-expression",
+					keywordToken: token,
+					colonColonToken,
+					member,
+				};
+			}
+
 			// `.pop()` - the value on top of the module's `.push` stack.
 			// Expression builtins are calls; statements take bare arguments.
 			case "pop": {
@@ -1474,6 +1488,8 @@ export function getExpressionLocation(
 				getExpressionLocation(expression.object)[0],
 				expression.closingBracketToken.end,
 			];
+		case "target-expression":
+			return [expression.keywordToken.start, expression.member.end];
 		case "prefix-expression":
 			return [
 				expression.operator.start,
@@ -1554,6 +1570,8 @@ export function getExpressionAnchorToken(
 			return expression.openingBraceToken;
 		case "index-expression":
 			return getExpressionAnchorToken(expression.object);
+		case "target-expression":
+			return expression.keywordToken;
 		case "operand-literal": {
 			const operand = expression.operand;
 			if (operand.type === "accumulator-operand") {
@@ -2171,7 +2189,20 @@ export type Expression =
 	| DbgChannelExpression
 	| ConditionalExpression
 	| ListLiteral
-	| IndexExpression;
+	| IndexExpression
+	| TargetExpression;
+
+/**
+ * `.target::member` - the target bundle, readable from the language: `name`
+ * (the identity - which machine), `cpu`, `encoding`. Static, so it works in
+ * `.if` conditions and anywhere else, unlike the runtime-only `.cpu::`.
+ */
+export interface TargetExpression {
+	type: "target-expression";
+	keywordToken: Token<"target">;
+	colonColonToken: Token<"::">;
+	member: Token<"identifier">;
+}
 
 /**
  * `{ 1, 2, 3 }` - a list literal: brace-enclosed *positional* entries (keyed

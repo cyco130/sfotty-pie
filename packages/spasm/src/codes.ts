@@ -66,6 +66,7 @@ export const Codes = {
 	EncodeType: "SP2043",
 	UnknownEncoding: "SP2044",
 	EncodeError: "SP2045",
+	UnknownTargetKey: "SP2046",
 
 	// 3xxx - encoding, layout, and segments
 	UnknownMnemonic: "SP3001",

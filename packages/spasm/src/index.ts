@@ -9,6 +9,15 @@ export { BUILTIN_NAMES } from "./parser.ts";
 export { OPCODES } from "./opcodes.ts";
 export type { Value } from "./value.ts";
 export {
+	isTargetName,
+	resolveTarget,
+	TARGETS,
+	type AssembleOptions,
+	type ResolvedTarget,
+	type TargetName,
+} from "./target.ts";
+export { ENCODINGS, isEncoding, type Encoding } from "./text-encoding.ts";
+export {
 	mergeDebugInfo,
 	type DebugInfo,
 	type DebugRecord,

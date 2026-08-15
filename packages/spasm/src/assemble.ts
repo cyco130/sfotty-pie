@@ -37,6 +37,13 @@ import {
 } from "./parser.ts";
 import type { SubstitutionSite } from "./lexer.ts";
 import { SourceFile } from "./source-file.ts";
+import {
+	resolveTarget,
+	TARGETS,
+	type AssembleOptions,
+	type ResolvedTarget,
+} from "./target.ts";
+import { encodeText } from "./text-encoding.ts";
 import { SEP, type Definition } from "./symbols.ts";
 import {
 	decodeStringLiteral,
@@ -136,19 +143,28 @@ const functionValues = new WeakMap<Assignment, FunctionValue>();
  * Assemble a single source string (no module imports). Synchronous - there is
  * no `Host` to consult, so nothing async can happen.
  */
-export function assemble(source: string, name?: string): AssembleResult;
+export function assemble(
+	source: string,
+	name?: string,
+	options?: AssembleOptions,
+): AssembleResult;
 /**
  * Assemble a project rooted at `entry`, reaching other modules through `host`.
  * Asynchronous: the host (the only I/O) is consulted upfront while loading the
  * module graph; everything after that is the synchronous core.
  */
-export function assemble(entry: string, host: Host): Promise<AssembleResult>;
+export function assemble(
+	entry: string,
+	host: Host,
+	options?: AssembleOptions,
+): Promise<AssembleResult>;
 export function assemble(
 	sourceOrEntry: string,
 	nameOrHost: string | Host = "input",
+	options?: AssembleOptions,
 ): AssembleResult | Promise<AssembleResult> {
 	if (typeof nameOrHost === "object") {
-		return assembleProject(sourceOrEntry, nameOrHost);
+		return assembleProject(sourceOrEntry, nameOrHost, options);
 	}
 	// Single source: one module with no imports, assembled synchronously.
 	const name = nameOrHost;
@@ -160,16 +176,17 @@ export function assemble(
 	const modules: LoadedModule[] = [
 		{ id: name, sourceFile, statements: module.statements, imports: [] },
 	];
-	return assembleModules(modules, name, diagnostics);
+	return assembleModules(modules, name, diagnostics, options);
 }
 
 async function assembleProject(
 	entryId: string,
 	host: Host,
+	options?: AssembleOptions,
 ): Promise<AssembleResult> {
 	const loadDiagnostics: Message[] = [];
 	const modules = await loadModules(entryId, host, loadDiagnostics);
-	return assembleModules(modules, entryId, loadDiagnostics);
+	return assembleModules(modules, entryId, loadDiagnostics, options);
 }
 
 /**
@@ -181,7 +198,9 @@ function assembleModules(
 	loaded: readonly LoadedModule[],
 	entryId: string,
 	priorDiagnostics: Message[],
+	options?: AssembleOptions,
 ): AssembleResult {
+	const target = resolveTarget(options);
 	// Macro expansion is static and runs once, before the multipass.
 	const expandReport: Reporter = (code, message, span, file, options) => {
 		priorDiagnostics.push({
@@ -280,6 +299,7 @@ function assembleModules(
 			resSizes,
 			sizes,
 			debugRecords,
+			target,
 		);
 		finalSegments = segments;
 		finalDiscards = discards;
@@ -352,7 +372,10 @@ function assembleModules(
 				}
 			},
 			(expression, moduleId, location) =>
-				evaluate(expression, moduleEnv(moduleId, scopes, location, report)),
+				evaluate(
+					expression,
+					moduleEnv(moduleId, scopes, location, report, target),
+				),
 			report,
 		);
 		const previous = output;
@@ -611,6 +634,7 @@ function collect(
 	resSizes: Map<string, bigint>,
 	sizes: Map<string, bigint>,
 	debugRecords: PendingDebugRecord[],
+	target: ResolvedTarget,
 ): CollectResult {
 	const segments = new Map<string, Segment>();
 	const firstSeen = new Map<string, SegmentSite>();
@@ -717,6 +741,7 @@ function collect(
 						scopes,
 						locationOf(current.name),
 						report,
+						target,
 						hooks,
 					);
 					const value = evaluate(content.expression, env);
@@ -746,6 +771,7 @@ function collect(
 						scopes,
 						locationOf(current.name),
 						report,
+						target,
 						hooks,
 					);
 					valueStack.push({
@@ -841,6 +867,7 @@ function collect(
 							scopes,
 							locationOf(current.name),
 							report,
+							target,
 							hooks,
 						);
 					} else {
@@ -859,6 +886,7 @@ function collect(
 						scopes,
 						locationOf(current.name),
 						report,
+						target,
 						hooks,
 					);
 					break;
@@ -872,6 +900,7 @@ function collect(
 						scopes,
 						locationOf(current.name),
 						report,
+						target,
 						// `.segment()`/`.dbgchannel()` read fine in a condition;
 						// `.pop` does not - later arms evaluate only when earlier
 						// ones fail, so the pop count would depend on arm selection.
@@ -896,7 +925,7 @@ function collect(
 						collectDebugRecord(
 							content,
 							statement,
-							moduleEnv(moduleId, scopes, location, report, hooks),
+							moduleEnv(moduleId, scopes, location, report, target, hooks),
 							location,
 							moduleId,
 							debugChannel,
@@ -910,6 +939,7 @@ function collect(
 						scopes,
 						locationOf(current.name),
 						report,
+						target,
 						hooks,
 					);
 					const value = evaluate(content.expression, env);
@@ -934,6 +964,7 @@ function collect(
 						scopes,
 						locationOf(current.name),
 						report,
+						target,
 						hooks,
 					);
 					// The keyword's hygiene origin attributes a macro-body `.error`
@@ -1055,6 +1086,7 @@ function collect(
 							current,
 							resSizes,
 							report,
+							target,
 							hooks,
 							statement.expansionTrail,
 						),
@@ -1091,9 +1123,10 @@ function selectArm(
 	scopes: Scopes,
 	location: bigint,
 	report: Reporter,
+	target: ResolvedTarget,
 	hooks?: StackHooks,
 ): IfArm | undefined {
-	const env = moduleEnv(moduleId, scopes, location, report, hooks);
+	const env = moduleEnv(moduleId, scopes, location, report, target, hooks);
 	for (const arm of block.arms) {
 		if (arm.condition === null) return arm; // `.else`
 		const value = evaluate(arm.condition, env);
@@ -1190,6 +1223,7 @@ function moduleEnv(
 	scopes: Scopes,
 	location: bigint,
 	report: Reporter,
+	target: ResolvedTarget,
 	hooks?: StackHooks,
 ): EvalEnv {
 	return {
@@ -1201,6 +1235,7 @@ function moduleEnv(
 		report: (code, message, span, file, options) =>
 			report(code, message, span, file ?? moduleId, options),
 		strict: true,
+		target,
 		currentSegment: hooks?.currentSegment,
 		currentDebugChannel: hooks?.currentDebugChannel,
 		popValue: hooks?.popValue,
@@ -1258,9 +1293,10 @@ function defineAssignment(
 	scopes: Scopes,
 	location: bigint,
 	report: Reporter,
+	target: ResolvedTarget,
 	hooks?: StackHooks,
 ): void {
-	const env = moduleEnv(moduleId, scopes, location, report, hooks);
+	const env = moduleEnv(moduleId, scopes, location, report, target, hooks);
 	const { text, start, end, origin } = assignment.identifier;
 	const span: readonly [number, number] = [start, end];
 	const definitionModule = origin ?? moduleId;
@@ -1514,10 +1550,11 @@ function collectContent(
 	output: Segment,
 	resSizes: Map<string, bigint>,
 	report: Reporter,
+	target: ResolvedTarget,
 	hooks?: StackHooks,
 	trail?: readonly ExpansionSite[],
 ): bigint {
-	const env = moduleEnv(moduleId, scopes, location, report, hooks);
+	const env = moduleEnv(moduleId, scopes, location, report, target, hooks);
 
 	switch (content.type) {
 		case "org": {
@@ -1707,7 +1744,17 @@ function emitData(
 			output.push(0, 0);
 			return;
 		}
-		for (const byte of new TextEncoder().encode(value)) output.push(byte);
+		// The late lowering: a string travels and compares as host text and
+		// becomes bytes only here, in the target's (or overridden) encoding.
+		const { bytes, errors } = encodeText(
+			value,
+			(env.target ?? TARGETS.generic).encoding,
+		);
+		if (errors.length > 0) {
+			for (const error of errors) env.report(Codes.EncodeError, error, span);
+			return;
+		}
+		for (const byte of bytes) output.push(byte);
 		return;
 	}
 

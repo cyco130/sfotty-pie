@@ -3405,3 +3405,83 @@ describe(".length with an encoding", () => {
 		]);
 	});
 });
+
+describe("targets", () => {
+	const atari = { target: "atari" } as const;
+
+	test(".target:: exposes identity, cpu, and encoding", () => {
+		const generic = assemble(
+			'.byte .target::name = "generic" ? 1 : 0\n.byte .target::cpu = "nmos" ? 1 : 0\n.byte .target::encoding = "utf8" ? 1 : 0\n',
+			"t",
+		);
+		expect(generic.diagnostics).toEqual([]);
+		expect([...generic.output]).toEqual([1, 1, 1]);
+
+		const result = assemble(
+			'.byte .target::name = "atari" ? 1 : 0, .target::encoding = "atari" ? 1 : 0\n',
+			"t",
+			atari,
+		);
+		expect(result.diagnostics).toEqual([]);
+		expect([...result.output]).toEqual([1, 1]);
+	});
+
+	test("unknown .target:: key is rejected", () => {
+		const r = assemble(".byte .target::sid\n", "t");
+		expect(r.diagnostics.map((d) => d.message)).toEqual([
+			'Unknown target key "sid" - "name", "cpu", or "encoding"',
+		]);
+	});
+
+	test("the target encoding drives .encode and .length defaults", () => {
+		const r = assemble('.byte .encode("A~B~"), .length("{155}")\n', "t", atari);
+		expect(r.diagnostics).toEqual([]);
+		expect([...r.output]).toEqual([0x41, 0xc2, 1]);
+	});
+
+	test("strings lower late, in the target encoding", () => {
+		const utf8 = assemble('.byte "A\\n"\n', "t");
+		expect([...utf8.output]).toEqual([0x41, 0x0a]);
+		const result = assemble('.byte "A\\n~B~"\n', "t", atari);
+		expect(result.diagnostics).toEqual([]);
+		expect([...result.output]).toEqual([0x41, 0x9b, 0xc2]);
+	});
+
+	test("strings travel and compare as host text until emission", () => {
+		// "A" and "{65}" emit the same byte under atari, but are different
+		// strings - the late lowering keeps comparison in host space.
+		const r = assemble(
+			'.byte "A" = "{65}" ? 1 : 0\n.byte "{65}"\n',
+			"t",
+			atari,
+		);
+		expect(r.diagnostics).toEqual([]);
+		expect([...r.output]).toEqual([0, 65]);
+	});
+
+	test("character literals use the target encoding", () => {
+		const r = assemble(".byte '{155}', '\\n'\n", "t", atari);
+		expect(r.diagnostics).toEqual([]);
+		expect([...r.output]).toEqual([155, 0x9b]);
+		// A lone tilde encodes to zero bytes - and is an unclosed marker.
+		expect(
+			assemble(".byte '~'\n", "t", atari).diagnostics.map((d) => d.message),
+		).toEqual(['"~" opens inverse video and is never closed']);
+	});
+
+	test("the encoding override beats the target's", () => {
+		const r = assemble('.byte "A\\n"\n', "t", {
+			target: "atari",
+			encoding: "utf8",
+		});
+		expect(r.diagnostics).toEqual([]);
+		expect([...r.output]).toEqual([0x41, 0x0a]);
+	});
+
+	test("string data errors surface from the codec", () => {
+		const r = assemble('.byte "A`B"\n', "t", atari);
+		expect(r.diagnostics.map((d) => d.message)).toEqual([
+			'"`" has no ATASCII character',
+		]);
+	});
+});

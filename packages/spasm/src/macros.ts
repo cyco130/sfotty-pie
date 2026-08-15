@@ -1297,6 +1297,14 @@ function substituteExpr(
 					origin: expr.keywordToken.origin ?? origin,
 				},
 			};
+		case "target-expression":
+			return {
+				...expr,
+				keywordToken: {
+					...expr.keywordToken,
+					origin: expr.keywordToken.origin ?? origin,
+				},
+			};
 		// Runtime terms: no names to substitute, but stamped so their
 		// staging/fold diagnostics attribute to the macro's file.
 		case "cpu-expression":

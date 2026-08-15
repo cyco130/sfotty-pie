@@ -54,9 +54,10 @@ class FakeMachine implements DebugTarget {
 	}
 }
 
-/** Assemble a source and return its (must-be-clean) debug info. */
+/** Assemble a source (atari target, like every real caller) and return its
+ *  (must-be-clean) debug info. */
 function debugInfoOf(source: string): DebugInfo {
-	const result = assemble(source, "t.s");
+	const result = assemble(source, "t.s", { target: "atari" });
 	expect(result.diagnostics).toEqual([]);
 	return result.debugInfo as DebugInfo;
 }

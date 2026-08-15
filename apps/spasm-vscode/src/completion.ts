@@ -81,7 +81,14 @@ export function buildCompletions(
 		) {
 			return CPU_KEY_COMPLETIONS;
 		}
-		return pathCompletions(inputs, path[1]!.split("::"), statement);
+		// Statement-ness of the *path*: the whole line prefix ends in `::`,
+		// which the statement regex rejects - what matters is whether the
+		// path's root sits where a mnemonic would (`branch::jne` is a macro
+		// call; `.byte branch::X` is not).
+		const pathStatement = STATEMENT_PREFIX.test(
+			linePrefix.slice(0, path.index) + "x",
+		);
+		return pathCompletions(inputs, path[1]!.split("::"), pathStatement);
 	}
 	if (statement) return statementCompletions(inputs);
 	return expressionCompletions(inputs);

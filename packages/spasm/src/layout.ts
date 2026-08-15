@@ -1,5 +1,5 @@
 import { Codes } from "./codes.ts";
-import type { Expression, MessageNote } from "./parser.ts";
+import type { Expression, ExpansionSite, MessageNote } from "./parser.ts";
 import type { SymbolKind } from "./symbols.ts";
 import type { AddressValue, Value } from "./value.ts";
 
@@ -17,6 +17,7 @@ export type Item =
 			/** The originating statement, for "emplaced segment emits bytes". */
 			moduleId: string;
 			span: readonly [number, number];
+			trail?: readonly ExpansionSite[];
 	  }
 	| { kind: "org"; addr: bigint }
 	| {
@@ -32,14 +33,24 @@ export type Item =
 	| {
 			kind: "res";
 			expression: Expression;
+			/** The count's resolution scope: the *collecting* module (spliced
+			 * call-site tokens are unstamped and must resolve there; body
+			 * tokens carry their own origins). */
 			moduleId: string;
 			span: readonly [number, number];
+			/** Where the span's tokens live - the report file. A macro-body
+			 * count reports in the macro's file. */
+			reportFile?: string;
+			trail?: readonly ExpansionSite[];
 	  }
 	| {
 			kind: "emit" | "emplace";
 			segment: string;
 			moduleId: string;
 			span: readonly [number, number];
+			/** The macro-expansion path that produced the statement, for
+			 * "while expanding" notes on render-time diagnostics. */
+			trail?: readonly ExpansionSite[];
 	  }
 	| {
 			/** A run boundary for automatic label sizing - pushed where the
@@ -81,7 +92,12 @@ type Reporter = (
 	message: string,
 	span: readonly [number, number],
 	file?: string,
-	options?: { notes?: MessageNote[]; symbol?: string },
+	options?: {
+		notes?: MessageNote[];
+		symbol?: string;
+		/** Passed through for the caller to narrate as expansion notes. */
+		trail?: readonly ExpansionSite[];
+	},
 ) => void;
 
 export interface RenderResult {
@@ -180,6 +196,7 @@ export function render(
 							`Emplaced segment "${segment.name}" contains byte-emitting content - only \`.res\` is allowed`,
 							item.span,
 							item.moduleId,
+							{ trail: item.trail },
 						);
 					}
 					bytes.push(...item.bytes);
@@ -213,14 +230,16 @@ export function render(
 							Codes.ResRequiresNumber,
 							"`.res` requires a numeric count",
 							item.span,
-							item.moduleId,
+							item.reportFile ?? item.moduleId,
+							{ trail: item.trail },
 						);
 					} else if (value !== undefined && value < 0n) {
 						report(
 							Codes.ResOverflow,
 							"`.res` count is negative - content overflows the fill boundary",
 							item.span,
-							item.moduleId,
+							item.reportFile ?? item.moduleId,
+							{ trail: item.trail },
 						);
 					} else if (value !== undefined) {
 						count = value;
@@ -242,6 +261,7 @@ export function render(
 							`Unknown segment "${item.segment}"`,
 							item.span,
 							item.moduleId,
+							{ trail: item.trail },
 						);
 						break;
 					}

@@ -521,7 +521,18 @@ function assembleModules(
 					expression,
 					moduleEnv(moduleId, scopes, location, report, target),
 				),
-			report,
+			// Render-time diagnostics from macro-expanded statements carry the
+			// expansion trail on their items; narrate it like collect does.
+			(code, message, span, file, options) =>
+				report(code, message, span, file, {
+					notes: [
+						...(options?.notes ?? []),
+						...(options?.trail?.length
+							? expansionNotes(options.trail, [], span, file ?? "")
+							: []),
+					],
+					symbol: options?.symbol,
+				}),
 		);
 		const previous = output;
 		const previousBases = bases;
@@ -873,12 +884,13 @@ function collect(
 					}
 					break;
 				case "define-segment": {
-					const name = segmentName(content.nameToken, report, moduleId);
+					const file = content.nameToken.origin ?? moduleId;
+					const name = segmentName(content.nameToken, report, file);
 					getSegment(name);
 					if (!firstSeen.has(name)) {
 						firstSeen.set(name, {
 							span: [content.nameToken.start, content.nameToken.end],
-							moduleId,
+							moduleId: file,
 						});
 					}
 					break;
@@ -960,7 +972,8 @@ function collect(
 					break;
 				}
 				case "discard": {
-					const name = segmentName(content.nameToken, report, moduleId);
+					const file = content.nameToken.origin ?? moduleId;
+					const name = segmentName(content.nameToken, report, file);
 					const span: readonly [number, number] = [
 						content.nameToken.start,
 						content.nameToken.end,
@@ -971,7 +984,7 @@ function collect(
 							Codes.AlreadyDiscarded,
 							`Segment "${name}" is already discarded`,
 							span,
-							moduleId,
+							file,
 							{
 								notes: [
 									noteAt("First discarded here", prior.span, prior.moduleId),
@@ -979,18 +992,23 @@ function collect(
 							},
 						);
 					} else {
-						discards.set(name, { span, moduleId });
+						discards.set(name, { span, moduleId: file });
 					}
 					break;
 				}
 				case "emit":
 				case "emplace": {
-					const placed = segmentName(content.nameToken, report, moduleId);
+					const file = content.nameToken.origin ?? moduleId;
+					const placed = segmentName(content.nameToken, report, file);
 					current.items.push({
 						kind: content.type,
 						segment: placed,
-						moduleId,
+						// A macro-stamped name attributes render-time segment
+						// diagnostics to the macro's file - span and file must
+						// come from the same tokens.
+						moduleId: file,
 						span: [content.nameToken.start, content.nameToken.end],
+						trail: statement.expansionTrail,
 					});
 					// Advance the running location by the placed segment's
 					// previous-pass size, so `*` after a placement (an `.if`
@@ -2052,6 +2070,7 @@ function collectContent(
 				bytes,
 				moduleId,
 				span: [keyword.start, keyword.end],
+				trail,
 			});
 			return location + BigInt(bytes.length);
 		}
@@ -2067,6 +2086,7 @@ function collectContent(
 				bytes,
 				moduleId,
 				span: [keyword.start, keyword.end],
+				trail,
 			});
 			return location + BigInt(bytes.length);
 		}
@@ -2082,6 +2102,8 @@ function collectContent(
 				expression: content.count,
 				moduleId,
 				span: getExpressionLocation(content.count),
+				reportFile: getExpressionOrigin(content.count) ?? moduleId,
+				trail,
 			});
 			return location + (resSizes.get(output.name + "\0" + ordinal) ?? 0n);
 		}

@@ -4594,3 +4594,38 @@ describe("address data statements", () => {
 		expect(bytes).toEqual([0x00, 0x06]);
 	});
 });
+
+describe("render-time diagnostics in macro expansions", () => {
+	test("an unknown segment attributes to the macro body, with the trail", async () => {
+		const lib = '.export .macro boot_output\n.emit "PUBLIC"\n.endmacro\n';
+		const main = '.import "lib"\n.org $0600\nboot_output\n\tnop\n';
+		const host = memHost({ main, lib });
+		const r = await assemble("main", host);
+		expect(r.diagnostics).toHaveLength(1);
+		const error = r.diagnostics[0]!;
+		expect(error.message).toBe('Unknown segment "PUBLIC"');
+		expect(error.file).toBe("lib");
+		expect([error.start, error.end]).toEqual([
+			lib.indexOf('"PUBLIC"'),
+			lib.indexOf('"PUBLIC"') + 8,
+		]);
+		expect(error.notes!.map((n) => [n.message, n.file])).toEqual([
+			["While expanding `boot_output`", "main"],
+		]);
+		expect(error.notes![0]!.start).toBe(main.indexOf("boot_output"));
+	});
+
+	test("a macro-body .res error attributes to the body, with the trail", async () => {
+		const lib = '.export .macro pad\n.res "x"\n.endmacro\n';
+		const main = '.import "lib"\npad\n';
+		const host = memHost({ main, lib });
+		const r = await assemble("main", host);
+		const error = r.diagnostics.find(
+			(d) => d.message === "`.res` requires a numeric count",
+		)!;
+		expect(error.file).toBe("lib");
+		expect(error.notes!.map((n) => n.message)).toEqual([
+			"While expanding `pad`",
+		]);
+	});
+});

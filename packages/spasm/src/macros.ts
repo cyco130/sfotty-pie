@@ -1353,6 +1353,25 @@ function substituteContent(
 				}
 			}
 			break;
+		case "emit":
+		case "emplace":
+		case "define-segment":
+		case "discard": {
+			// No expressions to substitute - but the tokens stamp, so
+			// segment diagnostics (unknown/never-placed/discarded) reported
+			// from these spans attribute to the macro's file.
+			const keyword =
+				content.type === "emit"
+					? content.emitToken
+					: content.type === "emplace"
+						? content.emplaceToken
+						: content.type === "define-segment"
+							? content.defineSegmentToken
+							: content.discardToken;
+			keyword.origin = keyword.origin ?? origin;
+			content.nameToken.origin = content.nameToken.origin ?? origin;
+			break;
+		}
 		case "scope-block": {
 			content.scopeToken.origin = content.scopeToken.origin ?? origin;
 			// The scope's name is a defining occurrence - a macro-body-local

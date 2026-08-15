@@ -1004,6 +1004,8 @@ class Parser {
 			case "encode":
 			case "has_key":
 			case "slice":
+			case "range":
+			case "entries":
 			case "peek":
 			case "dpeek":
 			case "dump":
@@ -2078,6 +2080,8 @@ export const BUILTIN_NAMES = [
 	"encode",
 	"has_key",
 	"slice",
+	"range",
+	"entries",
 	"peek",
 	"dpeek",
 	"dump",

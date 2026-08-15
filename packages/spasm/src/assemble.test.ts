@@ -3630,3 +3630,44 @@ describe("concatenation", () => {
 		expect(asm(".byte 2 + 3\n").bytes).toEqual([5]);
 	});
 });
+
+describe(".range and .entries", () => {
+	test(".range is inclusive; start > end is empty", () => {
+		const { bytes, messages } = asm(
+			".byte .range(3, 5), .length(.range(5, 3)), .length(.range(2, 2))\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([3, 4, 5, 0, 1]);
+	});
+
+	test(".range caps element count", () => {
+		expect(asm(".byte .length(.range(0, 100000))\n").messages).toEqual([
+			"`.range` would make 100001 elements - the cap is 65536",
+		]);
+	});
+
+	test(".entries of a dict: {key, value} pairs in written order", () => {
+		const { bytes, messages } = asm(
+			"D = { first: 10, second: 20 }\nE = .entries(D)\n" +
+				".byte .length(E), E[0]::value, E[1]::value\n" +
+				'.byte E[0]::key = "first" ? 1 : 0, E[1]::key = "second" ? 1 : 0\n',
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([2, 10, 20, 1, 1]);
+	});
+
+	test(".entries of a list: integer keys", () => {
+		const { bytes, messages } = asm(
+			"T = { 7, 8 }\nE = .entries(T)\n" +
+				".byte E[1]::key, E[1]::value, .length(.entries({}))\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([1, 8, 0]);
+	});
+
+	test(".entries rejects non-aggregates", () => {
+		expect(asm(".byte .length(.entries(5))\n").messages).toEqual([
+			"`.entries` takes a dictionary or a list, not a number",
+		]);
+	});
+});

@@ -72,6 +72,8 @@ export const Codes = {
 	BuiltinKeywords: "SP2049",
 	SliceType: "SP2050",
 	ConcatType: "SP2051",
+	RangeTooLarge: "SP2052",
+	EntriesType: "SP2053",
 
 	// 3xxx - encoding, layout, and segments
 	UnknownMnemonic: "SP3001",

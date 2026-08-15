@@ -317,12 +317,27 @@ export function evaluate(expr: Expression, env: EvalEnv): Value | undefined {
 			// hygiene origin applies to the whole path.
 			const path = flattenPath(expr);
 			if (!path) {
-				env.report(
-					Codes.ScopeResolutionOnValue,
-					"`::` requires a dictionary or an imported module on its left",
-					getExpressionLocation(expr),
-				);
-				return undefined;
+				// Not a name path (`E[0]::key`, `F(x)::key`): value-directed
+				// access - evaluate the object, index the member key into it.
+				const object = evaluate(expr.object, env);
+				if (object === undefined) return undefined;
+				if (typeof object !== "object" || object.type !== "dict") {
+					env.report(
+						Codes.ScopeResolutionOnValue,
+						"`::` requires a dictionary or an imported module on its left",
+						getExpressionLocation(expr),
+					);
+					return undefined;
+				}
+				const key = expr.member.text;
+				if (!object.entries.has(key)) {
+					env.report(Codes.NoSuchDictKey, `Dictionary has no entry "${key}"`, [
+						expr.member.start,
+						expr.member.end,
+					]);
+					return undefined;
+				}
+				return object.entries.get(key);
 			}
 			return resolvePath(path, getExpressionLocation(expr), env);
 		}
@@ -712,6 +727,36 @@ function evaluateBuiltin(
 		};
 	}
 
+	// `.range(start, end)` - the inclusive integer sequence ({3, 4, 5} for
+	// (3, 5)); start > end yields the empty list (reversal is spelled, never
+	// implied). Capped: arbitrary-precision bounds meet finite memory.
+	if (name === "range") {
+		if (expr.args.length !== 2) {
+			env.report(
+				Codes.BuiltinArity,
+				`\`.range\` takes 2 arguments, got ${expr.args.length}`,
+				span,
+				origin,
+			);
+			return undefined;
+		}
+		const start = asNumber(evaluate(expr.args[0]!, env), expr.args[0]!, env);
+		const end = asNumber(evaluate(expr.args[1]!, env), expr.args[1]!, env);
+		if (start === undefined || end === undefined) return undefined;
+		if (end - start >= 65536n) {
+			env.report(
+				Codes.RangeTooLarge,
+				`\`.range\` would make ${end - start + 1n} elements - the cap is 65536`,
+				span,
+				origin,
+			);
+			return undefined;
+		}
+		const entries: Value[] = [];
+		for (let value = start; value <= end; value++) entries.push(value);
+		return { type: "list", entries };
+	}
+
 	// `.encode(str, encoding?)`: host text to a byte list. The default is
 	// "utf8" for now; the plan is a target encoding settable from the command
 	// line, with string literals lowered at the last step (see notes).
@@ -949,6 +994,45 @@ function evaluateBuiltin(
 					(value.type === "dict" && value.entries.size === 0))
 				? 1n
 				: 0n;
+		// `.entries(aggregate)` - a list of `{ key, value }` dictionaries:
+		// string keys for a dict (literal/insertion order - note dict
+		// *equality* is order-insensitive, but entries iterate as written),
+		// integer indices for a list. This is how `.for` gets an index:
+		// `.for entry = .entries(list)` with `entry::key`/`entry::value`.
+		case "entries": {
+			const pair = (key: Value, entryValue: Value | undefined): Value => ({
+				type: "dict",
+				entries: new Map([
+					["key", key],
+					["value", entryValue],
+				]),
+			});
+			if (typeof value === "object" && value.type === "dict") {
+				if (value.entries.size > 0) {
+					return {
+						type: "list",
+						entries: [...value.entries].map(([key, entryValue]) =>
+							pair(key, entryValue),
+						),
+					};
+				}
+				return { type: "list", entries: [] }; // the transparent empty
+			}
+			const listed = listEntries(value);
+			if (listed !== undefined) {
+				return {
+					type: "list",
+					entries: listed.map((entryValue, i) => pair(BigInt(i), entryValue)),
+				};
+			}
+			env.report(
+				Codes.EntriesType,
+				`\`.entries\` takes a dictionary or a list, not ${aKind(value)}`,
+				span,
+				origin,
+			);
+			return undefined;
+		}
 		case "is_function":
 			return typeof value === "object" && value.type === "function" ? 1n : 0n;
 		case "is_operand":

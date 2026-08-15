@@ -1,4 +1,4 @@
-import { workspace, type ExtensionContext } from "vscode";
+import { commands, window, workspace, type ExtensionContext } from "vscode";
 import {
 	LanguageClient,
 	TransportKind,
@@ -33,6 +33,15 @@ export function activate(context: ExtensionContext): void {
 
 	client = new LanguageClient("spasm", "spasm", serverOptions, clientOptions);
 	void client.start();
+
+	// "spasm: Restart language server" - the dev loop for a rebuilt server
+	// bundle (or a wedged server) without reloading the window.
+	context.subscriptions.push(
+		commands.registerCommand("spasm.restartServer", async () => {
+			await client?.restart();
+			window.setStatusBarMessage("spasm language server restarted", 3000);
+		}),
+	);
 }
 
 export function deactivate(): Thenable<void> | undefined {

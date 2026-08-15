@@ -308,3 +308,14 @@ describe("conditional expressions in debug records", () => {
 		expect(debug.records[0]!.items).toEqual([0x11, ["peek", 2]]);
 	});
 });
+
+describe("<= and >= in debug records", () => {
+	test("serialize like the other comparisons", () => {
+		const { messages, debug } = asm(
+			".org $0600\n.dbgassert x <= 5\n.dbgassert a >= $10\nrts\n",
+		);
+		expect(messages).toEqual([]);
+		expect(debug.records[0]!.expr).toEqual(["<=", ["x"], 5]);
+		expect(debug.records[1]!.expr).toEqual([">=", ["a"], 0x10]);
+	});
+});

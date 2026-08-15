@@ -199,3 +199,36 @@ describe("conditional expressions", () => {
 		expect(evalText("V = 0 ? 1 / 0 : 8")).toBe(8n);
 	});
 });
+
+describe("<= and >=", () => {
+	const env = {
+		resolve: () => undefined,
+		locationCounter: undefined,
+		report: (_code: string, message: string) => {
+			throw new Error(message);
+		},
+	};
+
+	function evalText(source: string) {
+		const { module, errors } = parse(new SourceFile("t", source + "\n"));
+		expect(errors).toEqual([]);
+		const content = module.statements[0]!.content;
+		if (content?.type !== "assignment") throw new Error("not an assignment");
+		return evaluate(content.expression, env);
+	}
+
+	test("compare at the comparison tier", () => {
+		expect(evalText("V = 2 <= 2")).toBe(1n);
+		expect(evalText("V = 3 <= 2")).toBe(0n);
+		expect(evalText("V = 2 >= 2")).toBe(1n);
+		expect(evalText("V = 1 >= 2")).toBe(0n);
+		// Binds looser than additive, tighter than &&.
+		expect(evalText("V = 1 + 1 <= 3 && 4 >= 2 + 2")).toBe(1n);
+	});
+
+	test("compose with the unary lo/hi prefixes", () => {
+		// `<=` then unary `<` (lo byte): $1234's lo is $34.
+		expect(evalText("V = $34 <= <$1234")).toBe(1n);
+		expect(evalText("V = >$1234 >= $12")).toBe(1n);
+	});
+});

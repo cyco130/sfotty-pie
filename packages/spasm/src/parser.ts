@@ -1108,6 +1108,8 @@ class Parser {
 			case "!=":
 			case "<":
 			case ">":
+			case "<=":
+			case ">=":
 				return this.#infix(this.#token, precedence, 4, head);
 
 			// `|` sits with the additive operators, `& ^ << >>` with the
@@ -2206,6 +2208,8 @@ export interface InfixExpression {
 		| "!="
 		| "<"
 		| ">"
+		| "<="
+		| ">="
 		| "||"
 		| "&&"
 	>;

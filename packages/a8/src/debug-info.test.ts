@@ -359,3 +359,14 @@ describe("conditional operator", () => {
 		expect(evaluateDebugExpr(["?", ["z"], ["/", 1, 0], 2], machine)).toBe(2n);
 	});
 });
+
+describe("<= and >=", () => {
+	test("evaluate against live state", () => {
+		const machine = new FakeMachine();
+		machine.cpu.X = 5;
+		expect(evaluateDebugExpr(["<=", ["x"], 5], machine)).toBe(1n);
+		expect(evaluateDebugExpr(["<=", ["x"], 4], machine)).toBe(0n);
+		expect(evaluateDebugExpr([">=", ["x"], 5], machine)).toBe(1n);
+		expect(evaluateDebugExpr([">=", ["x"], 6], machine)).toBe(0n);
+	});
+});

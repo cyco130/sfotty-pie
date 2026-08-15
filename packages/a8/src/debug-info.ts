@@ -447,6 +447,10 @@ export function evaluateDebugExpr(
 			return arg(0) < arg(1) ? 1n : 0n;
 		case ">":
 			return arg(0) > arg(1) ? 1n : 0n;
+		case "<=":
+			return arg(0) <= arg(1) ? 1n : 0n;
+		case ">=":
+			return arg(0) >= arg(1) ? 1n : 0n;
 		case "+":
 			return arg(0) + arg(1);
 		case "-":

@@ -16,6 +16,13 @@
     "Programming Languages"
   ],
   "contributes": {
+    "commands": [
+      {
+        "command": "spasm.restartServer",
+        "category": "spasm",
+        "title": "Restart language server"
+      }
+    ],
     "languages": [
       {
         "id": "spasm",

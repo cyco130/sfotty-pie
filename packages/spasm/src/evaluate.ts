@@ -808,5 +808,9 @@ function infix(expr: InfixExpression, env: EvalEnv): Value | undefined {
 			return l < r ? 1n : 0n;
 		case ">":
 			return l > r ? 1n : 0n;
+		case "<=":
+			return l <= r ? 1n : 0n;
+		case ">=":
+			return l >= r ? 1n : 0n;
 	}
 }

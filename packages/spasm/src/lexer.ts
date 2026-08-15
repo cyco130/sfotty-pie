@@ -180,6 +180,8 @@ const REGEXES = [
 	[/::/, "::"],
 	[/<</, "<<"],
 	[/>>/, ">>"],
+	[/<=/, "<="],
+	[/>=/, ">="],
 
 	// Single character punctuation. (If `?=` import defaults ever land, that
 	// token must be added above this line - greedy, like `::` before `:`.)

@@ -16,6 +16,7 @@ import {
 	isEqual,
 	NULL,
 	type DictValue,
+	type FunctionValue,
 	type ListValue,
 	type OperandShape,
 	type OperandValue,
@@ -352,61 +353,14 @@ export function evaluate(expr: Expression, env: EvalEnv): Value | undefined {
 				);
 				return undefined;
 			}
-			const required = fn.defaults.filter((d) => d === undefined).length;
-			if (expr.args.length < required || expr.args.length > fn.params.length) {
-				const expected =
-					required === fn.params.length
-						? `${fn.params.length}`
-						: `${required}-${fn.params.length}`;
-				env.report(
-					Codes.FunctionArity,
-					`${calleeName(expr.callee)} expects ${expected} argument(s), got ${expr.args.length}`,
-					getExpressionLocation(expr),
-				);
-				return undefined;
-			}
-			const depth = (env.depth ?? 0) + 1;
-			if (depth > MAX_APPLICATION_DEPTH) {
-				env.report(
-					Codes.ApplicationTooDeep,
-					"Expression macro application too deep (recursion?)",
-					getExpressionLocation(expr),
-				);
-				return undefined;
-			}
-			// Eager arguments, evaluated in the caller's scope; the body's free
-			// names default to the defining module (lexical hygiene) by forcing
-			// the origin - params shadow via the bindings overlay. A missing
-			// argument's default evaluates through the *inner* env instead:
-			// its free names resolve in the defining module, and it may
-			// reference earlier params (bindings fill left to right).
-			const bindings = new Map<string, Value | undefined>();
-			const inner: EvalEnv = {
-				resolve: (name, origin, span) =>
-					origin === undefined && bindings.has(name)
-						? bindings.get(name)
-						: env.resolve(name, origin ?? fn.moduleId, span),
-				locationCounter: env.locationCounter,
-				report: env.report,
-				strict: env.strict,
-				depth,
-				// `.segment()`/`.dbgchannel()`/`.target::` read ambient state
-				// like `*`; `.pop` is deliberately NOT forwarded - bodies are
-				// pure and evaluate once per application.
-				currentSegment: env.currentSegment,
-				currentDebugChannel: env.currentDebugChannel,
-				target: env.target,
-			};
-			fn.params.forEach((param, i) => {
-				const provided = expr.args[i];
-				bindings.set(
-					param,
-					provided !== undefined
-						? evaluate(provided, env)
-						: evaluate(fn.defaults[i]!, inner),
-				);
-			});
-			return evaluate(fn.body, inner);
+			// Eager arguments, evaluated in the caller's scope.
+			return applyFunction(
+				fn,
+				expr.args.map((arg) => evaluate(arg, env)),
+				env,
+				getExpressionLocation(expr),
+				calleeName(expr.callee),
+			);
 		}
 		case "list-literal": {
 			// Like a dictionary: an unresolved item is `undefined` inside an
@@ -524,6 +478,71 @@ export function evaluate(expr: Expression, env: EvalEnv): Value | undefined {
 			return dict;
 		}
 	}
+}
+
+/**
+ * Apply a function value to already-evaluated arguments - call expressions
+ * and the higher-order builtins (`.map`/`.filter`/`.reduce`) both funnel
+ * here. Missing trailing arguments take their defaults, evaluated through
+ * the *inner* env: free names resolve in the defining module (lexical
+ * hygiene), and a default may reference earlier params (bindings fill left
+ * to right). `display` names the callee in diagnostics.
+ */
+function applyFunction(
+	fn: FunctionValue,
+	args: readonly (Value | undefined)[],
+	env: EvalEnv,
+	span: readonly [number, number],
+	display: string,
+): Value | undefined {
+	const required = fn.defaults.filter((d) => d === undefined).length;
+	if (args.length < required || args.length > fn.params.length) {
+		const expected =
+			required === fn.params.length
+				? `${fn.params.length}`
+				: `${required}-${fn.params.length}`;
+		env.report(
+			Codes.FunctionArity,
+			`${display} expects ${expected} argument(s), got ${args.length}`,
+			span,
+		);
+		return undefined;
+	}
+	const depth = (env.depth ?? 0) + 1;
+	if (depth > MAX_APPLICATION_DEPTH) {
+		env.report(
+			Codes.ApplicationTooDeep,
+			"Expression macro application too deep (recursion?)",
+			span,
+		);
+		return undefined;
+	}
+	// Params shadow via the bindings overlay; the body's free names default
+	// to the defining module by forcing the origin.
+	const bindings = new Map<string, Value | undefined>();
+	const inner: EvalEnv = {
+		resolve: (name, origin, refSpan) =>
+			origin === undefined && bindings.has(name)
+				? bindings.get(name)
+				: env.resolve(name, origin ?? fn.moduleId, refSpan),
+		locationCounter: env.locationCounter,
+		report: env.report,
+		strict: env.strict,
+		depth,
+		// `.segment()`/`.dbgchannel()`/`.target::` read ambient state like
+		// `*`; `.pop` is deliberately NOT forwarded - bodies are pure and
+		// evaluate once per application.
+		currentSegment: env.currentSegment,
+		currentDebugChannel: env.currentDebugChannel,
+		target: env.target,
+	};
+	fn.params.forEach((param, i) => {
+		bindings.set(
+			param,
+			i < args.length ? args[i] : evaluate(fn.defaults[i]!, inner),
+		);
+	});
+	return evaluate(fn.body, inner);
 }
 
 /** Constructor builtin -> the shape it makes; register shapes take no value. */
@@ -725,6 +744,107 @@ function evaluateBuiltin(
 			type: "list",
 			entries: entries.slice(Number(begin), Number(clamp(end, begin))),
 		};
+	}
+
+	// The higher-order trio, exercising first-class functions: `.map(list,
+	// fn)`, `.filter(list, fn)` (numeric predicate), `.reduce(list, fn,
+	// initial?)` (initial defaults to the first element). Element-wise
+	// deferral: `.map` carries unresolved elements through; `.filter` and
+	// `.reduce` defer whole (their shape/result depends on every element).
+	if (name === "map" || name === "filter" || name === "reduce") {
+		const arityOk =
+			name === "reduce"
+				? expr.args.length === 2 || expr.args.length === 3
+				: expr.args.length === 2;
+		if (!arityOk) {
+			env.report(
+				Codes.BuiltinArity,
+				`\`.${name}\` takes ${name === "reduce" ? "2-3" : "2"} arguments, got ${expr.args.length}`,
+				span,
+				origin,
+			);
+			return undefined;
+		}
+		const object = evaluate(expr.args[0]!, env);
+		const fnValue = evaluate(expr.args[1]!, env);
+		if (object === undefined || fnValue === undefined) return undefined;
+		const entries = listEntries(object);
+		if (entries === undefined) {
+			env.report(
+				Codes.NotAList,
+				`\`.${name}\` takes a list, not ${aKind(object)}`,
+				getExpressionLocation(expr.args[0]!),
+				origin,
+			);
+			return undefined;
+		}
+		if (typeof fnValue !== "object" || fnValue.type !== "function") {
+			env.report(
+				Codes.NotAFunction,
+				`\`.${name}\` takes a function, not ${aKind(fnValue)}`,
+				getExpressionLocation(expr.args[1]!),
+				origin,
+			);
+			return undefined;
+		}
+		const display = `\`.${name}\`'s function`;
+
+		if (name === "map") {
+			return {
+				type: "list",
+				entries: entries.map((element) =>
+					element === undefined
+						? undefined
+						: applyFunction(fnValue, [element], env, span, display),
+				),
+			};
+		}
+
+		if (name === "filter") {
+			const kept: (Value | undefined)[] = [];
+			for (const element of entries) {
+				if (element === undefined) return undefined;
+				const verdict = applyFunction(fnValue, [element], env, span, display);
+				if (verdict === undefined) return undefined;
+				const numeric = asNumber(verdict, expr.args[1]!, env);
+				if (numeric === undefined) return undefined;
+				if (numeric !== 0n) kept.push(element);
+			}
+			return { type: "list", entries: kept };
+		}
+
+		// reduce
+		let accumulator: Value | undefined;
+		let first = 0;
+		if (expr.args.length === 3) {
+			accumulator = evaluate(expr.args[2]!, env);
+		} else {
+			if (entries.length === 0) {
+				env.report(
+					Codes.ReduceEmpty,
+					"Empty list and no initial value - give `.reduce` an initial, or the fold of nothing is undefined",
+					span,
+					origin,
+				);
+				return undefined;
+			}
+			accumulator = entries[0];
+			first = 1;
+		}
+		if (accumulator === undefined) return undefined;
+		for (let i = first; i < entries.length; i++) {
+			const element = entries[i];
+			if (element === undefined) return undefined;
+			accumulator = applyFunction(
+				fnValue,
+				[accumulator, element],
+				env,
+				span,
+				display,
+			);
+			if (accumulator === undefined) return undefined;
+		}
+		return accumulator;
 	}
 
 	// `.range(start, end)` - the inclusive integer sequence ({3, 4, 5} for

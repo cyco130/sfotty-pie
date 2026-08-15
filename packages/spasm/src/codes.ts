@@ -74,6 +74,7 @@ export const Codes = {
 	ConcatType: "SP2051",
 	RangeTooLarge: "SP2052",
 	EntriesType: "SP2053",
+	ReduceEmpty: "SP2054",
 
 	// 3xxx - encoding, layout, and segments
 	UnknownMnemonic: "SP3001",

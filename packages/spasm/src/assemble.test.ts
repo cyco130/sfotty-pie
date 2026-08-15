@@ -3671,3 +3671,69 @@ describe(".range and .entries", () => {
 		]);
 	});
 });
+
+describe("map, filter, reduce", () => {
+	test(".map applies a function per element", () => {
+		const { bytes, messages } = asm(
+			"DOUBLE(v) = v * 2\nT = { 1, 2, 3 }\n.byte .map(T, DOUBLE)\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([2, 4, 6]);
+	});
+
+	test(".filter keeps elements the numeric predicate accepts", () => {
+		const { bytes, messages } = asm(
+			"ODD(v) = v % 2\n.byte .filter(.range(1, 6), ODD)\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([1, 3, 5]);
+	});
+
+	test(".reduce folds, initial defaulting to the first element", () => {
+		const { bytes, messages } = asm(
+			"ADD(a_, b_) = a_ + b_\nT = { 1, 2, 3, 4 }\n" +
+				".byte .reduce(T, ADD), .reduce(T, ADD, 100), .reduce({}, ADD, 9)\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([10, 110, 9]);
+	});
+
+	test(".reduce of an empty list without initial names the trap", () => {
+		expect(
+			asm(
+				"ADD(a_, b_) = a_ + b_\nODD(v) = v % 2\n.byte .reduce(.filter({ 2, 4 }, ODD), ADD)\n",
+			).messages,
+		).toEqual([
+			"Empty list and no initial value - give `.reduce` an initial, or the fold of nothing is undefined",
+		]);
+	});
+
+	test("the trio composes: sum of doubled odds via a pipeline", () => {
+		const { bytes, messages } = asm(
+			"ODD(v) = v % 2\nDOUBLE(v) = v * 2\nADD(a_, b_) = a_ + b_\n" +
+				".byte .reduce(.map(.filter(.range(1, 9), ODD), DOUBLE), ADD)\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([50]); // (1+3+5+7+9)*2
+	});
+
+	test("forward-referenced elements settle through .map", () => {
+		const { bytes, messages } = asm(
+			"DOUBLE(v) = v * 2\n.byte .map(T, DOUBLE)\nT = { early, 3 }\nearly = 2\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([4, 6]);
+	});
+
+	test("type errors: non-list, non-function, non-numeric predicate", () => {
+		expect(asm("F(v) = v\n.byte .map(5, F)\n").messages).toEqual([
+			"`.map` takes a list, not a number",
+		]);
+		expect(asm(".byte .length(.filter({ 1 }, 5))\n").messages).toEqual([
+			"`.filter` takes a function, not a number",
+		]);
+		expect(
+			asm('S(v) = "x"\n.byte .length(.filter({ 1 }, S))\n').messages,
+		).toEqual(["Expected a number, got a string"]);
+	});
+});

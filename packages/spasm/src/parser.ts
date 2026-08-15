@@ -1006,6 +1006,9 @@ class Parser {
 			case "slice":
 			case "range":
 			case "entries":
+			case "map":
+			case "filter":
+			case "reduce":
 			case "peek":
 			case "dpeek":
 			case "dump":
@@ -2082,6 +2085,9 @@ export const BUILTIN_NAMES = [
 	"slice",
 	"range",
 	"entries",
+	"map",
+	"filter",
+	"reduce",
 	"peek",
 	"dpeek",
 	"dump",

@@ -91,6 +91,8 @@ export const DOT_KEYWORDS = [
 	"is_operand",
 	"length",
 	"encode",
+	"has_key",
+	"slice",
 	"operand_value",
 	"null",
 	"is_null",

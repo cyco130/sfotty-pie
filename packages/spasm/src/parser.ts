@@ -1002,6 +1002,8 @@ class Parser {
 			case "is_list":
 			case "length":
 			case "encode":
+			case "has_key":
+			case "slice":
 			case "peek":
 			case "dpeek":
 			case "dump":
@@ -1009,8 +1011,22 @@ class Parser {
 				this.#consume();
 				const openingBracketToken = this.#expect("(");
 				const args: Expression[] = [];
+				const argNames: (Token<"identifier"> | undefined)[] = [];
 				if ((this.#token.type as TokenType) !== ")") {
 					for (;;) {
+						// `name: value` - a keyword argument, split from a
+						// positional by the dict-entry rule (identifier with a
+						// `:` lookahead; a ternary's `?` breaks the pattern).
+						if (
+							this.#token.type === "identifier" &&
+							this.#lookahead.type === ":"
+						) {
+							argNames.push(this.#token);
+							this.#consume();
+							this.#consume(); // the ":"
+						} else {
+							argNames.push(undefined);
+						}
 						args.push(this.#expression(1));
 						if ((this.#token.type as TokenType) === ",") {
 							this.#consume();
@@ -1025,6 +1041,7 @@ class Parser {
 					nameToken: token,
 					openingBracketToken,
 					args,
+					argNames,
 					closingBracketToken,
 				};
 			}
@@ -2059,6 +2076,8 @@ export const BUILTIN_NAMES = [
 	"is_list",
 	"length",
 	"encode",
+	"has_key",
+	"slice",
 	"peek",
 	"dpeek",
 	"dump",
@@ -2066,12 +2085,18 @@ export const BUILTIN_NAMES = [
 
 export type BuiltinName = (typeof BUILTIN_NAMES)[number];
 
-/** A builtin call (`.immediate_operand(3)`, `.is_string(v)`). */
+/**
+ * A builtin call (`.immediate_operand(3)`, `.slice(list, start: 3)`).
+ * `argNames` parallels `args`: the keyword token for a `name: value`
+ * argument, `undefined` for a positional one. Most builtins reject keyword
+ * arguments; `.slice` is the first customer.
+ */
 export interface BuiltinCall {
 	type: "builtin-call";
 	nameToken: Token<BuiltinName>;
 	openingBracketToken: Token<"(">;
 	args: Expression[];
+	argNames: (Token<"identifier"> | undefined)[];
 	closingBracketToken: Token<")">;
 }
 

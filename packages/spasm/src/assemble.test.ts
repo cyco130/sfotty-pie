@@ -3485,3 +3485,113 @@ describe("targets", () => {
 		]);
 	});
 });
+
+describe("computed dict access and .has_key", () => {
+	test("string keys index dicts; keys can be computed", () => {
+		const { bytes, messages } = asm(
+			"D = { alpha: 7, beta: 8 }\nPICK = 0\n" +
+				'.byte D["alpha"], D[PICK ? "beta" : "alpha"], D[PICK ? "alpha" : "beta"]\n',
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([7, 7, 8]);
+	});
+
+	test("a missing key through [] is a hard error, like ::", () => {
+		expect(asm('D = { a_key: 1 }\n.byte D["nope"]\n').messages).toEqual([
+			'Dictionary has no entry "nope"',
+		]);
+	});
+
+	test("key-type mismatches are errors", () => {
+		expect(asm('T = { 1, 2 }\n.byte T["x"]\n').messages).toEqual([
+			"A string key indexes a dictionary, not a list",
+		]);
+		expect(asm("D = { a_key: 1 }\n.byte D[0]\n").messages).toEqual([
+			"A dictionary indexes by string key, not by number",
+		]);
+	});
+
+	test(".has_key on dicts, lists, and the transparent empty", () => {
+		const { bytes, messages } = asm(
+			"D = { a_key: 1 }\nT = { 4, 5 }\nE = {}\n" +
+				'.byte .has_key(D, "a_key"), .has_key(D, "nope")\n' +
+				".byte .has_key(T, 1), .has_key(T, 2), .has_key(T, 0-1)\n" +
+				'.byte .has_key(E, "any"), .has_key(E, 0)\n',
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([1, 0, 1, 0, 0, 0, 0]);
+	});
+
+	test("the optional-access idiom: .has_key ? d[k] : .null", () => {
+		const { bytes, messages } = asm(
+			"CONFIG = { DEBUG: 1 }\n" +
+				'DEBUG = .has_key(CONFIG, "DEBUG") ? CONFIG["DEBUG"] : 0\n' +
+				'VERBOSE = .has_key(CONFIG, "VERBOSE") ? CONFIG["VERBOSE"] : 0\n' +
+				".byte DEBUG, VERBOSE\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([1, 0]);
+	});
+
+	test("a present-but-unresolved entry: has_key answers, access defers", () => {
+		const { bytes, messages } = asm(
+			'D = { key: later }\n.byte .has_key(D, "key"), D["key"]\nlater = 9\n',
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([1, 9]);
+	});
+});
+
+describe(".slice", () => {
+	const SRC = "T = { 10, 11, 12, 13, 14 }\n";
+
+	function bytesOf(expr: string): number[] {
+		const r = asm(SRC + `.byte ${expr}\n`);
+		expect(r.messages).toEqual([]);
+		return r.bytes;
+	}
+
+	test("positional start slices to the end", () => {
+		expect(bytesOf(".slice(T, 3)")).toEqual([13, 14]);
+		expect(bytesOf(".slice(T)")).toEqual([10, 11, 12, 13, 14]);
+	});
+
+	test("keyword forms: start, end (exclusive), count", () => {
+		expect(bytesOf(".slice(T, start: 1, end: 3)")).toEqual([11, 12]);
+		expect(bytesOf(".slice(T, start: 1, count: 2)")).toEqual([11, 12]);
+		expect(bytesOf(".slice(T, count: 2)")).toEqual([10, 11]);
+		expect(bytesOf(".slice(T, 2, count: 2)")).toEqual([12, 13]);
+	});
+
+	test("negative indices count from the end; bounds clamp", () => {
+		expect(bytesOf(".slice(T, 0-2)")).toEqual([13, 14]);
+		expect(bytesOf(".slice(T, start: 1, end: 0-1)")).toEqual([11, 12, 13]);
+		expect(bytesOf(".slice(T, 3, count: 100)")).toEqual([13, 14]);
+		expect(bytesOf(".slice(T, 0-100)")).toEqual([10, 11, 12, 13, 14]);
+		expect(bytesOf(".length(.slice(T, 4, end: 2)) = 0 ? 1 : 0")).toEqual([1]);
+	});
+
+	test("conflicting, unknown, and duplicate arguments error", () => {
+		expect(asm(SRC + ".byte .slice(T, end: 1, count: 1)\n").messages).toEqual([
+			"Give `end:` or `count:`, not both",
+		]);
+		expect(asm(SRC + ".byte .slice(T, thru: 1)\n").messages).toEqual([
+			'Unknown `.slice` argument "thru" - "start", "end", or "count"',
+		]);
+		expect(asm(SRC + ".byte .slice(T, start: 1, start: 2)\n").messages).toEqual(
+			['Duplicate argument "start"'],
+		);
+		expect(asm(SRC + ".byte .slice(T, 1, start: 2)\n").messages).toEqual([
+			"`start` was given twice - positionally and by name",
+		]);
+		expect(asm(SRC + ".byte .slice(T, start: 1, 2)\n").messages).toEqual([
+			"A positional argument cannot follow a keyword argument",
+		]);
+	});
+
+	test("keyword arguments on other builtins are rejected", () => {
+		expect(asm(".byte .length(v: 1)\n").messages).toEqual([
+			"`.length` takes no keyword arguments",
+		]);
+	});
+});

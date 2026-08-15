@@ -412,11 +412,54 @@ export function evaluate(expr: Expression, env: EvalEnv): Value | undefined {
 			return list;
 		}
 		case "index-expression": {
+			// Computed access, dispatched by key type: a number indexes a
+			// list, a string keys a dictionary (`::` stays the static-name
+			// accessor). A missing key / out-of-range index is a hard error
+			// either way - `.has_key` is the guard, and the lazy ternary
+			// makes `.has_key(d, k) ? d[k] : .null` the optional-access idiom.
 			const object = evaluate(expr.object, env);
-			const index = asNumber(evaluate(expr.index, env), expr.index, env);
+			const index = evaluate(expr.index, env);
 			if (object === undefined || index === undefined) return undefined;
+
+			if (typeof index === "string") {
+				if (typeof object !== "object" || object.type !== "dict") {
+					env.report(
+						Codes.IndexType,
+						`A string key indexes a dictionary, not ${aKind(object)}`,
+						getExpressionLocation(expr.object),
+					);
+					return undefined;
+				}
+				if (!object.entries.has(index)) {
+					env.report(
+						Codes.NoSuchDictKey,
+						`Dictionary has no entry "${index}"`,
+						getExpressionLocation(expr.index),
+					);
+					return undefined;
+				}
+				return object.entries.get(index);
+			}
+
+			if (typeof index !== "bigint") {
+				env.report(
+					Codes.IndexType,
+					`An index must be a number (list) or a string (dictionary), not ${index === undefined ? "undefined" : aKind(index)}`,
+					getExpressionLocation(expr.index),
+				);
+				return undefined;
+			}
 			const entries = listEntries(object);
 			if (entries === undefined) {
+				// A non-empty dict with a numeric index gets its own message.
+				if (typeof object === "object" && object.type === "dict") {
+					env.report(
+						Codes.IndexType,
+						"A dictionary indexes by string key, not by number",
+						getExpressionLocation(expr.index),
+					);
+					return undefined;
+				}
 				env.report(
 					Codes.NotAList,
 					`Only lists can be indexed, not ${aKind(object)}`,
@@ -524,6 +567,151 @@ function evaluateBuiltin(
 		);
 		return undefined;
 	}
+	// Keyword arguments (`name: value`) - `.slice` is the only consumer so
+	// far; everywhere else a keyword is an error, not a silent positional.
+	if (name !== "slice") {
+		const named = expr.argNames.find((argName) => argName !== undefined);
+		if (named !== undefined) {
+			env.report(
+				Codes.BuiltinKeywords,
+				`\`.${name}\` takes no keyword arguments`,
+				[named.start, named.end],
+				origin,
+			);
+			return undefined;
+		}
+	}
+
+	// `.slice(list, start?)` with keyword-only `start:`/`end:`/`count:`.
+	// `end:` is exclusive ("until"); `count:` sidesteps the fencepost
+	// entirely; the two are mutually exclusive. Negative `start`/`end` count
+	// from the end. Bounds *clamp* - a slice denotes a range, not an element,
+	// so "first ten (or fewer)" just works; element access stays strict.
+	if (name === "slice") {
+		const named = new Map<string, Expression>();
+		const positional: Expression[] = [];
+		let bad = false;
+		for (const [i, argExpr] of expr.args.entries()) {
+			const nameToken = expr.argNames[i];
+			if (nameToken === undefined) {
+				if (named.size > 0) {
+					env.report(
+						Codes.BuiltinKeywords,
+						"A positional argument cannot follow a keyword argument",
+						getExpressionLocation(argExpr),
+						origin,
+					);
+					bad = true;
+					continue;
+				}
+				positional.push(argExpr);
+				continue;
+			}
+			const key = nameToken.text;
+			if (key !== "start" && key !== "end" && key !== "count") {
+				env.report(
+					Codes.BuiltinKeywords,
+					`Unknown \`.slice\` argument "${key}" - "start", "end", or "count"`,
+					[nameToken.start, nameToken.end],
+					origin,
+				);
+				bad = true;
+				continue;
+			}
+			if (named.has(key)) {
+				env.report(
+					Codes.BuiltinKeywords,
+					`Duplicate argument "${key}"`,
+					[nameToken.start, nameToken.end],
+					origin,
+				);
+				bad = true;
+				continue;
+			}
+			named.set(key, argExpr);
+		}
+		if (positional.length === 0 || positional.length > 2) {
+			env.report(
+				Codes.BuiltinArity,
+				"`.slice` takes a list and an optional positional `start`",
+				span,
+				origin,
+			);
+			return undefined;
+		}
+		if (positional.length === 2 && named.has("start")) {
+			env.report(
+				Codes.BuiltinKeywords,
+				"`start` was given twice - positionally and by name",
+				span,
+				origin,
+			);
+			return undefined;
+		}
+		if (named.has("end") && named.has("count")) {
+			env.report(
+				Codes.BuiltinKeywords,
+				"Give `end:` or `count:`, not both",
+				span,
+				origin,
+			);
+			return undefined;
+		}
+		if (bad) return undefined;
+
+		const object = evaluate(positional[0]!, env);
+		if (object === undefined) return undefined;
+		const entries = listEntries(object);
+		if (entries === undefined) {
+			env.report(
+				Codes.SliceType,
+				`\`.slice\` takes a list, not ${aKind(object)}`,
+				getExpressionLocation(positional[0]!),
+				origin,
+			);
+			return undefined;
+		}
+
+		const startExpr = positional[1] ?? named.get("start");
+		const endExpr = named.get("end");
+		const countExpr = named.get("count");
+		let start = 0n;
+		if (startExpr !== undefined) {
+			const value = asNumber(evaluate(startExpr, env), startExpr, env);
+			if (value === undefined) return undefined;
+			start = value;
+		}
+		const len = BigInt(entries.length);
+		const fromEnd = (value: bigint): bigint =>
+			value < 0n ? len + value : value;
+		const clamp = (value: bigint, lo: bigint): bigint =>
+			value < lo ? lo : value > len ? len : value;
+		const begin = clamp(fromEnd(start), 0n);
+		let end = len;
+		if (countExpr !== undefined) {
+			const count = asNumber(evaluate(countExpr, env), countExpr, env);
+			if (count === undefined) return undefined;
+			if (count < 0n) {
+				env.report(
+					Codes.SliceType,
+					"`count:` must not be negative",
+					getExpressionLocation(countExpr),
+					origin,
+				);
+				return undefined;
+			}
+			end = begin + count;
+		} else if (endExpr !== undefined) {
+			const value = asNumber(evaluate(endExpr, env), endExpr, env);
+			if (value === undefined) return undefined;
+			end = fromEnd(value);
+		}
+		return {
+			type: "list",
+			entries: entries.slice(Number(begin), Number(clamp(end, begin))),
+		};
+	}
+
 	// `.encode(str, encoding?)`: host text to a byte list. The default is
 	// "utf8" for now; the plan is a target encoding settable from the command
 	// line, with string literals lowered at the last step (see notes).
@@ -635,6 +823,71 @@ function evaluateBuiltin(
 			Codes.LengthType,
 			`\`.length\` takes a list or a string, not ${aKind(value)}`,
 			span,
+			origin,
+		);
+		return undefined;
+	}
+
+	// `.has_key(aggregate, key)`: 1/0 - does the dictionary have the string
+	// key / is the numeric index inside the list? The guard for computed
+	// access: `.has_key(d, k) ? d[k] : .null` is the optional-access idiom
+	// (the lazy ternary never evaluates the missing branch). A present but
+	// still-unresolved entry answers 1 - the key exists, its value defers.
+	if (name === "has_key") {
+		if (expr.args.length !== 2) {
+			env.report(
+				Codes.BuiltinArity,
+				`\`.has_key\` takes 2 arguments, got ${expr.args.length}`,
+				span,
+				origin,
+			);
+			return undefined;
+		}
+		const object = evaluate(expr.args[0]!, env);
+		const key = evaluate(expr.args[1]!, env);
+		if (object === undefined || key === undefined) return undefined;
+		if (typeof key === "string") {
+			const emptyList =
+				typeof object === "object" &&
+				object.type === "list" &&
+				object.entries.length === 0;
+			if (
+				(typeof object !== "object" || object.type !== "dict") &&
+				!emptyList
+			) {
+				env.report(
+					Codes.HasKeyType,
+					`A string key tests a dictionary, not ${aKind(object)}`,
+					getExpressionLocation(expr.args[0]!),
+					origin,
+				);
+				return undefined;
+			}
+			return typeof object === "object" &&
+				object.type === "dict" &&
+				object.entries.has(key)
+				? 1n
+				: 0n;
+		}
+		if (typeof key === "bigint") {
+			const entries = listEntries(object);
+			if (entries === undefined) {
+				env.report(
+					Codes.HasKeyType,
+					typeof object === "object" && object.type === "dict"
+						? "A dictionary's keys are strings"
+						: `Only lists and dictionaries have keys, not ${aKind(object)}`,
+					getExpressionLocation(expr.args[0]!),
+					origin,
+				);
+				return undefined;
+			}
+			return key >= 0n && key < BigInt(entries.length) ? 1n : 0n;
+		}
+		env.report(
+			Codes.HasKeyType,
+			`\`.has_key\` takes a string or numeric key, not ${aKind(key)}`,
+			getExpressionLocation(expr.args[1]!),
 			origin,
 		);
 		return undefined;

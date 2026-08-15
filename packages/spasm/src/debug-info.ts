@@ -448,6 +448,10 @@ function containsRuntime(expr: Expression): boolean {
 			return containsRuntime(expr.callee) || expr.args.some(containsRuntime);
 		case "dict-literal":
 			return expr.entries.some((entry) => containsRuntime(entry.value));
+		case "list-literal":
+			return expr.items.some(([item]) => containsRuntime(item));
+		case "index-expression":
+			return containsRuntime(expr.object) || containsRuntime(expr.index);
 		case "operand-literal":
 			return (
 				expr.operand.type !== "accumulator-operand" &&

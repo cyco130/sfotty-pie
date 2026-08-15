@@ -16,6 +16,7 @@ export const Codes = {
 	Expected: "SP1001",
 	StrayConditionalKeyword: "SP1002",
 	UnknownEscape: "SP1003",
+	MixedAggregateEntries: "SP1004",
 
 	// 2xxx - symbols, values, and evaluation
 	UndefinedSymbol: "SP2001",
@@ -58,6 +59,10 @@ export const Codes = {
 	DebugItemType: "SP2036",
 	DbgChannelType: "SP2037",
 	NoDebugChannel: "SP2038",
+	NotAList: "SP2039",
+	ListIndexOutOfRange: "SP2040",
+	ListAsData: "SP2041",
+	LengthType: "SP2042",
 
 	// 3xxx - encoding, layout, and segments
 	UnknownMnemonic: "SP3001",

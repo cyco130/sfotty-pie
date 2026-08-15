@@ -3188,3 +3188,130 @@ describe(".error anchored to a plain symbol", () => {
 		expect(r.diagnostics[0]!.start).toBe(src.indexOf("13"));
 	});
 });
+
+describe("lists", () => {
+	test("literals index with postfix brackets, spacing-insensitive", () => {
+		const { bytes, messages } = asm(
+			"TABLE = { 10, 20, 30 }\n.byte TABLE[0], TABLE [1], TABLE[1 + 1]\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([10, 20, 30]);
+	});
+
+	test("newlines separate entries like commas, as in dicts", () => {
+		const { bytes, messages } = asm(
+			"T = {\n\t5 ; five\n\t6\n\t7,\n}\n.byte T[2]\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([7]);
+	});
+
+	test("keyed and positional entries cannot mix", () => {
+		const { messages } = asm("V = { 1, k: 2 }\n");
+		expect(messages).toEqual([
+			"Keyed and positional entries cannot mix - a dictionary has keys, a list has positions",
+		]);
+		expect(asm("V = { k: 2, 1 }\n").messages).toEqual([
+			"Keyed and positional entries cannot mix - a dictionary has keys, a list has positions",
+		]);
+	});
+
+	test("forward references settle through the fixpoint", () => {
+		const { bytes, messages } = asm(
+			".byte T[1]\nT = { first, second }\nfirst = 9\nsecond = 8\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([8]);
+	});
+
+	test("labels work as elements (addresses through the fixpoint)", () => {
+		const { bytes, messages } = asm(
+			".org $0600\nT = { here, there }\nhere:\n\trts\nthere:\n\trts\n.word T[1]\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([0x60, 0x60, 0x01, 0x06]);
+	});
+
+	test("out-of-range and negative indices are hard errors", () => {
+		expect(asm("T = { 1 }\n.byte T[1]\n").messages).toEqual([
+			"Index 1 is out of range - the list has 1 element(s)",
+		]);
+		expect(asm("T = { 1 }\n.byte T[0-1]\n").messages).toEqual([
+			"Index -1 is out of range - the list has 1 element(s)",
+		]);
+	});
+
+	test("only lists index; a label plus bracket is not address arithmetic", () => {
+		const { messages } = asm(".org $0600\ntable:\n.byte table[3]\n");
+		expect(messages).toEqual(["Only lists can be indexed, not a number"]);
+	});
+
+	test("chains: nested lists, dict entries, list elements of dicts", () => {
+		const { bytes, messages } = asm(
+			"M = { { 1, 2 }, { 3, 4 } }\n" +
+				"D = { t: { 7, 8 } }\n" +
+				".byte M[1][0], D::t[1]\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([3, 8]);
+	});
+
+	test(".length and .is_list, with the transparent empty", () => {
+		const { bytes, messages } = asm(
+			'T = { 4, 5, 6 }\nE = {}\nS = "AB"\n' +
+				".byte .length(T), .length(E), .length(S)\n" +
+				".byte .is_list(T), .is_list(E), .is_list(1)\n" +
+				".byte .is_dictionary(E), .is_dictionary(T)\n" +
+				".byte E = {} ? 1 : 0\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([3, 0, 2, 1, 1, 0, 1, 0, 1]);
+	});
+
+	test("a list in data splats its integer elements", () => {
+		const { bytes, messages } = asm(
+			"T = { 1, 2, 3 }\n.byte T\n.word T\n.byte 9, T, 8\n.byte {}\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([
+			1,
+			2,
+			3, // .byte splat
+			1,
+			0,
+			2,
+			0,
+			3,
+			0, // .word splat
+			9,
+			1,
+			2,
+			3,
+			8, // mixed with scalars
+		]);
+	});
+
+	test("a forward-referenced list splat settles through the fixpoint", () => {
+		const { bytes, messages } = asm(".byte T\nT = { first, 2 }\nfirst = 7\n");
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([7, 2]);
+	});
+
+	test("list elements in data are integers only, one level", () => {
+		expect(asm('T = { 1, "ab" }\n.byte T\n').messages).toEqual([
+			"A list in data may only contain integers, one level deep",
+		]);
+		expect(asm("T = { 1, { 2 } }\n.byte T\n").messages).toEqual([
+			"A list in data may only contain integers, one level deep",
+		]);
+	});
+
+	test("equality is ordered", () => {
+		const { bytes, messages } = asm(
+			"A_ = { 1, 2 }\nB_ = { 2, 1 }\nC_ = { 1, 2 }\n" +
+				".byte A_ = B_ ? 1 : 0, A_ = C_ ? 1 : 0\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([0, 1]);
+	});
+});

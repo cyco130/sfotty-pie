@@ -1644,6 +1644,36 @@ function emitData(
 		return;
 	}
 
+	// A list splats its elements at the data size - integers only, one level:
+	// no sublists, no strings (a string element has no single obvious width,
+	// and recursing would bury mistakes). The transparent `{}` emits nothing.
+	if (typeof value === "object" && value.type === "list") {
+		for (const element of value.entries) {
+			if (element === undefined) {
+				for (let i = 0; i < size; i++) output.push(0); // placeholder
+				continue;
+			}
+			if (typeof element !== "bigint") {
+				env.report(
+					Codes.ListAsData,
+					"A list in data may only contain integers, one level deep",
+					span,
+				);
+				for (let i = 0; i < size; i++) output.push(0);
+				continue;
+			}
+			emitScalar(element, env, output, size, span);
+		}
+		return;
+	}
+	if (
+		typeof value === "object" &&
+		value.type === "dict" &&
+		value.entries.size === 0
+	) {
+		return; // the transparent empty: an empty list, zero bytes
+	}
+
 	if (typeof value === "object") {
 		const [code, message] =
 			value.type === "dict"
@@ -1681,6 +1711,17 @@ function emitData(
 		return;
 	}
 
+	emitScalar(value, env, output, size, span);
+}
+
+/** Emit one integer at the data size, range-checked. */
+function emitScalar(
+	value: bigint,
+	env: EvalEnv,
+	output: number[],
+	size: 1 | 2,
+	span: readonly [number, number],
+): void {
 	if (size === 1) {
 		if (value < -128n || value > 255n)
 			env.report(

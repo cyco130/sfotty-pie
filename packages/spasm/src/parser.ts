@@ -806,11 +806,11 @@ class Parser {
 	#expressionHead(): Expression | null {
 		const token = this.#token;
 		switch (token.type) {
-			// Primary expressions. An identifier (or `::` path) hugging `(` is a
-			// function application.
+			// Primary expressions. An identifier's postfix tails - `::` paths,
+			// call application, `[index]` - chain freely.
 			case "identifier": {
 				this.#consume();
-				return this.#callTail(this.#memberTail(token));
+				return this.#postfixTails(token, true);
 			}
 			// `:+` / `:++` / `:-` ... - the next or previous anonymous label.
 			// Adjacency is required, and that is what keeps `key: +1` in a
@@ -838,7 +838,7 @@ class Parser {
 			case "character":
 			case "*": {
 				this.#consume();
-				return this.#memberTail(token);
+				return this.#postfixTails(token, false);
 			}
 
 			// Unary prefixes
@@ -859,18 +859,39 @@ class Parser {
 				};
 			}
 
-			// Dictionary literal. `{` opens a context where newlines separate
-			// entries like commas do (each nesting level handles its own), and
-			// `key: value` uses the call-site association mark - a keyword-arg
-			// list is a braceless dict literal.
+			// Aggregate literal. `{` opens a context where newlines separate
+			// entries like commas do (each nesting level handles its own).
+			// Keyed entries (`key: value` - the call-site association mark, so
+			// a keyword-arg list is a braceless dict literal) make a
+			// dictionary; positional entries make a list; mixing is an error.
+			// The empty `{}` is the transparent empty, canonically a dict.
 			case "{": {
 				const openingBraceToken = token;
 				this.#consume();
 				const entries: DictEntry[] = [];
+				const items: [Expression, Token<",">?][] = [];
 				this.#skipNewlines();
 				while (this.#token.type !== "}") {
-					const key = this.#expect("identifier");
-					const colonToken = this.#expect(":");
+					// Two-token lookahead splits the shapes: an identifier
+					// followed by `:` is a key (a positional ternary's `?`
+					// intervenes: `{ flag ? a : b }` is one list item).
+					const keyed =
+						this.#token.type === "identifier" && this.#lookahead.type === ":";
+					if (keyed ? items.length > 0 : entries.length > 0) {
+						const error = new ParseError(this.#token, [
+							keyed ? "a positional entry" : "a keyed entry",
+						]);
+						error.code = Codes.MixedAggregateEntries;
+						error.message =
+							"Keyed and positional entries cannot mix - a dictionary has keys, a list has positions";
+						throw error;
+					}
+					let key: Token<"identifier"> | undefined;
+					let colonToken: Token<":"> | undefined;
+					if (keyed) {
+						key = this.#expect("identifier");
+						colonToken = this.#expect(":");
+					}
 					const value = this.#expression(1);
 					let commaToken: Token<","> | undefined;
 					let separated = false;
@@ -883,12 +904,24 @@ class Parser {
 						this.#skipNewlines();
 						separated = true;
 					}
-					entries.push({ key, colonToken, value, commaToken });
+					if (key && colonToken) {
+						entries.push({ key, colonToken, value, commaToken });
+					} else {
+						items.push([value, commaToken]);
+					}
 					if (!separated && (this.#token.type as TokenType) !== "}") {
 						throw new ParseError(this.#token, ['","', "newline", '"}"']);
 					}
 				}
 				const closingBraceToken = this.#expect("}");
+				if (items.length > 0) {
+					return {
+						type: "list-literal",
+						openingBraceToken,
+						items,
+						closingBraceToken,
+					};
+				}
 				return {
 					type: "dict-literal",
 					openingBraceToken,
@@ -966,6 +999,8 @@ class Parser {
 			case "is_function":
 			case "is_operand":
 			case "is_null":
+			case "is_list":
+			case "length":
 			case "peek":
 			case "dpeek":
 			case "dump":
@@ -1052,47 +1087,60 @@ class Parser {
 		}
 	}
 
-	// Apply any `::member` scope-resolution postfixes (tightest binding).
-	// `callee(arg, ...)` - function application; chains for a call returning a
-	// function.
-	#callTail(callee: Expression): Expression {
-		if (this.#token.type !== "(") return callee;
-		const openingBracketToken = this.#token;
-		this.#consume();
-		const args: Expression[] = [];
-		if ((this.#token.type as TokenType) !== ")") {
-			for (;;) {
-				args.push(this.#expression(1));
-				if ((this.#token.type as TokenType) === ",") {
-					this.#consume();
-					continue;
+	// The postfix tier, tightest-binding and freely interleaved: `::member`
+	// scope resolution, `callee(arg, ...)` function application (identifier
+	// heads only - `call` is false after scalar literals), and `[index]` list
+	// indexing. Interleaving is what lets `dict::table[i]`, `F(x)[0]`, and
+	// `list[0]::key` chain.
+	#postfixTails(head: Expression, call: boolean): Expression {
+		for (;;) {
+			if (this.#token.type === "::") {
+				const colonColonToken = this.#token;
+				this.#consume();
+				head = {
+					type: "member-expression",
+					object: head,
+					colonColonToken,
+					member: this.#expect("identifier"),
+				};
+			} else if (call && this.#token.type === "(") {
+				const openingBracketToken = this.#token;
+				this.#consume();
+				const args: Expression[] = [];
+				if ((this.#token.type as TokenType) !== ")") {
+					for (;;) {
+						args.push(this.#expression(1));
+						if ((this.#token.type as TokenType) === ",") {
+							this.#consume();
+							continue;
+						}
+						break;
+					}
 				}
-				break;
+				const closingBracketToken = this.#expect(")");
+				head = {
+					type: "call-expression",
+					callee: head,
+					openingBracketToken,
+					args,
+					closingBracketToken,
+				};
+			} else if (this.#token.type === "[") {
+				const openingBracketToken = this.#token;
+				this.#consume();
+				const index = this.#expression(1);
+				const closingBracketToken = this.#expect("]");
+				head = {
+					type: "index-expression",
+					object: head,
+					openingBracketToken,
+					index,
+					closingBracketToken,
+				};
+			} else {
+				return head;
 			}
 		}
-		const closingBracketToken = this.#expect(")");
-		return this.#callTail({
-			type: "call-expression",
-			callee,
-			openingBracketToken,
-			args,
-			closingBracketToken,
-		});
-	}
-
-	#memberTail(object: Expression): Expression {
-		let head = object;
-		while (this.#token.type === "::") {
-			const colonColonToken = this.#token;
-			this.#consume();
-			head = {
-				type: "member-expression",
-				object: head,
-				colonColonToken,
-				member: this.#expect("identifier"),
-			};
-		}
-		return head;
 	}
 
 	#expressionTail(precedence: number, head: Expression): Expression | null {
@@ -1415,6 +1463,16 @@ export function getExpressionLocation(
 				getExpressionLocation(expression.condition)[0],
 				getExpressionLocation(expression.elseExpression)[1],
 			];
+		case "list-literal":
+			return [
+				expression.openingBraceToken.start,
+				expression.closingBraceToken.end,
+			];
+		case "index-expression":
+			return [
+				getExpressionLocation(expression.object)[0],
+				expression.closingBracketToken.end,
+			];
 		case "prefix-expression":
 			return [
 				expression.operator.start,
@@ -1491,6 +1549,10 @@ export function getExpressionAnchorToken(
 			return expression.keywordToken;
 		case "conditional-expression":
 			return getExpressionAnchorToken(expression.condition);
+		case "list-literal":
+			return expression.openingBraceToken;
+		case "index-expression":
+			return getExpressionAnchorToken(expression.object);
 		case "operand-literal": {
 			const operand = expression.operand;
 			if (operand.type === "accumulator-operand") {
@@ -1525,6 +1587,13 @@ export function forEachIdentifier(
 			forEachIdentifier(expression.condition, visit);
 			forEachIdentifier(expression.thenExpression, visit);
 			forEachIdentifier(expression.elseExpression, visit);
+			return;
+		case "list-literal":
+			for (const [item] of expression.items) forEachIdentifier(item, visit);
+			return;
+		case "index-expression":
+			forEachIdentifier(expression.object, visit);
+			forEachIdentifier(expression.index, visit);
 			return;
 		case "infix-expression":
 			forEachIdentifier(expression.left, visit);
@@ -1968,6 +2037,8 @@ export const BUILTIN_NAMES = [
 	"is_operand",
 	"operand_value",
 	"is_null",
+	"is_list",
+	"length",
 	"peek",
 	"dpeek",
 	"dump",
@@ -2096,7 +2167,36 @@ export type Expression =
 	| CpuExpression
 	| RegisterExpression
 	| DbgChannelExpression
-	| ConditionalExpression;
+	| ConditionalExpression
+	| ListLiteral
+	| IndexExpression;
+
+/**
+ * `{ 1, 2, 3 }` - a list literal: brace-enclosed *positional* entries (keyed
+ * entries make a {@link DictLiteral}; mixing is an error; the empty `{}`
+ * parses as an empty dictionary, the transparent empty both shapes accept).
+ * Newlines separate entries like commas do, as in dictionaries.
+ */
+export interface ListLiteral {
+	type: "list-literal";
+	openingBraceToken: Token<"{">;
+	items: [Expression, Token<",">?][];
+	closingBraceToken: Token<"}">;
+}
+
+/**
+ * `object[index]` - list indexing, a postfix tail chaining with `::` and
+ * calls. A *leading* `[` in operand position is reserved for 65816 long
+ * indirect addressing; brackets never start an expression (list literals are
+ * braces) - the invariant that keeps spaced index tails unambiguous.
+ */
+export interface IndexExpression {
+	type: "index-expression";
+	object: Expression;
+	openingBracketToken: Token<"[">;
+	index: Expression;
+	closingBracketToken: Token<"]">;
+}
 
 /**
  * `cond ? then : else` - the lazy conditional, the expression language's

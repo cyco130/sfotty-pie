@@ -45,6 +45,10 @@ function expr(e: Expression): string {
 			return ".dbgchannel()";
 		case "conditional-expression":
 			return `(${expr(e.condition)} ? ${expr(e.thenExpression)} : ${expr(e.elseExpression)})`;
+		case "list-literal":
+			return `{${e.items.map(([item]) => expr(item)).join(", ")}}`;
+		case "index-expression":
+			return `${expr(e.object)}[${expr(e.index)}]`;
 		default:
 			return e.text;
 	}

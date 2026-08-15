@@ -1334,6 +1334,24 @@ function substituteExpr(
 					value: substituteExpr(entry.value, subst, origin, report, shadowed),
 				})),
 			};
+		case "list-literal":
+			return {
+				...expr,
+				openingBraceToken: {
+					...expr.openingBraceToken,
+					origin: expr.openingBraceToken.origin ?? origin,
+				},
+				items: expr.items.map(([item, comma]) => [
+					substituteExpr(item, subst, origin, report, shadowed),
+					comma,
+				]),
+			};
+		case "index-expression":
+			return {
+				...expr,
+				object: substituteExpr(expr.object, subst, origin, report, shadowed),
+				index: substituteExpr(expr.index, subst, origin, report, shadowed),
+			};
 		case "call-expression":
 			return {
 				...expr,
@@ -1427,6 +1445,13 @@ function validateBody(
 				break;
 			case "dict-literal":
 				for (const entry of expr.entries) check(entry.value);
+				break;
+			case "list-literal":
+				for (const [item] of expr.items) check(item);
+				break;
+			case "index-expression":
+				check(expr.object);
+				check(expr.index);
 				break;
 			case "call-expression":
 				check(expr.callee);
@@ -1718,6 +1743,13 @@ function visitExpression(
 			visitExpression(expr.condition, visit);
 			visitExpression(expr.thenExpression, visit);
 			visitExpression(expr.elseExpression, visit);
+			break;
+		case "list-literal":
+			for (const [item] of expr.items) visitExpression(item, visit);
+			break;
+		case "index-expression":
+			visitExpression(expr.object, visit);
+			visitExpression(expr.index, visit);
 			break;
 		case "member-expression":
 			visitExpression(expr.object, visit);

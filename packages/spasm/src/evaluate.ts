@@ -14,6 +14,7 @@ import {
 	isEqual,
 	NULL,
 	type DictValue,
+	type ListValue,
 	type OperandShape,
 	type OperandValue,
 	type Value,
@@ -356,6 +357,47 @@ export function evaluate(expr: Expression, env: EvalEnv): Value | undefined {
 			});
 			return evaluate(fn.body, inner);
 		}
+		case "list-literal": {
+			// Like a dictionary: an unresolved item is `undefined` inside an
+			// otherwise good list - the aggregate is a value even when a child
+			// isn't yet, and the fixpoint settles the entries.
+			const list: ListValue = {
+				type: "list",
+				entries: expr.items.map(([item]) => evaluate(item, env)),
+			};
+			if (aggregateDepth(list) > MAX_DICT_DEPTH) {
+				env.report(
+					Codes.DictionaryTooDeep,
+					"Aggregate nested too deeply - a cyclic definition?",
+					getExpressionLocation(expr),
+				);
+				return undefined;
+			}
+			return list;
+		}
+		case "index-expression": {
+			const object = evaluate(expr.object, env);
+			const index = asNumber(evaluate(expr.index, env), expr.index, env);
+			if (object === undefined || index === undefined) return undefined;
+			const entries = listEntries(object);
+			if (entries === undefined) {
+				env.report(
+					Codes.NotAList,
+					`Only lists can be indexed, not ${aKind(object)}`,
+					getExpressionLocation(expr.object),
+				);
+				return undefined;
+			}
+			if (index < 0n || index >= BigInt(entries.length)) {
+				env.report(
+					Codes.ListIndexOutOfRange,
+					`Index ${index} is out of range - the list has ${entries.length} element(s)`,
+					getExpressionLocation(expr.index),
+				);
+				return undefined;
+			}
+			return entries[Number(index)];
+		}
 		case "dict-literal": {
 			// Entries are held inline, so an entry that doesn't resolve this pass
 			// is `undefined` inside an otherwise perfectly good dictionary - the
@@ -377,7 +419,7 @@ export function evaluate(expr: Expression, env: EvalEnv): Value | undefined {
 			// A backstop for definitions that nest one level deeper every pass -
 			// mutual bare references (`N = { A: M }`, `M = { B: N }`), which the
 			// self-reference check can't see because neither literal names itself.
-			if (dictDepth(dict) > MAX_DICT_DEPTH) {
+			if (aggregateDepth(dict) > MAX_DICT_DEPTH) {
 				env.report(
 					Codes.DictionaryTooDeep,
 					"Dictionary nested too deeply - a cyclic definition?",
@@ -488,8 +530,36 @@ function evaluateBuiltin(
 			return typeof value === "bigint" ? 1n : 0n;
 		case "is_string":
 			return typeof value === "string" ? 1n : 0n;
+		// The transparent empty: `{}` satisfies both aggregate predicates
+		// vacuously, whichever representation it carries.
 		case "is_dictionary":
-			return typeof value === "object" && value.type === "dict" ? 1n : 0n;
+			return typeof value === "object" &&
+				(value.type === "dict" ||
+					(value.type === "list" && value.entries.length === 0))
+				? 1n
+				: 0n;
+		case "is_list":
+			return typeof value === "object" &&
+				(value.type === "list" ||
+					(value.type === "dict" && value.entries.size === 0))
+				? 1n
+				: 0n;
+		case "length": {
+			const entries = listEntries(value);
+			if (entries !== undefined) return BigInt(entries.length);
+			// A string's length is its emitted size: UTF-8 bytes, matching
+			// what `.byte` produces (the buffer-reservation use).
+			if (typeof value === "string") {
+				return BigInt(new TextEncoder().encode(value).length);
+			}
+			env.report(
+				Codes.LengthType,
+				`\`.length\` takes a list or a string, not ${aKind(value)}`,
+				span,
+				origin,
+			);
+			return undefined;
+		}
 		case "is_function":
 			return typeof value === "object" && value.type === "function" ? 1n : 0n;
 		case "is_operand":
@@ -621,15 +691,33 @@ function resolvePath(
 	return value;
 }
 
-// Nesting depth of a dictionary value (1 for a flat one).
-function dictDepth(value: Value | undefined): number {
-	if (typeof value !== "object" || value.type !== "dict") return 0;
+// Nesting depth of an aggregate value (1 for a flat one) - dictionaries and
+// lists both count, so mutually-nesting definitions of either kind hit the
+// cap instead of deepening forever.
+function aggregateDepth(value: Value | undefined): number {
+	if (typeof value !== "object") return 0;
+	const children =
+		value.type === "dict"
+			? value.entries.values()
+			: value.type === "list"
+				? value.entries
+				: undefined;
+	if (children === undefined) return 0;
 	let deepest = 0;
-	for (const entry of value.entries.values()) {
-		const depth = dictDepth(entry);
+	for (const entry of children) {
+		const depth = aggregateDepth(entry);
 		if (depth > deepest) deepest = depth;
 	}
 	return deepest + 1;
+}
+
+/** A value's list entries: a list's own, or the transparent empty `{}`'s
+ *  (an empty dictionary is the empty list too); undefined = not a list. */
+function listEntries(value: Value): readonly (Value | undefined)[] | undefined {
+	if (typeof value !== "object") return undefined;
+	if (value.type === "list") return value.entries;
+	if (value.type === "dict" && value.entries.size === 0) return [];
+	return undefined;
 }
 
 interface FlatPath {
@@ -676,11 +764,19 @@ function calleeName(callee: Expression): string {
 /** The value's kind, for type-mismatch messages and equality. */
 function kindOfValue(
 	value: Value,
-): "number" | "string" | "function" | "dictionary" | "operand" | "null" {
+):
+	| "number"
+	| "string"
+	| "function"
+	| "dictionary"
+	| "list"
+	| "operand"
+	| "null" {
 	if (typeof value === "bigint") return "number";
 	if (typeof value === "string") return "string";
 	if (value.type === "function") return "function";
 	if (value.type === "dict") return "dictionary";
+	if (value.type === "list") return "list";
 	if (value.type === "null") return "null";
 	return "operand";
 }

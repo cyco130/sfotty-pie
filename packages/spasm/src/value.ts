@@ -21,7 +21,7 @@ export interface FunctionValue {
  * A dictionary (`N = { A: 1, B: 2 }`): an immutable, statically-keyed record,
  * accessed with `::`. Entries are held inline rather than lowered into the
  * symbol table, so a dictionary is an ordinary value - it can be aliased
- * (`M = N`), and a future list type joins the union beside it.
+ * (`M = N`), and the list type sits in the union beside it.
  *
  * An entry is `undefined` while unresolved, so a dictionary with a forward
  * reference in it is still a value; the fixpoint settles the entry. That means
@@ -31,6 +31,20 @@ export interface FunctionValue {
 export interface DictValue {
 	type: "dict";
 	entries: ReadonlyMap<string, Value | undefined>;
+}
+
+/**
+ * A list (`T = { 1, 2, 3 }` - positional entries make a list, keyed entries a
+ * dictionary): an immutable sequence, read with postfix indexing (`T[i]`).
+ * Entries hold `undefined` while unresolved, like a dictionary's, so a list
+ * is an aggregate and takes part in convergence. The empty `{}` is a single
+ * transparent value satisfying both aggregate shapes - it evaluates as an
+ * empty dictionary, every list operation accepts it as the empty list, and
+ * `isEqual` treats the two empties as the same value.
+ */
+export interface ListValue {
+	type: "list";
+	entries: readonly (Value | undefined)[];
 }
 
 /**
@@ -82,14 +96,15 @@ export interface OperandValue {
 
 /**
  * A resolved compile-time value: integers (`bigint`, so width is never the
- * limit), strings, functions (expression macros), and dictionaries. The
- * typed-value system (operands, lists) grows this union additively.
+ * limit), strings, functions (expression macros), dictionaries, and lists.
+ * The typed-value system grows this union additively.
  */
 export type Value =
 	| bigint
 	| string
 	| FunctionValue
 	| DictValue
+	| ListValue
 	| OperandValue
 	| NullValue;
 
@@ -101,8 +116,9 @@ export type Value =
  * interned per definition site, and comparing bodies would be pointless work).
  * Dictionaries compare structurally and **order-insensitively** - a dictionary
  * is a record, so its identity is its contents, not the order they were
- * written in. Recursion is bounded because dictionary construction caps
- * nesting depth.
+ * written in. Lists compare structurally and **order-sensitively** - a
+ * sequence's identity includes position. Recursion is bounded because
+ * aggregate construction caps nesting depth.
  */
 export function isEqual(a: Value | undefined, b: Value | undefined): boolean {
 	if (a === b) return true; // covers bigint, string, and function identity
@@ -112,6 +128,21 @@ export function isEqual(a: Value | undefined, b: Value | undefined): boolean {
 		return a.shape === b.shape && isEqual(a.value, b.value);
 	}
 	if (a.type === "null" && b.type === "null") return true;
+	if (a.type === "list" && b.type === "list") {
+		if (a.entries.length !== b.entries.length) return false;
+		return a.entries.every((entry, i) => isEqual(entry, b.entries[i]));
+	}
+	// The transparent empty: `{}` satisfies both aggregate shapes, so the
+	// empty dictionary and the empty list are the same value.
+	if (a.type === "list" || b.type === "list") {
+		const list = a.type === "list" ? a : (b as ListValue);
+		const other = a.type === "list" ? b : a;
+		return (
+			list.entries.length === 0 &&
+			other.type === "dict" &&
+			other.entries.size === 0
+		);
+	}
 	if (a.type !== "dict" || b.type !== "dict") return false;
 	if (a.entries.size !== b.entries.size) return false;
 	for (const [key, value] of a.entries) {

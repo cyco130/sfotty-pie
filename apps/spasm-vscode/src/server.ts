@@ -1,5 +1,5 @@
 import { access, readdir, readFile } from "node:fs/promises";
-import { basename, dirname, join, resolve, sep } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 
 import {
 	assemble,
@@ -13,6 +13,7 @@ import {
 } from "@sfotty-pie/spasm";
 import {
 	createFileHost,
+	librarySearchPaths,
 	type FileHostOptions,
 } from "@sfotty-pie/spasm/file-host";
 
@@ -33,6 +34,7 @@ import {
 	ResponseError,
 	TextDocuments,
 	TextDocumentSyncKind,
+	type CompletionItem,
 	type Diagnostic,
 	type Hover,
 	type Location,
@@ -58,7 +60,7 @@ connection.onInitialize((params) => {
 			definitionProvider: true,
 			hoverProvider: true,
 			documentSymbolProvider: true,
-			completionProvider: { triggerCharacters: [":", "."] },
+			completionProvider: { triggerCharacters: [":", ".", '"', "/"] },
 			semanticTokensProvider: {
 				legend: {
 					tokenTypes: [...TOKEN_TYPES],
@@ -408,10 +410,34 @@ connection.onCompletion(async (params) => {
 	const text = doc.getText();
 	const linePrefix = text.slice(lineStart, offset);
 
-	// Inside an `.import` string, complete filesystem paths.
+	// Inside an `.import` string: a `./`/`../` partial completes filesystem
+	// paths; a bare partial completes library module names (the resolver's
+	// split, mirrored). An empty partial offers both.
 	const importString = /\.import[ \t]+"([^"]*)$/i.exec(linePrefix);
 	if (importString) {
-		return importPathItems(doc, offset, dirname(path), importString[1]!);
+		const partial = importString[1]!;
+		const relativeForm = partial.startsWith("./") || partial.startsWith("../");
+		const items: CompletionItem[] = relativeForm
+			? await importPathItems(doc, offset, dirname(path), partial)
+			: await libraryModuleItems(doc, offset, path, partial);
+		if (!relativeForm && partial === "") {
+			// Seed the relative form; picking one re-triggers path listing.
+			items.push(
+				...["./", "../"].map((label) => ({
+					label,
+					kind: 19 as const,
+					textEdit: {
+						range: {
+							start: doc.positionAt(offset),
+							end: doc.positionAt(offset),
+						},
+						newText: label,
+					},
+					command: RETRIGGER,
+				})),
+			);
+		}
+		return items;
 	}
 
 	const candidates = buildCompletions({
@@ -477,6 +503,64 @@ async function importPathItems(
 	} catch {
 		return [];
 	}
+}
+
+const RETRIGGER = {
+	title: "",
+	command: "editor.action.triggerSuggest",
+};
+
+/** Library-module completions for a bare `.import` partial: every `.spasm`
+ * under the project's search paths (config'd paths first, then the target's
+ * standard-library directories), named as imported - extensionless, `/`
+ * separators, first occurrence wins like resolution does. */
+async function libraryModuleItems(
+	doc: TextDocument,
+	offset: number,
+	docPath: string,
+	partial: string,
+) {
+	const configPath = await findConfig(dirname(docPath));
+	const options = configPath ? (await readConfig(configPath)).options : {};
+	const seen = new Set<string>();
+	const items: {
+		label: string;
+		kind: 9;
+		detail: string;
+		textEdit: { range: Range; newText: string };
+	}[] = [];
+	const range = {
+		start: doc.positionAt(offset - partial.length),
+		end: doc.positionAt(offset),
+	};
+	for (const searchPath of librarySearchPaths(options)) {
+		let entries;
+		try {
+			entries = await readdir(searchPath, {
+				withFileTypes: true,
+				recursive: true,
+			});
+		} catch {
+			continue; // a not-yet-existing library directory
+		}
+		for (const entry of entries) {
+			if (!entry.isFile() || !entry.name.endsWith(".spasm")) continue;
+			const full = join(entry.parentPath, entry.name);
+			const name = relative(searchPath, full)
+				.split(sep)
+				.join("/")
+				.replace(/\.spasm$/, "");
+			if (seen.has(name)) continue; // shadowed, like resolution
+			seen.add(name);
+			items.push({
+				label: name,
+				kind: 9, // LSP CompletionItemKind.Module
+				detail: relative(dirname(docPath), searchPath) || searchPath,
+				textEdit: { range, newText: name },
+			});
+		}
+	}
+	return items;
 }
 
 /** The qualified symbol under `offset` in `path` - a reference, or the

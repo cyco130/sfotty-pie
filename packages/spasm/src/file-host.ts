@@ -61,7 +61,15 @@ export interface FileHostOptions extends AssembleOptions {
  * - Bare never checks the importing file's directory; relative never
  *   searches library paths. Every import spells its intent.
  */
-export function createFileHost(options: FileHostOptions = {}): Host {
+/**
+ * The ordered directories a bare import searches under `options`: the
+ * configured library paths, then the target's standard-library directories.
+ * Exported for tooling (import completion) so its idea of "what's
+ * importable" is the resolver's.
+ */
+export function librarySearchPaths(
+	options: FileHostOptions = {},
+): readonly string[] {
 	const baseDir = options.baseDir ?? process.cwd();
 	const userPaths = (options.libraryPaths ?? []).map((p) =>
 		resolve(baseDir, p),
@@ -73,7 +81,11 @@ export function createFileHost(options: FileHostOptions = {}): Host {
 			: target.libraries.map((name) =>
 					join(options.standardLibraryRoot ?? standardLibraryRoot(), name),
 				);
-	const searchPaths = [...userPaths, ...standardPaths];
+	return [...userPaths, ...standardPaths];
+}
+
+export function createFileHost(options: FileHostOptions = {}): Host {
+	const searchPaths = librarySearchPaths(options);
 
 	return {
 		resolve: (specifier, fromId) => {

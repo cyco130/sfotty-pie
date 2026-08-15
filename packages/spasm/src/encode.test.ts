@@ -105,7 +105,7 @@ describe("errors", () => {
 	test("string operand is a type error", () => {
 		expect(encodeSrc("lda #foo", { value: "x" })).toEqual({
 			bytes: [0xa9, 0],
-			reports: ["Operand must be a number, not a string"],
+			reports: ["Operand must be an integer, not a string"],
 		});
 	});
 

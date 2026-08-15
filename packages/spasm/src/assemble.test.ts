@@ -1351,7 +1351,7 @@ describe("expression macros (function-valued symbols)", () => {
 			"A function is not data - apply it with `(...)`",
 		);
 		expect(asm("D(v) = v\n\tlda D\n").messages).toContain(
-			"Operand must be a number, not a function",
+			"Operand must be an integer, not a function",
 		);
 	});
 
@@ -2801,7 +2801,7 @@ describe("operand values", () => {
 
 	test("operand values reject arithmetic", () => {
 		expect(asm("BAD = .immediate_operand(3) + 1\n\tnop\n").messages).toContain(
-			"Expected a number, got an operand",
+			"Expected an integer, got an operand",
 		);
 	});
 
@@ -2872,10 +2872,10 @@ describe("null", () => {
 	test(".null is rejected as data, arithmetic, and operands", () => {
 		expect(asm("\t.byte .null\n").messages).toContain("`.null` is not data");
 		expect(asm("BAD = .null + 1\n\tnop\n").messages).toContain(
-			"Expected a number, got null",
+			"Expected an integer, got null",
 		);
 		expect(asm("N = .null\n\tlda N\n").messages).toContain(
-			"Operand must be a number, not null",
+			"Operand must be an integer, not null",
 		);
 	});
 
@@ -3226,7 +3226,7 @@ describe("conditional expressions", () => {
 
 	test("a non-numeric condition is rejected", () => {
 		expect(asm('.byte "s" ? 1 : 2\n').messages).toEqual([
-			"Expected a number, got a string",
+			"Expected an integer, got a string",
 		]);
 	});
 
@@ -3347,7 +3347,7 @@ describe("lists", () => {
 
 	test("only lists index; a label plus bracket is not address arithmetic", () => {
 		const { messages } = asm(".org $0600\ntable:\n.byte table[3]\n");
-		expect(messages).toEqual(["Only lists can be indexed, not a number"]);
+		expect(messages).toEqual(["Only lists can be indexed, not an integer"]);
 	});
 
 	test("chains: nested lists, dict entries, list elements of dicts", () => {
@@ -3479,7 +3479,7 @@ describe(".encode", () => {
 
 	test("type and encoding-name errors", () => {
 		expect(asm(".byte .encode(5)\n").messages).toEqual([
-			"`.encode` takes a string, not a number",
+			"`.encode` takes a string, not an integer",
 		]);
 		expect(asm('.byte .encode("A", "petscii")\n').messages).toEqual([
 			'Unknown encoding "petscii" - "utf8", "atari", or "antic"',
@@ -3720,10 +3720,10 @@ describe("concatenation", () => {
 
 	test("mixing types is an error, not a coercion", () => {
 		expect(asm('.byte .length("a" + 1)\n').messages).toEqual([
-			"Cannot add a string and a number - concatenation is same-type only",
+			"Cannot add a string and an integer - concatenation is same-type only",
 		]);
 		expect(asm("T = { 1 }\n.byte .length(T + 2)\n").messages).toEqual([
-			"Cannot add a list and a number - concatenation is same-type only",
+			"Cannot add a list and an integer - concatenation is same-type only",
 		]);
 		expect(asm('T = { 1 }\n.byte .length(T + "x")\n').messages).toEqual([
 			"Cannot add a list and a string - concatenation is same-type only",
@@ -3771,7 +3771,7 @@ describe(".range and .entries", () => {
 
 	test(".entries rejects non-aggregates", () => {
 		expect(asm(".byte .length(.entries(5))\n").messages).toEqual([
-			"`.entries` takes a dictionary or a list, not a number",
+			"`.entries` takes a dictionary or a list, not an integer",
 		]);
 	});
 });
@@ -3831,14 +3831,14 @@ describe("map, filter, reduce", () => {
 
 	test("type errors: non-list, non-function, non-numeric predicate", () => {
 		expect(asm("F(v) = v\n.byte .map(5, F)\n").messages).toEqual([
-			"`.map` takes a list, not a number",
+			"`.map` takes a list, not an integer",
 		]);
 		expect(asm(".byte .length(.filter({ 1 }, 5))\n").messages).toEqual([
-			"`.filter` takes a function, not a number",
+			"`.filter` takes a function, not an integer",
 		]);
 		expect(
 			asm('S(v) = "x"\n.byte .length(.filter({ 1 }, S))\n').messages,
-		).toEqual(["Expected a number, got a string"]);
+		).toEqual(["Expected an integer, got a string"]);
 	});
 });
 

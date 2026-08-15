@@ -1088,6 +1088,15 @@ class Parser {
 			case "is_simple_operand":
 			case "is_integer":
 			case "is_string":
+			case "is_address":
+			case "is_zeropage":
+			case "is_absolute":
+			case "address":
+			case "zeropage":
+			case "absolute":
+			case "integer":
+			case "sizeof":
+			case "addrsize":
 			case "is_dictionary":
 			case "is_function":
 			case "is_operand":
@@ -2226,6 +2235,15 @@ export const BUILTIN_NAMES = [
 	"is_simple_operand",
 	"is_integer",
 	"is_string",
+	"is_address",
+	"is_zeropage",
+	"is_absolute",
+	"address",
+	"zeropage",
+	"absolute",
+	"integer",
+	"sizeof",
+	"addrsize",
 	"is_dictionary",
 	"is_function",
 	"is_operand",

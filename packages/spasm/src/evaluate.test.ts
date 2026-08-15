@@ -142,7 +142,7 @@ describe("errors", () => {
 		expect(evalSrc('"a" + 1')).toEqual({
 			value: undefined,
 			reports: [
-				"Cannot add a string and a number - concatenation is same-type only",
+				"Cannot add a string and an integer - concatenation is same-type only",
 			],
 		});
 	});
@@ -232,5 +232,176 @@ describe("<= and >=", () => {
 		// `<=` then unary `<` (lo byte): $1234's lo is $34.
 		expect(evalText("V = $34 <= <$1234")).toBe(1n);
 		expect(evalText("V = >$1234 >= $12")).toBe(1n);
+	});
+});
+
+describe("addresses", () => {
+	const addr = (src: string) => val(src) as import("./value.ts").AddressValue;
+
+	test(".address constructs with defaults (size 1, unmarked)", () => {
+		expect(addr(".address($0600)")).toEqual({
+			type: "address",
+			base: 0x600n,
+			size: 1n,
+			addrsize: null,
+		});
+	});
+
+	test(".address takes size: and addrsize: attributes", () => {
+		expect(addr(".address($0600, size: 16, addrsize: 2)")).toEqual({
+			type: "address",
+			base: 0x600n,
+			size: 16n,
+			addrsize: 2,
+		});
+		expect(addr(".address($E456, size: .null)").size).toBe(null);
+	});
+
+	test(".address on an address copies-with-overrides", () => {
+		const rewrapped = addr(".address(.zeropage($10), size: 4)");
+		expect(rewrapped).toEqual({
+			type: "address",
+			base: 0x10n,
+			size: 4n,
+			addrsize: 1,
+		});
+		expect(addr(".address(.zeropage($10), addrsize: .null)").addrsize).toBe(
+			null,
+		);
+	});
+
+	test(".zeropage/.absolute are addrsize sugar", () => {
+		expect(addr(".zeropage($10)").addrsize).toBe(1);
+		expect(addr(".absolute($10)").addrsize).toBe(2);
+	});
+
+	test("construction asserts the unsigned range", () => {
+		expect(evalSrc(".zeropage($100)").reports).toEqual([
+			"Address out of range - zeropage is $00-$FF",
+		]);
+		expect(evalSrc(".address($10000)").reports).toEqual([
+			"Address out of range - the address space is $0000-$FFFF",
+		]);
+		expect(evalSrc(".address(0 - 1)").reports).toEqual([
+			"Address out of range - the address space is $0000-$FFFF",
+		]);
+	});
+
+	test("attribute keyword validation", () => {
+		expect(evalSrc(".address(1, bank: 0)").reports[0]).toContain(
+			'Unknown `.address` attribute "bank"',
+		);
+		expect(evalSrc(".address(1, addrsize: 4)").reports[0]).toContain(
+			"`addrsize:` is 1 (zeropage), 2 (absolute), 3 (far), or `.null`",
+		);
+		expect(evalSrc(".address(1, size: 0 - 2)").reports[0]).toContain(
+			"`size:` takes a non-negative integer or `.null`",
+		);
+	});
+
+	test(".integer lowers; idempotent on integers", () => {
+		expect(val(".integer(.address($0600))")).toBe(0x600n);
+		expect(val(".integer(42)")).toBe(42n);
+		expect(evalSrc('.integer("x")').reports[0]).toContain(
+			"`.integer` takes an address or an integer",
+		);
+	});
+
+	test(".sizeof and .addrsize getters", () => {
+		expect(val(".sizeof(.address(0, size: 16))")).toBe(16n);
+		expect(val(".sizeof(.address(0, size: .null)) = .null")).toBe(1n);
+		expect(val(".addrsize(.zeropage(0))")).toBe(1n);
+		expect(val(".addrsize(.address(0)) = .null")).toBe(1n);
+		expect(evalSrc(".sizeof(5)").reports[0]).toContain(
+			"`.sizeof` takes an address",
+		);
+		expect(evalSrc(".addrsize(5)").reports[0]).toContain(
+			"`.addrsize` takes an address",
+		);
+	});
+
+	test("predicates answer the mark, not the range", () => {
+		expect(val(".is_address(.address(0))")).toBe(1n);
+		expect(val(".is_address(5)")).toBe(0n);
+		expect(val(".is_zeropage(.zeropage($10))")).toBe(1n);
+		expect(val(".is_zeropage(.address($10))")).toBe(0n);
+		expect(val(".is_absolute(.absolute($10))")).toBe(1n);
+		expect(val(".is_absolute(.zeropage($10))")).toBe(0n);
+	});
+
+	test("addr +/- int moves the place; size drops, addrsize rides", () => {
+		expect(addr(".address($0600, size: 8) + 4")).toEqual({
+			type: "address",
+			base: 0x604n,
+			size: null,
+			addrsize: null,
+		});
+		expect(addr("4 + .absolute($0600)").addrsize).toBe(2);
+		expect(addr(".address($0604) - 4").base).toBe(0x600n);
+	});
+
+	test("arithmetic wraps in the address's space", () => {
+		expect(addr(".zeropage($FF) + 1").base).toBe(0n);
+		expect(addr(".zeropage($10) + $F0 + 1").base).toBe(1n);
+		expect(addr(".address(2) - 5").base).toBe(0xfffdn);
+		expect(addr(".address($FFFF) + 2").base).toBe(1n);
+	});
+
+	test("addr - addr is a signed distance", () => {
+		expect(val(".address($0700) - .address($0600)")).toBe(256n);
+		expect(val(".address($0600) - .address($0700)")).toBe(-256n);
+	});
+
+	test("addr + addr and int - addr are errors", () => {
+		expect(evalSrc(".address(1) + .address(2)").reports[0]).toContain(
+			"Cannot add two addresses",
+		);
+		expect(evalSrc("5 - .address(1)").reports[0]).toContain(
+			"Cannot subtract an address from an integer",
+		);
+	});
+
+	test("< and > extract bytes as integers", () => {
+		expect(val("<.address($1234)")).toBe(0x34n);
+		expect(val(">.address($1234)")).toBe(0x12n);
+	});
+
+	test("other operators error with the lowering hint", () => {
+		expect(evalSrc(".address(1) * 2").reports[0]).toContain(
+			"`*` is not defined on addresses",
+		);
+		expect(evalSrc(".address($1234) & $FF").reports[0]).toContain(
+			"`&` is not defined on addresses",
+		);
+		expect(evalSrc("-.address(5)").reports[0]).toContain(
+			"Unary `-` is not defined on addresses",
+		);
+	});
+
+	test("addresses order among themselves; literals adopt", () => {
+		expect(val(".address($0600) < .address($0700)")).toBe(1n);
+		expect(val(".address($0600) >= .address($0700)")).toBe(0n);
+		expect(val(".address($0600) < $0700")).toBe(1n);
+		expect(val("$0500 <= .address($0600)")).toBe(1n);
+	});
+
+	test("a symbolic mixed comparison is a type error", () => {
+		const { reports } = evalSrc(".address($0600) < N", {
+			symbols: { N: 0x700n },
+		});
+		expect(reports[0]).toContain("Cannot compare an address with an integer");
+	});
+
+	test("equality: same place regardless of attributes; total across kinds", () => {
+		expect(val(".address($10) = .zeropage($10)")).toBe(1n);
+		expect(val(".address($10, size: 4) != .address($10)")).toBe(0n);
+		expect(val(".address($10) = 16")).toBe(0n);
+		expect(val(".address($10) = .null")).toBe(0n);
+	});
+
+	test("string concat with an address is a type error", () => {
+		expect(evalSrc('"a" + .address(1)').reports[0]).toContain(
+			"Cannot add a string and an address",
+		);
 	});
 });

@@ -322,7 +322,7 @@ function encodeOperand(
 							: "a function";
 		context.report(
 			Codes.OperandType,
-			`Operand must be a number, not ${kind}`,
+			`Operand must be an integer, not ${kind}`,
 			span,
 			file,
 		);

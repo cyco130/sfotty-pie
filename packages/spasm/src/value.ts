@@ -48,6 +48,29 @@ export interface ListValue {
 }
 
 /**
+ * An address (`start:`, `X := $0600`, `.address($0600)`): a *place*, distinct
+ * from the integers that merely measure. Unsigned within its space,
+ * construction asserts the range and `+`/`-` wrap within it (hardware-true:
+ * zeropage-indexed addressing wraps in page zero, the bus wraps at 64K).
+ * `<`/`>` extract bytes as integers; other arithmetic must lower explicitly
+ * with `.integer()`. The attribute set is deliberately open - `bank:`
+ * (banking-window regions) and `meta:` (user-defined) are reserved to join
+ * `size`/`addrsize` later.
+ */
+export interface AddressValue {
+	type: "address";
+	/** The location, always within `[0, 256^addrsize)` (the target CPU's
+	 * space when unmarked). */
+	base: bigint;
+	/** Object extent in bytes; null = unknown (`size: .null` - a place whose
+	 * contents' shape isn't known, like an OS vector). */
+	size: bigint | null;
+	/** Encoding width (1 zeropage, 2 absolute, 3 far); null = unmarked,
+	 * resolve by range (by region, once regions land). */
+	addrsize: 1 | 2 | 3 | null;
+}
+
+/**
  * The null value (`.null`): definite absence, as a first-class value - the
  * idiomatic optional-argument sentinel (`target = .null` default,
  * `.if target = .null` test). Distinct from `undefined`, which means "not
@@ -106,6 +129,7 @@ export type Value =
 	| DictValue
 	| ListValue
 	| OperandValue
+	| AddressValue
 	| NullValue;
 
 /**
@@ -128,6 +152,12 @@ export function isEqual(a: Value | undefined, b: Value | undefined): boolean {
 		return a.shape === b.shape && isEqual(a.value, b.value);
 	}
 	if (a.type === "null" && b.type === "null") return true;
+	// Full structural equality - the fixpoint's question is "would the next
+	// pass see the same thing?", attributes included. The `=` *operator*
+	// compares bases only (same place); that lives in the evaluator.
+	if (a.type === "address" && b.type === "address") {
+		return a.base === b.base && a.size === b.size && a.addrsize === b.addrsize;
+	}
 	if (a.type === "list" && b.type === "list") {
 		if (a.entries.length !== b.entries.length) return false;
 		return a.entries.every((entry, i) => isEqual(entry, b.entries[i]));

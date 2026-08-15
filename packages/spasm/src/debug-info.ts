@@ -260,7 +260,7 @@ function foldDebugItem(expr: Expression, env: EvalEnv): DebugItem | undefined {
 		if (typeof value === "bigint") return constant(value);
 		env.report(
 			Codes.DebugItemType,
-			"A debug item must be a number or a string",
+			"A debug item must be an integer or a string",
 			getExpressionLocation(expr),
 			getExpressionOrigin(expr),
 		);

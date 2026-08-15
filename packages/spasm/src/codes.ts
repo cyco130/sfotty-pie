@@ -78,6 +78,14 @@ export const Codes = {
 	ForIterableType: "SP2055",
 	RepeatCount: "SP2056",
 	ScopeNeedsName: "SP2057",
+	AddressRange: "SP2058",
+	AddressOperator: "SP2059",
+	AddressAddAddress: "SP2060",
+	AddressComparison: "SP2061",
+	AddressCtorType: "SP2062",
+	SizeofType: "SP2063",
+	AddrsizeType: "SP2064",
+	IntegerType: "SP2065",
 
 	// 3xxx - encoding, layout, and segments
 	UnknownMnemonic: "SP3001",

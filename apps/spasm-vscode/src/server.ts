@@ -239,6 +239,40 @@ async function validateAll(): Promise<void> {
 		} else {
 			fileDiags.set(file, [diagnostic]);
 		}
+
+		// A diagnostic narrated through a macro expansion also surfaces at the
+		// source-level call (the outermost "While expanding" note): the body
+		// site explains what failed, the call is where the reader is - and
+		// where the fix usually goes. Related information points back.
+		const call = message.notes?.find((note) =>
+			note.message.startsWith("While expanding"),
+		);
+		if (call) {
+			const callFile = call.file ?? file;
+			if (
+				callFile !== file ||
+				call.start !== message.start ||
+				call.end !== message.end
+			) {
+				const mirror: Diagnostic = {
+					...diagnostic,
+					range: rangeIn(callFile, call.start, call.end),
+					message: `${message.message} (${call.message.charAt(0).toLowerCase()}${call.message.slice(1)})`,
+					relatedInformation: [
+						{
+							location: {
+								uri: uriFor(file),
+								range: rangeIn(file, message.start, message.end),
+							},
+							message: "Reported here",
+						},
+					],
+				};
+				const callList = fileDiags.get(callFile);
+				if (callList) callList.push(mirror);
+				else fileDiags.set(callFile, [mirror]);
+			}
+		}
 	}
 
 	const definitions = new Map<string, Definition>();

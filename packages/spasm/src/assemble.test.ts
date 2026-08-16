@@ -5170,3 +5170,52 @@ describe(".error expression form", () => {
 		expect(asm('.error "plain"\n').messages).toEqual(["plain"]);
 	});
 });
+
+describe("expansion narration for splice-dependent body errors", () => {
+	test("an encode error at a body expression that carries an argument narrates the call, per call", () => {
+		const src =
+			"lo(v) = .is_immediate_operand(v) ? .immediate_operand(<.operand_value(v)) : v\n" +
+			".macro mwa src, dst\n\tlda lo(src)\n\tsta dst\n.endmacro\n" +
+			"mwa (1234), $6000\n" +
+			"mwa (5678), $6002\n";
+		const result = assemble(src, "t");
+		expect(result.diagnostics.map((d) => d.message)).toEqual([
+			"LDA has no indirect addressing mode",
+			"LDA has no indirect addressing mode",
+		]);
+		// Attributed to the body operand, narrated to each call.
+		for (const [i, d] of result.diagnostics.entries()) {
+			expect(src.slice(d.start, d.end)).toBe("lo(src)");
+			expect(d.notes?.map((n) => n.message)).toEqual(["While expanding `mwa`"]);
+			expect(src.slice(d.notes![0]!.start, d.notes![0]!.end)).toBe("mwa");
+			expect(d.notes![0]!.start).toBe(
+				src.indexOf("mwa (") + i * "mwa (1234), $6000\n".length,
+			);
+		}
+	});
+
+	test("a body-only error stays bare and reports once", () => {
+		const result = assemble(
+			".macro bad\n\tlda (5)\n.endmacro\nbad\nbad\n",
+			"t",
+		);
+		expect(result.diagnostics.map((d) => d.message)).toEqual([
+			"LDA has no indirect addressing mode",
+		]);
+		expect(result.diagnostics[0]!.notes ?? []).toEqual([]);
+	});
+
+	test("an evaluation error in a body expression carrying an argument narrates across modules", async () => {
+		const host = memHost({
+			main: '.import "lib"\nuse "str"\n',
+			lib: ".export .macro use v\n\t.byte v * 2\n.endmacro\n",
+		});
+		const r = await assemble("main", host);
+		expect(r.diagnostics.map((d) => d.message)).toEqual([
+			"Expected an integer, got a string",
+		]);
+		expect(r.diagnostics[0]!.notes?.map((n) => n.message)).toEqual([
+			"While expanding `use`",
+		]);
+	});
+});

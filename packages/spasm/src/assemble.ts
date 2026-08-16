@@ -24,8 +24,10 @@ import {
 import { render, Segment } from "./layout.ts";
 import { loadModules, type Host, type LoadedModule } from "./loader.ts";
 import {
+	containsSplice,
 	directNames,
 	expandModules,
+	expressionContainsSplice,
 	resolveAnonymousLabels,
 	scopeIfArms,
 	scopeLocalLabels,
@@ -438,7 +440,19 @@ function assembleModules(
 		// once per expansion; distinct problems always differ in span or file.
 		const seen = new Set<string>();
 		const report: Reporter = (code, message, span, file, options) => {
-			const key = [code, file ?? "", span[0], span[1], message].join("\0");
+			// A narrated diagnostic (expansion notes) is one per expansion: the
+			// first note - the outermost hop, the source-level call - joins
+			// the key, so the same body span reached from two calls reports
+			// twice, each with its call.
+			const first = options?.notes?.[0];
+			const key = [
+				code,
+				file ?? "",
+				span[0],
+				span[1],
+				message,
+				first ? `${first.file ?? ""}:${first.start}:${first.end}` : "",
+			].join("\0");
 			if (seen.has(key)) return;
 			seen.add(key);
 			diagnostics.push({
@@ -551,6 +565,7 @@ function assembleModules(
 						// The hop notes then underline the value as written in
 						// each macro body, not just the call sites.
 						getExpressionAnchorToken(expression)?.substitutedAt ?? [],
+						expressionContainsSplice(expression),
 					),
 				),
 			// Render-time diagnostics from macro-expanded statements carry the
@@ -1635,6 +1650,8 @@ function selectArm(
 		),
 		trail,
 		moduleId,
+		[],
+		containsSplice(block),
 	);
 	for (const arm of block.arms) {
 		if (arm.condition === null) return arm; // `.else`
@@ -1920,21 +1937,23 @@ function moduleEnv(
  * `trail`: a spliced argument's error attributes to the call site, which is
  * baffling without the "while expanding" chain. An error attributed to a
  * macro's own file stays bare, like encode errors - the body source explains
- * itself.
+ * itself - unless the statement carries a spliced argument (`spliced`): then
+ * the failure depends on the call, and every diagnostic narrates.
  */
 function narratedEnv(
 	env: EvalEnv,
 	trail: readonly ExpansionSite[] | undefined,
 	moduleId: string,
 	splices: readonly SubstitutionSite[] = [],
+	spliced = false,
 ): EvalEnv {
 	if (!trail?.length) return env;
 	return {
 		...env,
 		report: (code, message, span, file, options) => {
 			const notes =
-				(file ?? moduleId) === moduleId
-					? expansionNotes(trail, splices, span, moduleId)
+				(file ?? moduleId) === moduleId || spliced
+					? expansionNotes(trail, splices, span, file ?? moduleId)
 					: [];
 			env.report(code, message, span, file, {
 				...options,
@@ -2007,6 +2026,8 @@ function defineAssignment(
 		),
 		trail,
 		moduleId,
+		[],
+		containsSplice(assignment),
 	);
 	const { start, end, origin } = assignment.identifier;
 	// Inside a `.for` iteration, a body-local assignment defines under its
@@ -2334,7 +2355,7 @@ function collectContent(
 		moduleEnv(moduleId, scopes, location, report, target, hooks),
 		scope,
 	);
-	const env = narratedEnv(base, trail, moduleId);
+	const env = narratedEnv(base, trail, moduleId, [], containsSplice(content));
 
 	switch (content.type) {
 		case "org": {
@@ -2419,16 +2440,20 @@ function collectContent(
 			// A whole-instruction error (`options.instruction`) widens the
 			// innermost note to start at the mnemonic - it's the other half
 			// of what failed, and its token keeps its body coordinates.
+			// A body-attributed error narrates too when the operand carries a
+			// spliced argument anywhere - the failure then depends on the
+			// call, and the reader needs to know which one.
 			const expansion = content.mnemonic.origin;
 			const splices = expr
 				? (getExpressionAnchorToken(expr)?.substitutedAt ?? [])
 				: [];
+			const spliced = expr !== null && expressionContainsSplice(expr);
 			const bytes = encodeInstruction(content, value, {
 				location,
 				report: (code, message, span, file, options) => {
 					const notes =
 						expansion !== undefined &&
-						(file ?? moduleId) !== expansion &&
+						((file ?? moduleId) !== expansion || spliced) &&
 						trail?.length
 							? expansionNotes(
 									trail,

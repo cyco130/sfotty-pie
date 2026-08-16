@@ -2202,6 +2202,31 @@ function visitContentExpressions(
 	}
 }
 
+/**
+ * Whether a statement's expressions carry a spliced macro argument anywhere
+ * (an anchor token with a substitution site). Such a statement's diagnostics
+ * depend on the call, so they narrate the expansion even when attributed to
+ * the macro's own file.
+ */
+export function containsSplice(content: StatementContent): boolean {
+	let found = false;
+	visitContentExpressions(content, (expr) =>
+		visitExpression(expr, (sub) => {
+			if (getExpressionAnchorToken(sub)?.substitutedAt?.length) found = true;
+		}),
+	);
+	return found;
+}
+
+/** Whether an expression carries a spliced macro argument anywhere. */
+export function expressionContainsSplice(expr: Expression): boolean {
+	let found = false;
+	visitExpression(expr, (sub) => {
+		if (getExpressionAnchorToken(sub)?.substitutedAt?.length) found = true;
+	});
+	return found;
+}
+
 function visitExpression(
 	expr: Expression,
 	visit: (expr: Expression) => void,

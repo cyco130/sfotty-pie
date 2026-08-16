@@ -11,6 +11,7 @@ import {
 	type Host,
 	type Message,
 	type ModuleScope,
+	type SegmentInfo,
 	type Reference,
 } from "@sfotty-pie/spasm";
 import {
@@ -108,6 +109,7 @@ let analysis = {
 	definitions: new Map<string, Definition>(),
 	references: new Map<string, Reference[]>(),
 	moduleScopes: new Map<string, ModuleScope>(),
+	segments: new Map<string, SegmentInfo>(),
 	texts: new Map<string, string>(),
 	valueVariants: new Map<
 		string,
@@ -242,6 +244,7 @@ async function validateAll(): Promise<void> {
 	const definitions = new Map<string, Definition>();
 	const references = new Map<string, Reference[]>();
 	const moduleScopes = new Map<string, ModuleScope>();
+	const segments = new Map<string, SegmentInfo>();
 	/** Which entry's assemble set a definition first, and, for symbols whose
 	 * converged values differ between entries (layout is per-program), the
 	 * per-entry values in entry order. Structure is entry-invariant; values
@@ -285,6 +288,9 @@ async function validateAll(): Promise<void> {
 		}
 		for (const [id, scope] of result.moduleScopes) {
 			moduleScopes.set(id, scope);
+		}
+		for (const [name, info] of result.segments) {
+			if (!segments.has(name)) segments.set(name, info); // first entry wins
 		}
 	}
 
@@ -397,7 +403,14 @@ async function validateAll(): Promise<void> {
 	}
 
 	lastPublished = published;
-	analysis = { definitions, references, moduleScopes, texts, valueVariants };
+	analysis = {
+		definitions,
+		references,
+		moduleScopes,
+		segments,
+		texts,
+		valueVariants,
+	};
 	// Analysis changed under the client's highlighted tokens - have it
 	// re-request them.
 	void connection.languages.semanticTokens.refresh().catch(() => {});
@@ -549,6 +562,38 @@ async function autoImportItems(
 	return items;
 }
 
+// A backslash before the line break continues the statement (the lexer
+// swallows `\`, trailing blanks, an optional comment, and the newline as
+// whitespace), so the completion context is the *logical* line: splice the
+// continued lines before the cursor's line onto its prefix, each
+// continuation replaced by a space.
+const CONTINUATION = /\\[ \t]*(?:;[^\n\r]*)?$/;
+function logicalLinePrefix(
+	text: string,
+	lineStart: number,
+	offset: number,
+): string {
+	let prefix = text.slice(lineStart, offset);
+	let end = lineStart;
+	for (;;) {
+		// The previous line: [start, end) excluding its line break.
+		let breakStart = end;
+		if (breakStart > 0 && text[breakStart - 1] === "\n") breakStart--;
+		if (breakStart > 0 && text[breakStart - 1] === "\r") breakStart--;
+		if (breakStart === end) break; // start of document
+		let start = breakStart;
+		while (start > 0 && text[start - 1] !== "\n" && text[start - 1] !== "\r") {
+			start--;
+		}
+		const line = text.slice(start, breakStart);
+		const match = CONTINUATION.exec(line);
+		if (!match) break;
+		prefix = line.slice(0, match.index) + " " + prefix;
+		end = start;
+	}
+	return prefix;
+}
+
 connection.onCompletion(async (params) => {
 	const doc = documents.get(params.textDocument.uri);
 	if (!doc) return null;
@@ -556,7 +601,7 @@ connection.onCompletion(async (params) => {
 	const offset = doc.offsetAt(params.position);
 	const lineStart = doc.offsetAt({ line: params.position.line, character: 0 });
 	const text = doc.getText();
-	const linePrefix = text.slice(lineStart, offset);
+	const linePrefix = logicalLinePrefix(text, lineStart, offset);
 
 	// Inside an `.import` string: a `./`/`../` partial completes filesystem
 	// paths; a bare partial completes library module names (the resolver's
@@ -595,6 +640,7 @@ connection.onCompletion(async (params) => {
 		text,
 		definitions: analysis.definitions,
 		moduleScopes: analysis.moduleScopes,
+		segments: analysis.segments,
 	});
 
 	// Explicit replace range covering the word plus a leading `.`, which the

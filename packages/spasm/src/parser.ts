@@ -1082,19 +1082,28 @@ class Parser {
 				);
 			}
 
-			// `.segment()` - the current segment's name. The parens keep the
-			// statement and expression forms apart and leave room for the
-			// future `.segment("NAME")` segment-value form.
+			// `.segment()` - the current segment's name; `.segment(name)` - a
+			// segment's attributes as a dictionary. The parens keep the
+			// statement and expression forms apart. The result takes postfix
+			// tails (`.segment("X")::load`).
 			case "segment": {
 				this.#consume();
 				const openingBracketToken = this.#expect("(");
+				const argument =
+					(this.#token.type as TokenType) === ")"
+						? undefined
+						: this.#expression(1);
 				const closingBracketToken = this.#expect(")");
-				return {
-					type: "segment-expression",
-					segmentToken: token,
-					openingBracketToken,
-					closingBracketToken,
-				};
+				return this.#postfixTails(
+					{
+						type: "segment-expression",
+						segmentToken: token,
+						openingBracketToken,
+						argument,
+						closingBracketToken,
+					},
+					false,
+				);
 			}
 
 			// `.dbgchannel()` - the current ambient debug channel (so macros
@@ -1140,9 +1149,8 @@ class Parser {
 			case "absolute":
 			case "integer":
 			case "sizeof":
-			case "addrsize":
-			case "addrspace":
 			case "attributes":
+			case "error": // the expression form of the directive
 			case "is_dictionary":
 			case "is_function":
 			case "is_operand":
@@ -1814,6 +1822,9 @@ export function forEachIdentifier(
 				forEachIdentifier(argument, visit);
 			}
 			return;
+		case "segment-expression":
+			if (expression.argument) forEachIdentifier(expression.argument, visit);
+			return;
 		case "operand-literal":
 			if (
 				expression.operand.type !== "accumulator-operand" &&
@@ -2283,11 +2294,13 @@ export interface Push {
 	expression: Expression;
 }
 
-/** `.segment()` in expression position: the current segment's name. */
+/** `.segment()` in expression position: the current segment's name; with a
+ * (string) argument, that segment's attributes as a dictionary. */
 export interface SegmentExpression {
 	type: "segment-expression";
 	segmentToken: Token<"segment">;
 	openingBracketToken: Token<"(">;
+	argument?: Expression | undefined;
 	closingBracketToken: Token<")">;
 }
 
@@ -2322,8 +2335,6 @@ export const BUILTIN_NAMES = [
 	"absolute",
 	"integer",
 	"sizeof",
-	"addrsize",
-	"addrspace",
 	"attributes",
 	"is_dictionary",
 	"is_function",
@@ -2355,7 +2366,8 @@ export type BuiltinName = (typeof BUILTIN_NAMES)[number];
  */
 export interface BuiltinCall {
 	type: "builtin-call";
-	nameToken: Token<BuiltinName>;
+	/** A value builtin, or `.error` - the directive's expression form. */
+	nameToken: Token<BuiltinName | "error">;
 	openingBracketToken: Token<"(">;
 	args: Expression[];
 	argNames: (Token<"identifier"> | undefined)[];

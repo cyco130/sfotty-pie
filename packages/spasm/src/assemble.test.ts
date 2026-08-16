@@ -1515,7 +1515,7 @@ describe("address spaces", () => {
 	test("a macro can read the current space to pick a call form", () => {
 		const { bytes, messages } = asm(
 			".macro call target\n" +
-				".if .addrspace(target) != .addrspace(*)\n.byte $EE\n.else\njsr target\n.endif\n" +
+				".if .attributes(target)::addrspace != .attributes(*)::addrspace\n.byte $EE\n.else\njsr target\n.endif\n" +
 				".endmacro\n" +
 				'.define_segment "BANK", addrspace: 1\n' +
 				".org $2000\nnear:\n.byte 0\n" +
@@ -5034,5 +5034,139 @@ describe("access flags: readable/writable", () => {
 				".assert .attributes(M0PF)::size = 1\n",
 		);
 		expect(messages).toEqual([]);
+	});
+});
+
+describe(".segment(name)", () => {
+	const dict = (v: import("./value.ts").Value | undefined) =>
+		v as import("./value.ts").DictValue;
+
+	test("returns the inheritable attributes and the placement as load/run", () => {
+		const { symbols, messages, bytes } = asm(
+			'.define_segment "ROM", addrspace: 3, writable: 0\n' +
+				'.segment "ROM"\n.byte 1, 2, 3\n' +
+				'.segment "OUTPUT"\n.org $0600\n.byte 9\n.emit "ROM"\n' +
+				'S = .segment("ROM")\n' +
+				".assert S::addrspace = 3 && S::readable = 1 && S::writable = 0\n" +
+				".assert S::load = .address($0601, addrspace: 3) && .sizeof(S::load) = 3\n" +
+				".assert .attributes(S::load)::writable = 0\n" +
+				".assert S::run = S::load\n" +
+				'.byte <.segment("OUTPUT")::load, .sizeof(.segment("OUTPUT")::load)\n',
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([9, 1, 2, 3, 0, 6]);
+		expect([...dict(symbols.get("S")).entries.keys()]).toEqual([
+			"addrspace",
+			"readable",
+			"writable",
+			"load",
+			"run",
+		]);
+	});
+
+	test("reads before the segment's text still resolve (one-pass lag)", () => {
+		const { messages, bytes } = asm(
+			'.org $0600\n.addr .segment("LATE")::load\n.emit "LATE"\n' +
+				'.segment "LATE"\n.byte 7\n',
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([0x02, 0x06, 7]);
+	});
+
+	test("a discarded segment has .null placement; its attributes still answer", () => {
+		const { messages } = asm(
+			'.define_segment "DBG", readable: 0\n.segment "DBG"\n.byte 1\n' +
+				'.segment "OUTPUT"\n.discard "DBG"\n' +
+				'.assert .segment("DBG")::load = .null && .segment("DBG")::run = .null\n' +
+				'.assert .segment("DBG")::readable = 0\n',
+		);
+		expect(messages).toEqual([]);
+	});
+
+	test("errors: unknown segment, non-string name", () => {
+		expect(asm('.byte <.segment("NOPE")::load\n').messages).toEqual([
+			'Unknown segment "NOPE"',
+		]);
+		expect(asm(".byte <.segment(5)::load\n").messages).toEqual([
+			"`.segment()` takes a segment name, not an integer",
+		]);
+	});
+
+	test("the name is any string expression; a macro can save it through the stack", () => {
+		const { messages, bytes } = asm(
+			'.push .segment()\n.segment "D"\n.byte 1\n.segment .pop()\n' +
+				'.byte .sizeof(.segment("D")::load)\n.emit "D"\n',
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([1, 1]);
+	});
+});
+
+describe(".error expression form", () => {
+	test("reports where it stands, narrated to the application, and yields unresolved", () => {
+		const result = assemble(
+			'low(v) = .is_immediate_operand(v) ? <.operand_value(v) : .error("low: immediate expected")\n' +
+				".byte low(.immediate_operand($1234))\n" +
+				".byte low(5)\n",
+			"t",
+		);
+		expect(result.diagnostics.map((d) => d.message)).toEqual([
+			"low: immediate expected",
+		]);
+		expect(result.diagnostics[0]!.notes?.map((n) => n.message)).toEqual([
+			'While applying "low"',
+		]);
+		// The good application emitted; the failed one is unresolved (zero).
+		expect([...result.output]).toEqual([0x34, 0]);
+	});
+
+	test("laziness: only the taken branch reports", () => {
+		expect(asm('F(v) = v ? 1 : .error("no")\n.byte F(1)\n').messages).toEqual(
+			[],
+		);
+	});
+
+	test("the message must be a string; one message plus an optional anchor", () => {
+		expect(asm(".byte .error(5)\n").messages).toEqual([
+			"`.error` takes a string message, not an integer",
+		]);
+		expect(asm('.byte .error("a", "b", "c")\n').messages).toEqual([
+			"`.error` takes a message and an optional anchor, got 3 argument(s)",
+		]);
+	});
+
+	test("a parameter anchor points at the caller's argument", () => {
+		const src =
+			'F(v) = .is_integer(v) ? v : .error("F: integer expected", v)\n' +
+			'.byte F("nope")\n';
+		const result = assemble(src, "t");
+		expect(result.diagnostics.map((d) => d.message)).toEqual([
+			"F: integer expected",
+		]);
+		const d = result.diagnostics[0]!;
+		// The span is the argument `"nope"` at the application site.
+		expect(src.slice(d.start, d.end)).toBe('"nope"');
+		expect(d.notes?.map((n) => n.message)).toEqual([
+			"Reported here",
+			'While applying "F"',
+		]);
+		expect(src.slice(d.notes![0]!.start, d.notes![0]!.end)).toBe(
+			'.error("F: integer expected", v)',
+		);
+	});
+
+	test("a symbol anchor points at its definition; other anchors at themselves", () => {
+		const src = 'LIMIT = 5\nV = LIMIT > 3 ? .error("too big", LIMIT) : LIMIT\n';
+		const result = assemble(src, "t");
+		const d = result.diagnostics[0]!;
+		expect(d.message).toBe("too big");
+		expect(src.slice(d.start, d.end)).toBe("LIMIT");
+		expect(d.start).toBe(0); // the definition, not the use
+		const other = assemble('V = .error("x", 1 + 2)\n', "t").diagnostics[0]!;
+		expect([other.start, other.end]).toEqual([16, 21]);
+	});
+
+	test("the statement form is unchanged", () => {
+		expect(asm('.error "plain"\n').messages).toEqual(["plain"]);
 	});
 });

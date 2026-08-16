@@ -2,10 +2,16 @@ import {
 	ADDRESS_ATTRIBUTES,
 	BUILTIN_NAMES,
 	DOT_KEYWORDS,
+	evaluate,
 	OPCODES,
+	parse,
 	SEP,
+	SourceFile,
 	type Definition,
+	type EvalEnv,
 	type ModuleScope,
+	type SegmentInfo,
+	type Value,
 } from "@sfotty-pie/spasm";
 
 import { formatValue } from "./outline.ts";
@@ -44,6 +50,9 @@ export interface CompletionInputs {
 	text: string;
 	definitions: Map<string, Definition>;
 	moduleScopes: Map<string, ModuleScope>;
+	/** Every segment the analysis saw (`.segment(name)`'s view), for name
+	 * completion and value-directed `::` completion. */
+	segments?: Map<string, SegmentInfo>;
 }
 
 // Optional label prefixes (named or anonymous), then the word being typed.
@@ -69,6 +78,10 @@ export function buildCompletions(
 	inputs: CompletionInputs,
 ): CompletionCandidate[] {
 	const { linePrefix } = inputs;
+	if (inComment(linePrefix)) return [];
+
+	const segmentNames = segmentNameCompletions(inputs);
+	if (segmentNames) return segmentNames;
 	if (inComment(linePrefix) || inString(linePrefix)) return [];
 
 	const statement = STATEMENT_PREFIX.test(linePrefix);
@@ -91,6 +104,10 @@ export function buildCompletions(
 		);
 		return pathCompletions(inputs, path[1]!.split("::"), pathStatement);
 	}
+	// `::` after any other expression (`.attributes(x)::`, `.segment("X")::`,
+	// `F(1)::`, `T[0]::`): value-directed - evaluate the object, offer its keys.
+	const valueKeys = valueKeyCompletions(inputs);
+	if (valueKeys) return valueKeys;
 	if (statement) return statementCompletions(inputs);
 	const attributes = attributeCompletions(linePrefix);
 	if (attributes) return attributes;
@@ -266,6 +283,7 @@ function expressionCompletions(
 	}
 	out.set(".segment", { label: ".segment", kind: KIND.keyword });
 	out.set(".pop", { label: ".pop", kind: KIND.keyword });
+	out.set(".error", { label: ".error", kind: KIND.keyword });
 	out.set(".null", { label: ".null", kind: KIND.keyword });
 	// The debug runtime terms (`.peek`/`.dpeek`/`.dump` arrive via
 	// BUILTIN_NAMES above) and the ambient-channel reader.
@@ -414,7 +432,141 @@ function pathCompletions(
 				ownerOf(id) !== undefined,
 		);
 	if (owner !== undefined) addDictKeys(out, inputs, owner, segments);
+	if (out.size === 0) {
+		// Nothing structural (a dict that came from an expression, say -
+		// `V = F(1)`): fall back to the value's keys.
+		addValueKeys(out, valueOf(inputs, segments.join("::")));
+	}
 	return [...out.values()];
+}
+
+// Segment-name spots: the statement forms (`.segment "`, `.define_segment "`,
+// `.emit "`, `.emplace "`, `.discard "`) and the expression form
+// (`.segment("`) - inside the string, or right before it (then the names
+// come quoted).
+const SEGMENT_NAME_QUOTED =
+	/\.(segment|define_segment|emit|emplace|discard)[ \t]*\(?[ \t]*"[^"]*$/i;
+const SEGMENT_NAME_BARE =
+	/\.(segment|define_segment|emit|emplace|discard)[ \t]*\(?[ \t]*$/i;
+
+/** Segment names, where a segment name goes. */
+function segmentNameCompletions(
+	inputs: CompletionInputs,
+): CompletionCandidate[] | undefined {
+	const names = inputs.segments;
+	if (!names || names.size === 0) return undefined;
+	const { linePrefix } = inputs;
+	const quoted = SEGMENT_NAME_QUOTED.test(linePrefix);
+	const bare = !quoted && SEGMENT_NAME_BARE.test(linePrefix);
+	if (!quoted && !bare) return undefined;
+	return [...names.keys()].map((name) => ({
+		label: quoted ? name : `"${name}"`,
+		kind: KIND.module,
+		detail: "segment",
+	}));
+}
+
+/**
+ * `::` after a non-path expression: extract the operand text before the
+ * `::`, parse it, evaluate it against the analysis (symbol values, segment
+ * placement), and offer the resulting dictionary's keys.
+ */
+function valueKeyCompletions(
+	inputs: CompletionInputs,
+): CompletionCandidate[] | undefined {
+	const match = /::@?\w*$/.exec(inputs.linePrefix);
+	if (!match) return undefined;
+	const before = inputs.linePrefix.slice(0, match.index);
+	const operand = trailingOperand(before);
+	if (!operand) return undefined;
+	const out = new Map<string, CompletionCandidate>();
+	addValueKeys(out, valueOf(inputs, operand));
+	return out.size ? [...out.values()] : undefined;
+}
+
+/** The maximal operand expression ending at the end of `text`: balanced
+ * brackets, names, dotted builtins, `::` paths, literals - stopping at an
+ * operator or whitespace at depth 0. */
+function trailingOperand(text: string): string {
+	let i = text.length;
+	let depth = 0;
+	while (i > 0) {
+		const c = text[i - 1]!;
+		if (c === ")" || c === "]" || c === "}") depth++;
+		else if (c === "(" || c === "[" || c === "{") {
+			if (depth === 0) break;
+			depth--;
+		} else if (depth === 0 && !/[\w@$%.:"']/.test(c)) break;
+		i--;
+	}
+	return text.slice(i).trim();
+}
+
+/** Evaluate an expression's text against the analysis; undefined if it
+ * doesn't parse or resolve. */
+function valueOf(inputs: CompletionInputs, source: string): Value | undefined {
+	const { module, errors } = parse(
+		new SourceFile("completion", `_ = ${source}`),
+	);
+	if (errors.length) return undefined;
+	const content = module.statements[0]?.content;
+	if (content?.type !== "assignment") return undefined;
+	const env: EvalEnv = {
+		resolve: (name, origin) => lookupValue(inputs, origin ?? inputs.path, name),
+		locationCounter: undefined,
+		report: () => {},
+		segmentInfo: (name) => inputs.segments?.get(name),
+	};
+	try {
+		return evaluate(content.expression, env);
+	} catch {
+		return undefined;
+	}
+}
+
+/** Resolve a (possibly `SEP`-joined) name the way the assembler's scopes
+ * do: own module, splat exports, then namespace bindings. */
+function lookupValue(
+	inputs: CompletionInputs,
+	moduleId: string,
+	name: string,
+): Value | undefined {
+	const own = inputs.definitions.get(moduleId + SEP + name);
+	if (own) return own.value;
+	const scope = inputs.moduleScopes.get(moduleId);
+	if (!scope) return undefined;
+	const sep = name.indexOf(SEP);
+	const root = sep === -1 ? name : name.slice(0, sep);
+	for (const importId of scope.splats) {
+		if (inputs.moduleScopes.get(importId)?.exports.has(root)) {
+			return inputs.definitions.get(importId + SEP + name)?.value;
+		}
+	}
+	const bound = scope.bindings.get(root);
+	if (bound !== undefined && sep !== -1) {
+		return lookupValue(inputs, bound, name.slice(sep + 1));
+	}
+	return undefined;
+}
+
+/** A dictionary value's keys as completions, with formatted values. */
+function addValueKeys(
+	out: Map<string, CompletionCandidate>,
+	value: Value | undefined,
+): void {
+	if (typeof value !== "object" || value === null || value.type !== "dict") {
+		return;
+	}
+	for (const [key, entry] of value.entries) {
+		out.set(key, {
+			label: key,
+			kind:
+				typeof entry === "object" && entry !== null && entry.type === "dict"
+					? KIND.module
+					: KIND.enumMember,
+			detail: formatValue(entry),
+		});
+	}
 }
 
 function scopeOf(inputs: CompletionInputs): ModuleScope | undefined {

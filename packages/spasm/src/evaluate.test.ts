@@ -325,16 +325,13 @@ describe("addresses", () => {
 		);
 	});
 
-	test(".sizeof and .addrsize getters", () => {
+	test(".sizeof getter; the rest read through .attributes", () => {
 		expect(val(".sizeof(.address(0, size: 16))")).toBe(16n);
 		expect(val(".sizeof(.address(0, size: .null)) = .null")).toBe(1n);
-		expect(val(".addrsize(.zeropage(0))")).toBe(1n);
-		expect(val(".addrsize(.address(0)) = .null")).toBe(1n);
+		expect(val(".attributes(.zeropage(0))::addrsize")).toBe(1n);
+		expect(val(".attributes(.address(0))::addrsize = .null")).toBe(1n);
 		expect(evalSrc(".sizeof(5)").reports[0]).toContain(
 			"`.sizeof` takes an address",
-		);
-		expect(evalSrc(".addrsize(5)").reports[0]).toContain(
-			"`.addrsize` takes an address",
 		);
 	});
 
@@ -463,13 +460,12 @@ describe("address spaces", () => {
 		);
 	});
 
-	test(".addrspace getter", () => {
-		expect(val(".addrspace(.address(0))")).toBe(0n);
-		expect(val(".addrspace(.address(0, addrspace: 7))")).toBe(7n);
-		expect(val(".addrspace(.address(0, addrspace: .null)) = .null")).toBe(1n);
-		expect(evalSrc(".addrspace(5)").reports[0]).toContain(
-			"`.addrspace` takes an address",
-		);
+	test("addrspace reads through .attributes", () => {
+		expect(val(".attributes(.address(0))::addrspace")).toBe(0n);
+		expect(val(".attributes(.address(0, addrspace: 7))::addrspace")).toBe(7n);
+		expect(
+			val(".attributes(.address(0, addrspace: .null))::addrspace = .null"),
+		).toBe(1n);
 	});
 
 	test("equality compares (space, base); .null is the wildcard", () => {

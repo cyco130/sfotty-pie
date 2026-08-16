@@ -83,7 +83,7 @@ export const Codes = {
 	AddressComparison: "SP2061",
 	AddressCtorType: "SP2062",
 	SizeofType: "SP2063",
-	AddrsizeType: "SP2064",
+	AddrsizeType: "SP2064", // burned: `.addrsize(x)` retired for `.attributes`
 	IntegerType: "SP2065",
 	LabelRequiresAddress: "SP2066",
 	AddressInImmediate: "SP2067",
@@ -94,7 +94,7 @@ export const Codes = {
 	AssertionFailed: "SP2072",
 	AssertConditionType: "SP2073",
 	AssertMessageType: "SP2074",
-	AddrspaceType: "SP2075",
+	AddrspaceType: "SP2075", // burned: `.addrspace(x)` retired for `.attributes`
 	AddressSpaceMismatch: "SP2076",
 	SegmentAttributeConflict: "SP2077",
 	AttributesType: "SP2078",

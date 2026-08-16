@@ -1686,6 +1686,9 @@ function substituteExpr(
 					...expr.segmentToken,
 					origin: expr.segmentToken.origin ?? origin,
 				},
+				argument: expr.argument
+					? substituteExpr(expr.argument, subst, origin, report, shadowed)
+					: undefined,
 			};
 		case "builtin-call":
 			return {
@@ -1882,6 +1885,9 @@ function validateBody(
 			case "index-expression":
 				check(expr.object);
 				check(expr.index);
+				break;
+			case "segment-expression":
+				if (expr.argument) check(expr.argument);
 				break;
 			case "call-expression":
 				check(expr.callee);
@@ -2221,6 +2227,9 @@ function visitExpression(
 		case "index-expression":
 			visitExpression(expr.object, visit);
 			visitExpression(expr.index, visit);
+			break;
+		case "segment-expression":
+			if (expr.argument) visitExpression(expr.argument, visit);
 			break;
 		case "member-expression":
 			visitExpression(expr.object, visit);

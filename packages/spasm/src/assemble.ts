@@ -19,6 +19,7 @@ import {
 	type EvalEnv,
 	type SegmentAttributeKey,
 	type SegmentAttributes,
+	type SegmentInfo,
 } from "./evaluate.ts";
 import { render, Segment } from "./layout.ts";
 import { loadModules, type Host, type LoadedModule } from "./loader.ts";
@@ -91,6 +92,9 @@ export interface AssembleResult {
 	diagnostics: Message[];
 	/** Runtime debug records (`.dbgtrace`/`.dbgassert`), for the sidecar. */
 	debugInfo: DebugInfo;
+	/** Every segment of the converged pass: declared attributes and where it
+	 * landed (what `.segment(name)` reads), for tooling. */
+	segments: Map<string, SegmentInfo>;
 }
 
 type Reporter = (
@@ -387,6 +391,12 @@ function assembleModules(
 	let sizes = new Map<string, bigint>(); // segment sizes from the previous render
 	// declared segment attributes from the previous collect
 	let segmentAttributes = new Map<string, SegmentAttributes>();
+	// the previous pass's segment names and discards, for `.segment(name)`
+	let previousSegments: PreviousSegments = {
+		names: new Set(),
+		discards: new Set(),
+		attributes: segmentAttributes,
+	};
 
 	// Pessimistic shrink-only sizing is monotone; label values still flow a hop
 	// per pass (render defines them after collect). The cap is a generous
@@ -453,7 +463,7 @@ function assembleModules(
 			bases,
 			resSizes,
 			sizes,
-			segmentAttributes,
+			previousSegments,
 			debugRecords,
 			target,
 		);
@@ -534,6 +544,7 @@ function assembleModules(
 					narratedEnv(
 						moduleEnv(moduleId, scopes, location, report, target, {
 							currentAttributes: () => attributes,
+							segmentInfo: collected.segmentInfo,
 						}),
 						trail,
 						moduleId,
@@ -565,6 +576,11 @@ function assembleModules(
 		resSizes = result.resSizes;
 		sizes = result.sizes;
 		segmentAttributes = collected.segmentAttributes;
+		previousSegments = {
+			names: new Set(segments.keys()),
+			discards: new Set(discards.keys()),
+			attributes: segmentAttributes,
+		};
 
 		// Converged only when the symbol table, the output bytes, AND the
 		// layout-feedback maps are all stable. Symbols alone miss non-symbol
@@ -777,6 +793,16 @@ function assembleModules(
 		}
 	}
 
+	const segmentSummary = new Map<string, SegmentInfo>();
+	for (const [name, segment] of finalSegments) {
+		const discarded = finalDiscards.has(name);
+		segmentSummary.set(name, {
+			attributes: segment.attributes,
+			base: discarded ? null : bases.get(name),
+			size: discarded ? null : sizes.get(name),
+		});
+	}
+
 	return {
 		output: new Uint8Array(output),
 		symbols: scopes.resolvedFor(entryId),
@@ -785,6 +811,7 @@ function assembleModules(
 		moduleScopes: scopes.moduleScopes(macroNav.exports),
 		diagnostics: all,
 		debugInfo: finalizeDebugInfo(debugRecords, sourceFiles),
+		segments: segmentSummary,
 	};
 }
 
@@ -815,6 +842,17 @@ interface CollectResult {
 	 * by the fixpoint, like `resSizes`).
 	 */
 	segmentAttributes: Map<string, SegmentAttributes>;
+	/** The `.segment(name)` reader over this pass's segments (complete once
+	 * collect returns; render reuses it for `.res` counts). */
+	segmentInfo: (name: string) => SegmentInfo | undefined;
+}
+
+/** What the previous pass knew about segments, for the one-pass-lag reads
+ * (`.segment(name)` before the text that defines/discards it). */
+interface PreviousSegments {
+	names: ReadonlySet<string>;
+	discards: ReadonlySet<string>;
+	attributes: ReadonlyMap<string, SegmentAttributes>;
 }
 
 function collect(
@@ -824,7 +862,7 @@ function collect(
 	bases: Map<string, bigint>,
 	resSizes: Map<string, bigint>,
 	sizes: Map<string, bigint>,
-	previousAttributes: Map<string, SegmentAttributes>,
+	previous: PreviousSegments,
 	debugRecords: PendingDebugRecord[],
 	target: ResolvedTarget,
 ): CollectResult {
@@ -849,9 +887,25 @@ function collect(
 	// The attributes `*` carries in a segment: this pass's declarations once
 	// reached, else the previous pass's, else the defaults (applied by `*`).
 	const attributesOf = (segment: Segment): SegmentAttributes => ({
-		...previousAttributes.get(segment.name),
+		...previous.attributes.get(segment.name),
 		...segment.attributes,
 	});
+	// `.segment(name)`: declared attributes (this pass so far, else last
+	// pass's), and placement from the previous render - or `null` placement
+	// for a discarded segment. A name neither pass has seen is unknown.
+	const segmentInfo = (name: string): SegmentInfo | undefined => {
+		const segment = segments.get(name);
+		if (!segment && !previous.names.has(name)) return undefined;
+		const discarded = discards.has(name) || previous.discards.has(name);
+		return {
+			attributes: {
+				...previous.attributes.get(name),
+				...segment?.attributes,
+			},
+			base: discarded ? null : bases.get(name),
+			size: discarded ? null : sizes.get(name),
+		};
+	};
 	// The declaration sites (segment + key), for the conflict note.
 	const attributeDeclaredAt = new Map<string, SegmentSite>();
 
@@ -874,6 +928,7 @@ function collect(
 		const hooks: StackHooks = {
 			currentSegment: () => current.name,
 			currentAttributes: () => attributesOf(current),
+			segmentInfo,
 			currentDebugChannel: () => debugChannel,
 			popValue: () => {
 				const entry = valueStack.pop();
@@ -1214,6 +1269,7 @@ function collect(
 						{
 							currentSegment: hooks.currentSegment,
 							currentAttributes: hooks.currentAttributes,
+							segmentInfo: hooks.segmentInfo,
 							currentDebugChannel: hooks.currentDebugChannel,
 						},
 						scope,
@@ -1551,7 +1607,7 @@ function collect(
 			segmentAttributes.set(segment.name, segment.attributes);
 		}
 	}
-	return { segments, firstSeen, discards, segmentAttributes };
+	return { segments, firstSeen, discards, segmentAttributes, segmentInfo };
 }
 
 /**
@@ -1816,6 +1872,8 @@ interface StackHooks {
 	currentSegment?: () => string;
 	/** The current segment's inheritable attributes, for `*`. */
 	currentAttributes?: () => SegmentAttributes;
+	/** `.segment(name)` reader; see `EvalEnv.segmentInfo`. */
+	segmentInfo?: (name: string) => SegmentInfo | undefined;
 	currentDebugChannel?: () => string;
 	popValue?: () => { value: Value | undefined } | undefined;
 }
@@ -1833,6 +1891,17 @@ function moduleEnv(
 			if (span) scopes.recordReference(origin ?? moduleId, name, span);
 			return scopes.resolve(origin ?? moduleId, name);
 		},
+		moduleId,
+		definitionOf: (name, origin) => {
+			const definition = scopes.definitionOf(origin ?? moduleId, name);
+			return definition
+				? {
+						start: definition.start,
+						end: definition.end,
+						file: definition.file,
+					}
+				: undefined;
+		},
 		locationCounter: location,
 		locationAttributes: hooks?.currentAttributes?.(),
 		report: (code, message, span, file, options) =>
@@ -1840,6 +1909,7 @@ function moduleEnv(
 		strict: true,
 		target,
 		currentSegment: hooks?.currentSegment,
+		segmentInfo: hooks?.segmentInfo,
 		currentDebugChannel: hooks?.currentDebugChannel,
 		popValue: hooks?.popValue,
 	};

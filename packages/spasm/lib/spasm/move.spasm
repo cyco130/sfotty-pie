@@ -1,0 +1,57 @@
+; Move a byte from src to dst using A
+; All addressing modes supported by lda and sta are supported.
+;
+; Examples:
+; ```
+; mva #1, CRSINH
+; mva $600,x, $700,y
+; ```
+
+.export .macro mva src, dst
+	lda src
+	sta dst
+.endmacro
+
+; Move a byte from src to dst using X
+; All addressing modes supported by ldx and stx are supported.
+;
+; Examples:
+; ```
+; mvx #1, CRSINH
+; mvx $600,x, $700,y
+; ```
+
+.export .macro mvx src, dst
+	ldx src
+	stx dst
+.endmacro
+
+; Move a byte from src to dst using Y
+; All addressing modes supported by ldy and sty are supported.
+;
+; Examples:
+; ```
+; mvy #1, CRSINH
+; mvy $600,x, $700,y
+; ```
+
+.export .macro mvy src, dst
+	ldy src
+	sty dst
+.endmacro
+
+; Move a word from src to dst using A
+
+.export .macro mwa src, dst
+	lda src
+	sta dst
+	lda src + 1
+	sta dst + 1
+.endmacro
+
+; low(adr) = \
+; 	.is_immediate_operand(adr) ? <.operand_value(adr) : \
+; 	.is_simple_operand(adr) ? adr : \
+; 	.is_
+
+mva #1, 753

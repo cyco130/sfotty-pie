@@ -93,8 +93,6 @@ export const DOT_KEYWORDS = [
 	"absolute",
 	"integer",
 	"sizeof",
-	"addrsize",
-	"addrspace",
 	"attributes",
 	"is_dictionary",
 	"is_list",

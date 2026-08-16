@@ -8,6 +8,7 @@ import {
 	type MemberExpression,
 	type MessageNote,
 	type PrefixExpression,
+	type SegmentExpression,
 } from "./parser.ts";
 import { SEP } from "./symbols.ts";
 import { TARGETS, type ResolvedTarget } from "./target.ts";
@@ -39,6 +40,22 @@ export interface EvalEnv {
 		origin?: string,
 		span?: readonly [number, number],
 	): Value | undefined;
+	/** The module unstamped tokens belong to - what a `file`-less report
+	 * attributes to. Optional for plain evaluation contexts. */
+	moduleId?: string;
+	/** Where a symbol (possibly a `SEP`-joined path) is defined, for
+	 * `.error(msg, anchor)`'s definition anchoring. Optional. */
+	definitionOf?: (
+		name: string,
+		origin?: string,
+	) => { start: number; end: number; file?: string } | undefined;
+	/** Inside an expression-macro application: each given parameter's
+	 * argument expression at the application site, for `.error(msg, param)`
+	 * to point at the caller's argument. */
+	argumentSites?: ReadonlyMap<
+		string,
+		{ span: readonly [number, number]; file?: string }
+	>;
 	/** Value of `*` (the location counter), or `undefined` outside a section. */
 	locationCounter: bigint | undefined;
 	/** The attributes `*` inherits from the current segment (`addrspace:`,
@@ -76,6 +93,13 @@ export interface EvalEnv {
 	 * point. Absent where there is no segment context (reported as an error).
 	 */
 	currentSegment?: () => string;
+	/**
+	 * `.segment(name)` support: a segment's declared attributes and, once
+	 * rendered, where it landed. `undefined` = no such segment (reported).
+	 * `load`/`run` are `undefined` while unplaced (settles), `null` when the
+	 * segment is discarded (it has no address, definitely).
+	 */
+	segmentInfo?: (name: string) => SegmentInfo | undefined;
 	/**
 	 * `.dbgchannel()` support: the ambient debug channel at this evaluation
 	 * point. Absent where there is no collect context (reported as an error).
@@ -176,6 +200,7 @@ export function evaluate(expr: Expression, env: EvalEnv): Value | undefined {
 				writable: env.locationAttributes?.writable ?? 1,
 			};
 		case "segment-expression": {
+			if (expr.argument) return segmentValue(expr, expr.argument, env);
 			if (!env.currentSegment) {
 				env.report(
 					Codes.NoCurrentSegment,
@@ -381,6 +406,11 @@ export function evaluate(expr: Expression, env: EvalEnv): Value | undefined {
 				env,
 				getExpressionLocation(expr),
 				calleeName(expr.callee),
+				getExpressionOrigin(expr) ?? env.moduleId,
+				expr.args.map((arg) => ({
+					span: getExpressionLocation(arg),
+					file: getExpressionOrigin(arg) ?? env.moduleId,
+				})),
 			);
 		}
 		case "list-literal": {
@@ -523,6 +553,11 @@ function applyFunction(
 	env: EvalEnv,
 	span: readonly [number, number],
 	display: string,
+	applicationFile?: string,
+	argumentSites: readonly {
+		span: readonly [number, number];
+		file?: string;
+	}[] = [],
 ): Value | undefined {
 	const required = fn.defaults.filter((d) => d === undefined).length;
 	if (args.length < required || args.length > fn.params.length) {
@@ -549,20 +584,46 @@ function applyFunction(
 	// Params shadow via the bindings overlay; the body's free names default
 	// to the defining module by forcing the origin.
 	const bindings = new Map<string, Value | undefined>();
+	const sites = new Map<
+		string,
+		{ span: readonly [number, number]; file?: string }
+	>();
+	fn.params.forEach((param, i) => {
+		const site = argumentSites[i];
+		if (site) sites.set(param, site);
+	});
 	const inner: EvalEnv = {
+		definitionOf: env.definitionOf,
+		argumentSites: sites,
 		resolve: (name, origin, refSpan) =>
 			origin === undefined && bindings.has(name)
 				? bindings.get(name)
 				: env.resolve(name, origin ?? fn.moduleId, refSpan),
+		moduleId: fn.moduleId,
 		locationCounter: env.locationCounter,
 		locationAttributes: env.locationAttributes,
-		report: env.report,
+		// Body diagnostics narrate the application, innermost first - the
+		// body's span alone doesn't say which use of the macro tripped it.
+		report: (code, message, reportSpan, file, options) =>
+			env.report(code, message, reportSpan, file ?? fn.moduleId, {
+				...options,
+				notes: [
+					...(options?.notes ?? []),
+					{
+						message: `While applying ${display}`,
+						start: span[0],
+						end: span[1],
+						file: applicationFile,
+					},
+				],
+			}),
 		strict: env.strict,
 		depth,
 		// `.segment()`/`.dbgchannel()`/`.target::` read ambient state like
 		// `*`; `.pop` is deliberately NOT forwarded - bodies are pure and
 		// evaluate once per application.
 		currentSegment: env.currentSegment,
+		segmentInfo: env.segmentInfo,
 		currentDebugChannel: env.currentDebugChannel,
 		target: env.target,
 	};
@@ -775,6 +836,55 @@ function evaluateBuiltin(
 			type: "list",
 			entries: entries.slice(Number(begin), Number(clamp(end, begin))),
 		};
+	}
+
+	// `.error(message)` - the expression form of the directive, for
+	// expression macros (`.is_x(v) ? ... : .error("bad argument")`): reports
+	// the message where it stands (narrated to the application site) and
+	// evaluates to unresolved, so nothing downstream pretends to have a value.
+	if (name === "error") {
+		if (expr.args.length < 1 || expr.args.length > 2) {
+			env.report(
+				Codes.BuiltinArity,
+				`\`.error\` takes a message and an optional anchor, got ${expr.args.length} argument(s)`,
+				span,
+				origin,
+			);
+			return undefined;
+		}
+		const message = evaluate(expr.args[0]!, env);
+		if (message === undefined) return undefined;
+		if (typeof message !== "string") {
+			env.report(
+				Codes.ErrorMessageType,
+				`\`.error\` takes a string message, not ${aKind(message)}`,
+				getExpressionLocation(expr.args[0]!),
+				origin,
+			);
+			return undefined;
+		}
+		// The optional anchor, mirroring the statement form: a parameter of
+		// the enclosing expression macro attributes the error to the caller's
+		// argument (the spliced-argument rule); any other symbol to its
+		// definition; anything else to the anchor expression itself. The
+		// `.error` gets a "Reported here" note.
+		const anchor = expr.args[1];
+		if (anchor) {
+			const site = anchorSite(anchor, env);
+			env.report(Codes.UserError, message, site.span, site.file, {
+				notes: [
+					{
+						message: "Reported here",
+						start: span[0],
+						end: span[1],
+						file: origin ?? env.moduleId,
+					},
+				],
+			});
+			return undefined;
+		}
+		env.report(Codes.UserError, message, span, origin);
+		return undefined;
 	}
 
 	// `.address(x, size:, addrsize:, addrspace:)` - the address constructor.
@@ -1231,21 +1341,9 @@ function evaluateBuiltin(
 				origin,
 			);
 			return undefined;
-		case "addrsize":
-			if (isAddressValue(value)) {
-				return value.addrsize === null ? NULL : BigInt(value.addrsize);
-			}
-			env.report(
-				Codes.AddrsizeType,
-				`\`.addrsize\` takes an address, not ${aKind(value)}`,
-				getExpressionLocation(expr.args[0]!),
-				origin,
-			);
-			return undefined;
 		// `.attributes(addr)`: every attribute as a dictionary - the one
-		// introspection door that scales (no per-attribute getter for the
-		// access flags; `.sizeof`/`.addrsize`/`.addrspace` stay as the
-		// ca65-shaped conveniences).
+		// introspection door that scales. `.sizeof` (ca65's name) and the
+		// mark predicates are the only per-attribute conveniences.
 		case "attributes":
 			if (isAddressValue(value)) {
 				const nullable = (v: bigint | number | null): Value =>
@@ -1264,15 +1362,6 @@ function evaluateBuiltin(
 			env.report(
 				Codes.AttributesType,
 				`\`.attributes\` takes an address, not ${aKind(value)}`,
-				getExpressionLocation(expr.args[0]!),
-				origin,
-			);
-			return undefined;
-		case "addrspace":
-			if (isAddressValue(value)) return value.addrspace ?? NULL;
-			env.report(
-				Codes.AddrspaceType,
-				`\`.addrspace\` takes an address, not ${aKind(value)}`,
 				getExpressionLocation(expr.args[0]!),
 				origin,
 			);
@@ -1591,6 +1680,129 @@ function compareOrder(
 		case ">=":
 			return l >= r ? 1n : 0n;
 	}
+}
+
+/** Where `.error(msg, anchor)` points: see the call site's comment. */
+function anchorSite(
+	anchor: Expression,
+	env: EvalEnv,
+): { span: readonly [number, number]; file?: string } {
+	let inner = anchor;
+	while (inner.type === "grouped-expression") inner = inner.expression;
+	if (inner.type === "identifier" && inner.origin === undefined) {
+		const site = env.argumentSites?.get(inner.text);
+		if (site) return site;
+	}
+	let name: string | undefined;
+	let origin: string | undefined;
+	if (inner.type === "identifier") {
+		name = inner.text;
+		origin = inner.origin;
+	} else if (inner.type === "member-expression") {
+		const keys: string[] = [];
+		let object: Expression = inner;
+		while (object.type === "member-expression") {
+			keys.unshift(object.member.text);
+			object = object.object;
+		}
+		if (object.type === "identifier") {
+			name = [object.text, ...keys].join(SEP);
+			origin = object.origin;
+		}
+	}
+	if (name !== undefined) {
+		const definition = env.definitionOf?.(name, origin ?? env.moduleId);
+		if (definition) {
+			return {
+				span: [definition.start, definition.end],
+				file: definition.file,
+			};
+		}
+	}
+	return {
+		span: getExpressionLocation(anchor),
+		file: getExpressionOrigin(anchor) ?? env.moduleId,
+	};
+}
+
+/** What `.segment(name)` reads: declared attributes plus placement. */
+export interface SegmentInfo {
+	attributes: SegmentAttributes;
+	/** Rendered base and byte size; `undefined` = not placed (yet), `null` =
+	 * discarded (never placed, by decision). */
+	base: bigint | null | undefined;
+	size: bigint | null | undefined;
+}
+
+/**
+ * `.segment(name)`: the segment's attributes as a dictionary -
+ * `{ addrspace, readable, writable, load, run }`. `load` (where the bytes
+ * sit) and `run` (where the code expects to execute) are today one address,
+ * `.address(base, size: rendered size)` carrying the segment's inheritable
+ * attributes; a discarded segment has `.null` for both; an unplaced one has
+ * them unresolved (the entries settle when render places it).
+ */
+function segmentValue(
+	expr: SegmentExpression,
+	argument: Expression,
+	env: EvalEnv,
+): Value | undefined {
+	const name = evaluate(argument, env);
+	if (name === undefined) return undefined;
+	if (typeof name !== "string") {
+		env.report(
+			Codes.SegmentNameType,
+			`\`.segment()\` takes a segment name, not ${aKind(name)}`,
+			getExpressionLocation(argument),
+			getExpressionOrigin(argument),
+		);
+		return undefined;
+	}
+	if (!env.segmentInfo) {
+		env.report(
+			Codes.NoCurrentSegment,
+			"`.segment(name)` is not available here",
+			getExpressionLocation(expr),
+			expr.segmentToken.origin,
+		);
+		return undefined;
+	}
+	const info = env.segmentInfo(name);
+	if (!info) {
+		env.report(
+			Codes.UnknownSegment,
+			`Unknown segment "${name}"`,
+			getExpressionLocation(argument),
+			getExpressionOrigin(argument),
+		);
+		return undefined;
+	}
+	const { attributes } = info;
+	const nullable = (v: bigint | number | null): Value =>
+		v === null ? NULL : BigInt(v);
+	let place: Value | undefined;
+	if (info.base === null || info.size === null) place = NULL;
+	else if (info.base !== undefined && info.size !== undefined) {
+		place = {
+			type: "address",
+			base: wrapBase(info.base, addressSpace(null)),
+			size: info.size,
+			addrsize: null,
+			addrspace: attributes.addrspace ?? 0n,
+			readable: attributes.readable ?? 1,
+			writable: attributes.writable ?? 1,
+		};
+	}
+	return {
+		type: "dict",
+		entries: new Map<string, Value | undefined>([
+			["addrspace", nullable(attributes.addrspace ?? 0n)],
+			["readable", nullable(attributes.readable ?? 1)],
+			["writable", nullable(attributes.writable ?? 1)],
+			["load", place],
+			["run", place],
+		]),
+	};
 }
 
 /**

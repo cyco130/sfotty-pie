@@ -1,4 +1,5 @@
 import {
+	ADDRESS_ATTRIBUTES,
 	BUILTIN_NAMES,
 	DOT_KEYWORDS,
 	OPCODES,
@@ -91,7 +92,78 @@ export function buildCompletions(
 		return pathCompletions(inputs, path[1]!.split("::"), pathStatement);
 	}
 	if (statement) return statementCompletions(inputs);
+	const attributes = attributeCompletions(linePrefix);
+	if (attributes) return attributes;
 	return expressionCompletions(inputs);
+}
+
+// A `:=` definition, up to its RHS: the attribute tail follows at the first
+// top-level comma. `.define_segment "X"` likewise, with `addrspace` only.
+const LABEL_DEFINITION = /^[ \t]*(?:\.export[ \t]+)?@?[A-Za-z_]\w*[ \t]*:=/;
+const DEFINE_SEGMENT = /^[ \t]*\.define_segment[ \t]+"[^"]*"/i;
+// The cursor is on an attribute key: a top-level comma, then a partial word.
+const ATTRIBUTE_KEY = /,[ \t]*[A-Za-z_]?\w*$/;
+
+/**
+ * Attribute-tail keys: after `NAME := expr,` (and inside an `.address(...)`
+ * call) offer `size:`/`addrsize:`/`addrspace:`; after `.define_segment "X",`
+ * offer `addrspace:`. Keys already given on the line are skipped. Returns
+ * undefined when the cursor isn't in a tail.
+ */
+function attributeCompletions(
+	linePrefix: string,
+): CompletionCandidate[] | undefined {
+	if (!ATTRIBUTE_KEY.test(linePrefix)) return undefined;
+	let keys: readonly string[];
+	let tailStart: number;
+	const address = lastOpenCall(linePrefix, "address");
+	if (address !== -1) {
+		keys = ADDRESS_ATTRIBUTES;
+		tailStart = address;
+	} else if (LABEL_DEFINITION.test(linePrefix)) {
+		keys = ADDRESS_ATTRIBUTES;
+		tailStart = LABEL_DEFINITION.exec(linePrefix)![0].length;
+	} else if (DEFINE_SEGMENT.test(linePrefix)) {
+		keys = ["addrspace"];
+		tailStart = DEFINE_SEGMENT.exec(linePrefix)![0].length;
+	} else {
+		return undefined;
+	}
+	// The comma before the cursor must be at the tail's bracket depth - a
+	// comma inside a nested `.address(...)` or `{ ... }` is not a tail comma.
+	const tail = linePrefix.slice(tailStart);
+	if (bracketDepth(tail.slice(0, tail.lastIndexOf(","))) !== 0) {
+		return undefined;
+	}
+	return keys
+		.filter((key) => !new RegExp(`\\b${key}[ \\t]*:`).test(tail))
+		.map((key) => ({
+			label: key + ":",
+			kind: KIND.variable,
+			detail: "attribute",
+		}));
+}
+
+/** Net `(`/`{` depth of a text fragment. */
+function bracketDepth(text: string): number {
+	let depth = 0;
+	for (const char of text) {
+		if (char === "(" || char === "{") depth++;
+		else if (char === ")" || char === "}") depth--;
+	}
+	return depth;
+}
+
+/** The index just past the `(` of the innermost still-open `.name(` call in
+ * the prefix, or -1. */
+function lastOpenCall(linePrefix: string, name: string): number {
+	const re = new RegExp(`\\.${name}[ \\t]*\\(`, "gi");
+	let result = -1;
+	for (const match of linePrefix.matchAll(re)) {
+		const after = match.index + match[0].length;
+		if (bracketDepth(linePrefix.slice(after)) >= 0) result = after;
+	}
+	return result;
 }
 
 // The `.cpu::` members: registers, flags, and branch-mnemonic condition

@@ -697,7 +697,7 @@ describe("anonymous labels", () => {
 		// `size: -1` still parses as a keyed entry with a signed value - the
 		// (now live) size check rejecting the *value* proves the reference
 		// syntax never saw the `-`.
-		expect(asm("L := $1234, size: -1\n.byte <L\n").messages).toContain(
+		expect(asm("L := $1234, size: -1\n.byte <L\n").messages[0]).toContain(
 			"`size:` takes a non-negative integer or `.null`",
 		);
 	});
@@ -1299,11 +1299,11 @@ describe("placement attributes", () => {
 	});
 
 	test("a wrong-typed `size:` is an error", () => {
-		expect(asm('B := 1, size: "x"\n').messages).toContain(
-			"`size:` takes a non-negative integer or `.null`",
+		expect(asm('B := 1, size: "x"\n').messages[0]).toContain(
+			"`size:` takes a non-negative integer or `.null`, not a string",
 		);
-		expect(asm("B := 1, size: -1\n").messages).toContain(
-			"`size:` takes a non-negative integer or `.null`",
+		expect(asm("B := 1, size: -1\n").messages[0]).toContain(
+			"`size:` takes a non-negative integer or `.null`, not a negative integer",
 		);
 	});
 
@@ -1333,6 +1333,163 @@ describe("placement attributes", () => {
 		const r = await assemble("main", host);
 		expect(r.diagnostics.map((d) => d.message)).toEqual([]);
 		expect([...r.output]).toEqual([0x00, 0x00]);
+	});
+
+	test("the tail takes every constructor keyword: addrsize and addrspace", () => {
+		const { symbols, messages, bytes } = asm(
+			"ZP := $10, addrsize: 1, size: 2\nCART := $A000, addrspace: 5\nlda ZP\nsta CART\n",
+		);
+		expect(messages).toEqual([]);
+		const zp = symbols.get("ZP") as import("./value.ts").AddressValue;
+		expect(zp.addrsize).toBe(1);
+		expect(zp.size).toBe(2n);
+		expect(
+			(symbols.get("CART") as import("./value.ts").AddressValue).addrspace,
+		).toBe(5n);
+		// Encoding is space-blind: the CPU sees $A000.
+		expect(bytes).toEqual([0xa5, 0x10, 0x8d, 0x00, 0xa0]);
+	});
+});
+
+describe("address spaces", () => {
+	const addrOf = (
+		symbols: Map<string, import("./value.ts").Value>,
+		name: string,
+	) => symbols.get(name) as import("./value.ts").AddressValue;
+
+	test("a segment's labels and `*` inherit its addrspace", () => {
+		const { symbols, messages, bytes } = asm(
+			'.define_segment "BANK2", addrspace: 2\n' +
+				'.segment "BANK2"\n.org $4000\nentry:\nHERE = *\n.byte 1\n' +
+				'.segment "OUTPUT"\nmain:\n.byte 2\n.emit "BANK2"\n',
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([2, 1]);
+		expect(addrOf(symbols, "entry")).toEqual({
+			type: "address",
+			base: 0x4000n,
+			size: 1n,
+			addrsize: null,
+			addrspace: 2n,
+		});
+		expect(addrOf(symbols, "HERE").addrspace).toBe(2n);
+		expect(addrOf(symbols, "main").addrspace).toBe(0n);
+	});
+
+	test("an undeclared segment lives in the conventional space 0", () => {
+		const { symbols, messages } = asm(
+			'.segment "DATA"\nd_:\n.byte 1\n.segment "OUTPUT"\n.emit "DATA"\n',
+		);
+		expect(messages).toEqual([]);
+		expect(addrOf(symbols, "d_").addrspace).toBe(0n);
+	});
+
+	test("cross-space distance errors; the same offset in two banks differs", () => {
+		const src =
+			'.define_segment "B1", addrspace: 1\n.define_segment "B2", addrspace: 2\n' +
+			'.segment "B1"\n.org $4000\nx1:\n.byte 1\n' +
+			'.segment "B2"\n.org $4000\nx2:\n.byte 2\n' +
+			'.segment "OUTPUT"\n.emit "B1"\n.emit "B2"\n';
+		expect(asm(src + ".assert x1 != x2\n").messages).toEqual([]);
+		expect(asm(src + "D = x2 - x1\n").messages).toEqual([
+			"Cannot take the distance between addresses in different address spaces (2 and 1) - `.integer()` lowers deliberately",
+		]);
+		expect(asm(src + "D = .integer(x2) - .integer(x1)\n").messages).toEqual([]);
+	});
+
+	test("branches and jumps are space-blind", () => {
+		// The stdlib's long-branch idiom: banked code branching to shared RAM.
+		const { messages, bytes } = asm(
+			'.define_segment "BANK", addrspace: 1\n' +
+				".org $2000\nshared:\n.byte 0\n" +
+				'.segment "BANK"\n.org $4000\nbne shared\njmp shared\n' +
+				'.segment "OUTPUT"\n.emit "BANK"\n',
+		);
+		expect(messages.filter((m) => !m.includes("out of range"))).toEqual([]);
+		expect(bytes.slice(0, 1)).toEqual([0]);
+	});
+
+	test("the stdlib branch macros lower for their range test", async () => {
+		const { assemble } = await import("./assemble.ts");
+		const { createFileHost } = await import("./file-host.ts");
+		const host = createFileHost();
+		const main = "/virtual/main.spasm";
+		const src =
+			'.import "spasm/branch"\n' +
+			'.define_segment "BANK", addrspace: 1\n' +
+			".org $2000\nshared:\n.byte 0\n" +
+			'.segment "BANK"\n.org $4000\njne shared\n' +
+			'.segment "OUTPUT"\n.emit "BANK"\n';
+		const wrapped: import("./loader.ts").Host = {
+			resolve: (spec, from) =>
+				spec === main ? main : host.resolve(spec, from ?? main),
+			read: (id) => (id === main ? src : host.read(id)),
+		};
+		const r = await assemble(main, wrapped);
+		expect(r.diagnostics.map((d) => d.message)).toEqual([]);
+		// Out of branch range -> beq :+ / jmp shared.
+		expect([...r.output]).toEqual([0, 0xf0, 0x03, 0x4c, 0x00, 0x20]);
+	});
+
+	test("a declaration later in the text still reaches `*` (feedback)", () => {
+		const { symbols, messages } = asm(
+			'.segment "BANK"\n.org $4000\nHERE = *\n.byte 1\n' +
+				'.segment "OUTPUT"\n.define_segment "BANK", addrspace: 3\n.emit "BANK"\n',
+		);
+		expect(messages).toEqual([]);
+		expect(addrOf(symbols, "HERE").addrspace).toBe(3n);
+	});
+
+	test("addrspace: resolves forward references", () => {
+		const { symbols, messages } = asm(
+			'.define_segment "BANK", addrspace: ID\n' +
+				'.segment "BANK"\nl_:\n.byte 1\n.segment "OUTPUT"\n.emit "BANK"\nID = 4\n',
+		);
+		expect(messages).toEqual([]);
+		expect(addrOf(symbols, "l_").addrspace).toBe(4n);
+	});
+
+	test("a segment lives in one address space", () => {
+		expect(
+			asm(
+				'.define_segment "B", addrspace: 1\n.define_segment "B", addrspace: 2\n.discard "B"\n',
+			).messages,
+		).toEqual([
+			'Segment "B" is already in address space 1 - a segment lives in one address space',
+		]);
+		// Agreeing declarations (say, from two modules) are fine.
+		expect(
+			asm(
+				'.define_segment "B", addrspace: 1\n.define_segment "B", addrspace: 1\n.discard "B"\n',
+			).messages,
+		).toEqual([]);
+	});
+
+	test(".define_segment takes only addrspace:, typed", () => {
+		expect(
+			asm('.define_segment "B", size: 1\n.discard "B"\n').messages,
+		).toEqual(['Unknown attribute "size" - only "addrspace" applies here']);
+		expect(
+			asm('.define_segment "B", addrspace: "x"\n.discard "B"\n').messages,
+		).toEqual(["`addrspace:` takes an integer ID or `.null`, not a string"]);
+		expect(
+			asm('.define_segment "B", addrspace: 1, addrspace: 1\n.discard "B"\n')
+				.messages,
+		).toEqual(['Attribute "addrspace" is already set']);
+	});
+
+	test("a macro can read the current space to pick a call form", () => {
+		const { bytes, messages } = asm(
+			".macro call target\n" +
+				".if .addrspace(target) != .addrspace(*)\n.byte $EE\n.else\njsr target\n.endif\n" +
+				".endmacro\n" +
+				'.define_segment "BANK", addrspace: 1\n' +
+				".org $2000\nnear:\n.byte 0\n" +
+				'.segment "BANK"\n.org $4000\nfar:\n.byte 0\n' +
+				'.segment "OUTPUT"\ncall near\ncall far\n.emit "BANK"\n',
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([0, 0x20, 0x00, 0x20, 0xee, 0]);
 	});
 });
 
@@ -4368,6 +4525,7 @@ describe("addresses from labels", () => {
 			base: 0x600n,
 			size: 3n,
 			addrsize: null,
+			addrspace: 0n,
 		});
 		expect(addrOf(symbols, "buf").size).toBe(2n);
 		expect(addrOf(symbols, "end").size).toBe(0n);
@@ -4419,6 +4577,7 @@ describe("addresses from labels", () => {
 			base: 0x600n,
 			size: 1n,
 			addrsize: null,
+			addrspace: 0n,
 		});
 		expect(addrOf(symbols, "Q_").size).toBe(4n);
 		// `X + 2` is an interior pointer (size unknown); `:=` then defaults it.

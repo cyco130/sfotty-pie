@@ -4,9 +4,18 @@
 ; when the target is in reach, the inverted branch over a jmp when not. The
 ; in-range test below: a branch's operand is relative to the byte after it
 ; (* + 2 at the branch), so -128 <= target - (* + 2) <= 127 - spelled as
-; `target - * < 130 && * - target < 127`. Multipass shrinks these like any
+; `target - * < 130 && .integer(*) - .integer(target) < 127`. Multipass shrinks these like any
 ; operand: sizes only shrink, so distances only shrink, and an in-range
 ; branch never grows back.
+;
+; The range tests lower both sides with `.integer()` on purpose: a branch is
+; address-space-blind (its displacement is plain 16-bit arithmetic, and a
+; banked->shared-RAM branch is the norm), so the macros wrapping one declare
+; themselves space-blind too, rather than tripping the cross-space distance
+; error - the long-form `jmp` they relax to is equally blind. Guarding
+; against a genuinely wrong far branch (into another bank's copy of your own
+; window) needs window knowledge only a target library has; that vigilance
+; belongs to checked-branch/far-call macros, not here.
 ;
 ; The k-family is an unconditional jump riding a flag the caller asserts
 ; (`clc` then `kvc target` - "always taken"): the 2-byte branch when in
@@ -17,7 +26,7 @@
 ; Long-range bne: branch to `target` when the zero flag is clear.
 
 .export .macro jne target
-	.if target - * < 130 && * - target < 127
+	.if .integer(target) - .integer(*) < 130 && .integer(*) - .integer(target) < 127
 		bne target
 	.else
 		beq :+
@@ -29,7 +38,7 @@
 ; Long-range beq: branch to `target` when the zero flag is set.
 
 .export .macro jeq target
-	.if target - * < 130 && * - target < 127
+	.if .integer(target) - .integer(*) < 130 && .integer(*) - .integer(target) < 127
 		beq target
 	.else
 		bne :+
@@ -41,7 +50,7 @@
 ; Long-range bcc: branch to `target` when the carry flag is clear.
 
 .export .macro jcc target
-	.if target - * < 130 && * - target < 127
+	.if .integer(target) - .integer(*) < 130 && .integer(*) - .integer(target) < 127
 		bcc target
 	.else
 		bcs :+
@@ -53,7 +62,7 @@
 ; Long-range bcs: branch to `target` when the carry flag is set.
 
 .export .macro jcs target
-	.if target - * < 130 && * - target < 127
+	.if .integer(target) - .integer(*) < 130 && .integer(*) - .integer(target) < 127
 		bcs target
 	.else
 		bcc :+
@@ -65,7 +74,7 @@
 ; Long-range bmi: branch to `target` when the negative flag is set.
 
 .export .macro jmi target
-	.if target - * < 130 && * - target < 127
+	.if .integer(target) - .integer(*) < 130 && .integer(*) - .integer(target) < 127
 		bmi target
 	.else
 		bpl :+
@@ -77,7 +86,7 @@
 ; Long-range bpl: branch to `target` when the negative flag is clear.
 
 .export .macro jpl target
-	.if target - * < 130 && * - target < 127
+	.if .integer(target) - .integer(*) < 130 && .integer(*) - .integer(target) < 127
 		bpl target
 	.else
 		bmi :+
@@ -89,7 +98,7 @@
 ; Long-range bvc: branch to `target` when the overflow flag is clear.
 
 .export .macro jvc target
-	.if target - * < 130 && * - target < 127
+	.if .integer(target) - .integer(*) < 130 && .integer(*) - .integer(target) < 127
 		bvc target
 	.else
 		bvs :+
@@ -101,7 +110,7 @@
 ; Long-range bvs: branch to `target` when the overflow flag is set.
 
 .export .macro jvs target
-	.if target - * < 130 && * - target < 127
+	.if .integer(target) - .integer(*) < 130 && .integer(*) - .integer(target) < 127
 		bvs target
 	.else
 		bvc :+
@@ -113,7 +122,7 @@
 ; Jump to `target`, the zero flag known clear: bne, or jmp out of range.
 
 .export .macro kne target
-	.if target - * < 130 && * - target < 127
+	.if .integer(target) - .integer(*) < 130 && .integer(*) - .integer(target) < 127
 		.dbgassert .cpu::ne
 		bne target
 	.else
@@ -124,7 +133,7 @@
 ; Jump to `target`, the zero flag known set: beq, or jmp out of range.
 
 .export .macro keq target
-	.if target - * < 130 && * - target < 127
+	.if .integer(target) - .integer(*) < 130 && .integer(*) - .integer(target) < 127
 		.dbgassert .cpu::eq
 		beq target
 	.else
@@ -135,7 +144,7 @@
 ; Jump to `target`, the carry flag known clear: bcc, or jmp out of range.
 
 .export .macro kcc target
-	.if target - * < 130 && * - target < 127
+	.if .integer(target) - .integer(*) < 130 && .integer(*) - .integer(target) < 127
 		.dbgassert .cpu::cc
 		bcc target
 	.else
@@ -146,7 +155,7 @@
 ; Jump to `target`, the carry flag known set: bcs, or jmp out of range.
 
 .export .macro kcs target
-	.if target - * < 130 && * - target < 127
+	.if .integer(target) - .integer(*) < 130 && .integer(*) - .integer(target) < 127
 		.dbgassert .cpu::cs
 		bcs target
 	.else
@@ -157,7 +166,7 @@
 ; Jump to `target`, the negative flag known set: bmi, or jmp out of range.
 
 .export .macro kmi target
-	.if target - * < 130 && * - target < 127
+	.if .integer(target) - .integer(*) < 130 && .integer(*) - .integer(target) < 127
 		.dbgassert .cpu::mi
 		bmi target
 	.else
@@ -168,7 +177,7 @@
 ; Jump to `target`, the negative flag known clear: bpl, or jmp out of range.
 
 .export .macro kpl target
-	.if target - * < 130 && * - target < 127
+	.if .integer(target) - .integer(*) < 130 && .integer(*) - .integer(target) < 127
 		.dbgassert .cpu::pl
 		bpl target
 	.else
@@ -179,7 +188,7 @@
 ; Jump to `target`, the overflow flag known clear: bvc, or jmp out of range.
 
 .export .macro kvc target
-	.if target - * < 130 && * - target < 127
+	.if .integer(target) - .integer(*) < 130 && .integer(*) - .integer(target) < 127
 		.dbgassert .cpu::vc
 		bvc target
 	.else
@@ -190,7 +199,7 @@
 ; Jump to `target`, the overflow flag known set: bvs, or jmp out of range.
 
 .export .macro kvs target
-	.if target - * < 130 && * - target < 127
+	.if .integer(target) - .integer(*) < 130 && .integer(*) - .integer(target) < 127
 		.dbgassert .cpu::vs
 		bvs target
 	.else
@@ -203,8 +212,8 @@
 ; plain spelling aliases. The b-forms are real branches, range and all; the
 ; j-forms relax like the family above. Note the shifted in-range bounds
 ; where the conditional branch sits past the first instruction of its
-; expansion: at * + 2 the window is `target - * < 132 && * - target < 125`,
-; and ble's two branches intersect to `target - * < 130 && * - target < 125`.
+; expansion: at * + 2 the window is `target - * < 132 && .integer(*) - .integer(target) < 125`,
+; and ble's two branches intersect to `target - * < 130 && .integer(*) - .integer(target) < 125`.
 
 ; Branch to `target` when an unsigned compare said greater-or-equal (bcs).
 
@@ -248,7 +257,7 @@
 ; Long-range bge: bcs, or the inverted branch over a jmp.
 
 .export .macro jge target
-	.if target - * < 130 && * - target < 127
+	.if .integer(target) - .integer(*) < 130 && .integer(*) - .integer(target) < 127
 		bcs target
 	.else
 		bcc :+
@@ -260,7 +269,7 @@
 ; Long-range blt: bcc, or the inverted branch over a jmp.
 
 .export .macro jlt target
-	.if target - * < 130 && * - target < 127
+	.if .integer(target) - .integer(*) < 130 && .integer(*) - .integer(target) < 127
 		bcc target
 	.else
 		bcs :+
@@ -272,7 +281,7 @@
 ; Long-range bgt: the two-branch form in range, else ble over a jmp.
 
 .export .macro jgt target
-	.if target - * < 132 && * - target < 125
+	.if .integer(target) - .integer(*) < 132 && .integer(*) - .integer(target) < 125
 		bgt target
 	.else
 		ble :+
@@ -284,7 +293,7 @@
 ; Long-range ble: the two-branch form in range, else bgt over a jmp.
 
 .export .macro jle target
-	.if target - * < 130 && * - target < 125
+	.if .integer(target) - .integer(*) < 130 && .integer(*) - .integer(target) < 125
 		ble target
 	.else
 		bgt :+

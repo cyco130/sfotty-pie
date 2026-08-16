@@ -95,6 +95,9 @@ export const Codes = {
 	AssertionFailed: "SP2072",
 	AssertConditionType: "SP2073",
 	AssertMessageType: "SP2074",
+	AddrspaceType: "SP2075",
+	AddressSpaceMismatch: "SP2076",
+	SegmentAttributeConflict: "SP2077",
 
 	// 3xxx - encoding, layout, and segments
 	UnknownMnemonic: "SP3001",

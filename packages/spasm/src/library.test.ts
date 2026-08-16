@@ -9,11 +9,11 @@ import { createFileHost } from "./file-host.ts";
 const root = mkdtempSync(join(tmpdir(), "spasm-lib-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
-async function build(source: string) {
+async function build(source: string, target?: "atari") {
 	const entry = join(root, `t${Math.abs(hash(source))}.spasm`);
 	mkdirSync(root, { recursive: true });
 	writeFileSync(entry, source);
-	const result = await assemble(entry, createFileHost());
+	const result = await assemble(entry, createFileHost({ target }), { target });
 	return {
 		messages: result.diagnostics.map((d) => d.message),
 		bytes: [...result.output],

@@ -266,7 +266,15 @@ export function formatValue(value: Value | undefined): string | undefined {
 					: value.addrsize === 3
 						? ", far"
 						: "";
-		return `$${padded} (address, size ${size}${mark})`;
+		// The conventional space (0) goes unsaid; a banked place names its
+		// space, an unknown one says so.
+		const space =
+			value.addrspace === null
+				? ", space ?"
+				: value.addrspace === 0n
+					? ""
+					: `, space $${value.addrspace.toString(16).toUpperCase()}`;
+		return `$${padded} (address, size ${size}${mark}${space})`;
 	}
 	if (value.type === "operand") {
 		const inner = formatValue(value.value) ?? "?";

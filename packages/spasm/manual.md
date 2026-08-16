@@ -21,7 +21,7 @@ For the JavaScript API and the CLI, see the [readme](./readme.md); for the assem
 - [Macros](#macros)
 - [Expression macros](#expression-macros)
 - [Dictionaries](#dictionaries)
-- [Symbol attributes](#symbol-attributes)
+- [Integers and addresses](#integers-and-addresses)
 - [The multipass model](#the-multipass-model)
 - [Directive reference](#directive-reference)
 - [Not yet implemented](#not-yet-implemented)
@@ -103,7 +103,7 @@ EXIT := $0200      ; a label: an address you name explicitly
 start:             ; a label: the current location
 ```
 
-`=` defines a **constant** and `:=` defines a **label** (an address-valued symbol). Both take arbitrary expressions; the kind records intent - only labels may carry [placement attributes](#symbol-attributes), and constants may hold non-numeric values like [dictionaries](#dictionaries) and [expression macros](#expression-macros). `name:` is the positional form of a label: it binds `name` to the address the assembler is currently at.
+`=` defines a **constant** and `:=` defines a **label** (an address-valued symbol). Both take arbitrary expressions; the kind records intent - only labels may carry [address attributes](#integers-and-addresses), and constants may hold non-numeric values like [dictionaries](#dictionaries) and [expression macros](#expression-macros). `name:` is the positional form of a label: it binds `name` to the address the assembler is currently at.
 
 **Symbols are define-once.** There is no `.set`-style mutable variable; defining the same name twice is an error.
 
@@ -258,7 +258,7 @@ A **segment** is a named collector of bytes, labels, and reservations. At any po
 
 - `.segment "NAME"` - switch to (creating if needed) the named segment.
 - `.code`, `.rodata`, `.data`, `.bss`, `.zeropage` - shorthands for `.segment "CODE"` etc. (the name is the keyword upper-cased).
-- `.define_segment "NAME"` - declare a segment without switching to it (useful in format definitions so the names exist even if the program leaves some empty).
+- `.define_segment "NAME"` - declare a segment without switching to it (useful in format definitions so the names exist even if the program leaves some empty). It takes an attribute tail: `.define_segment "BANK2", addrspace: 2` puts the segment in an [address space](#address-spaces), which its labels and `*` inherit. A segment lives in one space - conflicting declarations are an error; agreeing ones (from two modules, say) are fine.
 
 `OUTPUT` is the segment written to the output file; it is otherwise ordinary. Content in any other segment reaches the file only by being placed from `OUTPUT` (directly or transitively):
 
@@ -556,22 +556,40 @@ A dictionary is an ordinary value. It can be aliased (`Alias = JoystickBits`), p
 
 Entries live inside the value rather than as separate symbols, so a dictionary with an unresolved entry is still a perfectly good dictionary - only that entry is missing. The multipass engine settles entries like anything else, which costs one pass per level of indirection.
 
-## Symbol attributes
+## Integers and addresses
 
-**Reserved syntax, no semantics yet.** Labels may carry a keyword tail meant for placement metadata, but what an attribute _means_ depends on the address-vs-number distinction the value system doesn't make yet. So the tail is parsed and checked for shape, and then discarded - nothing reads it, and there is currently no way to observe one. It is documented here so libraries can be written against the final syntax today.
+Spasm's numeric values come in two kinds. An **integer** measures - a count, an offset, a bit pattern. An **address** is a _place_: a label, a `:=` definition, `*`, or the result of the `.address()` constructor. Telling them apart is what lets the assembler catch `lda <addr` (you meant `#<addr`), `lda #table` (you meant `#<table`), and `.word` tables of what should have been `.addr`.
 
 ```
-.export PIA_AREA := $D300, size: 256   ; a whole register area
-.export NMIVEC := $FFFA, size: 2       ; a vector
+CIOV := $E456, size: .null        ; an address with an unknown extent
+buf  := $0600, size: 128          ; an address with an extent
+zp   := $80, addrsize: 1          ; a zero-page place, forced encoding
+X = .address($0600, size: 128)    ; the same thing as `buf`, spelled out
+start:                            ; the address the assembler is at
 ```
 
-The rules that are enforced are the ones that stay true under any future semantics, so source written now keeps its meaning when attributes come back:
+An address carries three attributes; `X := base, key: value, ...` is sugar for `X = .address(base, key: value, ...)`, and the tail takes exactly the constructor's keywords:
 
-- only `:=` definitions may carry a tail - `FOO = 5, size: 2` is an error, and the positional `label:` form takes no tail (write `name := *, size: n` when you need one);
-- `size` is the only recognized key, so adding keys later is additive;
-- a key may be given only once.
+- **`size:`** - the object's extent in bytes: an integer, or `.null` for "unknown". A positional `name:` label is sized automatically by the bytes from it to the next user-visible label, `.org`, segment switch, or end of module (so `end:` markers get size 0); `:=` and `.address()` default to 1. Read it with `.sizeof(x)`.
+- **`addrsize:`** - the encoding width, `1` (zeropage), `2` (absolute), `3` (far, reserved), or `.null` (default: resolve by range). A marked address forces its encoding: `.zeropage(x)`/`.absolute(x)` are sugar for `.address(x, addrsize: 1|2)`, and `lda .absolute(zp_thing)` emits the 3-byte form. Read it with `.addrsize(x)`; `.is_zeropage(x)`/`.is_absolute(x)` answer the mark.
+- **`addrspace:`** - the [address space](#address-spaces), an integer ID; `0` (default) is the conventional space, `.null` means unknown. Read it with `.addrspace(x)`.
 
-The value expression is _not_ evaluated, so nothing about it is checked - not its type, not its sign, not whether the names in it exist.
+Wrapping an existing address in `.address(x, ...)` copies it with the given attributes overridden.
+
+**Arithmetic.** Construction asserts the unsigned range (`.zeropage($100)` is an error); `+`/`-` with an integer move the place and _wrap_ within its space (`.zeropage($FF) + 1` is `$00`; the 64K bus wraps too), keeping the mark and the space but dropping the size (an interior pointer's extent is unknown - re-wrap to re-attribute). `addr - addr` is a distance (a signed integer); `addr + addr` is an error. `<addr`/`>addr` extract bytes _as integers_ (a byte of an address is not a place). Every other operator is an error on an address - lower deliberately with `.integer(addr)`, and re-raise with `.address(...)`. Comparisons work address-to-address and integer-to-integer; a mixed comparison is an error unless the integer side is an all-literal expression, which is untyped and adopts (`.if * > $7FFF` and `.assert CIOV = $E456` read as they look). `=` compares places (space and base), ignoring size and mark. Predicates: `.is_address(x)`, `.is_integer(x)`.
+
+**Operands and data.** A memory operand wants an address (or a literal); an immediate wants an integer (or a literal). `.byte`/`.word` take integers only, widening and asserting, never truncating; addresses go through the address emitters - `.addr` (2 bytes), `.zpaddr` (1 byte, asserts zeropage), and `.rtsaddr` (`addr - 1`, for RTS-dispatch tables). Data statements take no attribute tail.
+
+The rules for the tail itself: only `:=` definitions carry one (`FOO = 5, size: 2` is an error; the positional `label:` takes none - write `name := *, size: n`), the keys are `size`, `addrsize`, and `addrspace`, and a key may be given once.
+
+### Address spaces
+
+On a banked machine the same bus address is several places - `$4000` in XE bank 2 is not `$4000` in bank 3, and neither is `$4000` in shared RAM. `addrspace:` is a plain integer tag that tells them apart statically; encoding ignores it entirely (the CPU sees 16 bits), so forgetting it costs nothing but the checks. It is not the 65816's bank byte, which is part of the address proper.
+
+- Segments carry it: `.define_segment "BANK2", addrspace: 2` - labels defined in the segment take its space at render, and `*` inside it does too (which is what lets a macro compare `.addrspace(target)` with `.addrspace(*)`). Undeclared segments, `:=` definitions, and `.address()` default to space 0.
+- `=` compares (space, base): the same window offset in two banks is two places. A `.null` space is a wildcard - compatible with anything, like `size: .null`.
+- A distance or an ordering across two _differing known_ spaces is an error - `.integer()` lowers deliberately when bus positions are what you mean. `addr +- int` keeps the space.
+- **Branches and jumps are space-blind**: their displacement is bus arithmetic, and a bank-to-shared-RAM branch is the norm. The genuinely wrong case - a call into another bank's copy of your own window - needs window knowledge only a target library has, so the checking belongs to library macros: the standard `spasm/branch` family lowers for its range test on purpose, and an Atari banking module (ID vocabulary, window lookup, checked far-call macros) is planned.
 
 ## The multipass model
 
@@ -588,25 +606,25 @@ If the pass cap is hit without convergence (rare - it requires pathological layo
 
 ## Directive reference
 
-| Directive                                        | Section                                                   |
-| ------------------------------------------------ | --------------------------------------------------------- |
-| `.byte values...`                                | [Data and fill directives](#data-and-fill-directives)     |
-| `.word values...`                                | [Data and fill directives](#data-and-fill-directives)     |
-| `.res count`                                     | [Data and fill directives](#data-and-fill-directives)     |
-| `.org address`                                   | [Segments and output layout](#segments-and-output-layout) |
-| `.segment "NAME"`                                | [Segments and output layout](#segments-and-output-layout) |
-| `.define_segment "NAME"`                         | [Segments and output layout](#segments-and-output-layout) |
-| `.code` `.rodata` `.data` `.bss` `.zeropage`     | [Segments and output layout](#segments-and-output-layout) |
-| `.emit "NAME"`                                   | [Segments and output layout](#segments-and-output-layout) |
-| `.emplace "NAME"`                                | [Segments and output layout](#segments-and-output-layout) |
-| `.discard "NAME"`                                | [Segments and output layout](#segments-and-output-layout) |
-| `.if cond` / `.elseif cond` / `.else` / `.endif` | [Conditional assembly](#conditional-assembly)             |
-| `.error message`                                 | [Conditional assembly](#conditional-assembly)             |
-| `.import "spec"` / `name = .import "spec"`       | [Modules](#modules)                                       |
-| `.export ...`                                    | [Modules](#modules)                                       |
-| `.macro name params` ... `.endmacro`             | [Macros](#macros)                                         |
-| `.out` (parameter marker)                        | [Macros](#macros)                                         |
-| `name := expr, size: n` (tail, inert)            | [Symbol attributes](#symbol-attributes)                   |
+| Directive                                          | Section                                                   |
+| -------------------------------------------------- | --------------------------------------------------------- |
+| `.byte values...`                                  | [Data and fill directives](#data-and-fill-directives)     |
+| `.word values...`                                  | [Data and fill directives](#data-and-fill-directives)     |
+| `.res count`                                       | [Data and fill directives](#data-and-fill-directives)     |
+| `.org address`                                     | [Segments and output layout](#segments-and-output-layout) |
+| `.segment "NAME"`                                  | [Segments and output layout](#segments-and-output-layout) |
+| `.define_segment "NAME"[, addrspace: id]`          | [Segments and output layout](#segments-and-output-layout) |
+| `.code` `.rodata` `.data` `.bss` `.zeropage`       | [Segments and output layout](#segments-and-output-layout) |
+| `.emit "NAME"`                                     | [Segments and output layout](#segments-and-output-layout) |
+| `.emplace "NAME"`                                  | [Segments and output layout](#segments-and-output-layout) |
+| `.discard "NAME"`                                  | [Segments and output layout](#segments-and-output-layout) |
+| `.if cond` / `.elseif cond` / `.else` / `.endif`   | [Conditional assembly](#conditional-assembly)             |
+| `.error message`                                   | [Conditional assembly](#conditional-assembly)             |
+| `.import "spec"` / `name = .import "spec"`         | [Modules](#modules)                                       |
+| `.export ...`                                      | [Modules](#modules)                                       |
+| `.macro name params` ... `.endmacro`               | [Macros](#macros)                                         |
+| `.out` (parameter marker)                          | [Macros](#macros)                                         |
+| `name := expr, size: n, addrsize: n, addrspace: n` | [Integers and addresses](#integers-and-addresses)         |
 
 ## Not yet implemented
 
@@ -615,8 +633,7 @@ Spasm's syntax is still evolving. Notable planned constructs that do **not** exi
 - The static `#if` family: conditionals decided once, before layout, that may alter program structure (gate imports, exports, and macro definitions - everything the iterative `.if` deliberately cannot).
 - Backtick-quoted symbol names (for names that collide with `a`/`x`/`y` or aren't valid identifiers).
 - Operand size assertions (`lda .word addr` to force absolute).
-- Segment attributes on `.define_segment` (`kind:`, `executable:`) and relocation (`.reloc`, `.startof`, `.endof`).
-- Symbol attribute semantics: the `size:` tail parses but is discarded, and there are no attribute-reading builtins.
+- Further segment attributes on `.define_segment` (`kind:`, `executable:`) and relocation (`.reloc`, `.startof`, `.endof`).
 - Keyword arguments and parameter defaults for macros, and operand introspection (`.mode()`, `.value()`).
 - Named/aliased import forms (`.import "m": a, b`) and inline `.namespace` blocks.
 - Target-specific string encodings (ATASCII, screen codes) - strings are UTF-8 passthrough for now.

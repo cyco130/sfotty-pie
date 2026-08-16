@@ -41,6 +41,9 @@ export interface EvalEnv {
 	): Value | undefined;
 	/** Value of `*` (the location counter), or `undefined` outside a section. */
 	locationCounter: bigint | undefined;
+	/** The address space `*` lives in - the current segment's `addrspace:`.
+	 * Absent = the conventional space 0. */
+	locationSpace?: bigint | null;
 	/**
 	 * Report a hard error (type mismatch, divide-by-zero, bad escape). `file`
 	 * overrides the module the span refers into - hygiene-stamped tokens point
@@ -159,14 +162,16 @@ export function evaluate(expr: Expression, env: EvalEnv): Value | undefined {
 		}
 		case "*":
 			// The location counter is a *place*: an unmarked, byte-sized
-			// address. (Internal callers thread `locationCounter` as a bigint;
-			// only the language-level `*` wraps it in the address type.)
+			// address in the current segment's space. (Internal callers thread
+			// `locationCounter` as a bigint; only the language-level `*` wraps
+			// it in the address type.)
 			if (env.locationCounter === undefined) return undefined;
 			return {
 				type: "address",
 				base: wrapBase(env.locationCounter, addressSpace(null)),
 				size: 1n,
 				addrsize: null,
+				addrspace: env.locationSpace === undefined ? 0n : env.locationSpace,
 			};
 		case "segment-expression": {
 			if (!env.currentSegment) {
@@ -548,6 +553,7 @@ function applyFunction(
 				? bindings.get(name)
 				: env.resolve(name, origin ?? fn.moduleId, refSpan),
 		locationCounter: env.locationCounter,
+		locationSpace: env.locationSpace,
 		report: env.report,
 		strict: env.strict,
 		depth,
@@ -769,12 +775,12 @@ function evaluateBuiltin(
 		};
 	}
 
-	// `.address(x, size:, addrsize:)` - the address constructor. On an
-	// integer it constructs fresh; on an address it copies-with-overrides.
-	// The attribute keyword table is deliberately open: `bank:` and `meta:`
-	// are reserved to join it.
+	// `.address(x, size:, addrsize:, addrspace:)` - the address constructor.
+	// On an integer it constructs fresh; on an address it copies-with-
+	// overrides. The attribute keyword table (`ADDRESS_ATTRIBUTES`) is
+	// deliberately open: `meta:` is reserved to join it.
 	if (name === "address") {
-		const named = new Map<string, Expression>();
+		const named = new Map<AddressAttributeKey, Expression>();
 		const positional: Expression[] = [];
 		let bad = false;
 		for (const [i, argExpr] of expr.args.entries()) {
@@ -794,10 +800,10 @@ function evaluateBuiltin(
 				continue;
 			}
 			const key = nameToken.text;
-			if (key !== "size" && key !== "addrsize") {
+			if (!isAddressAttributeKey(key)) {
 				env.report(
 					Codes.BuiltinKeywords,
-					`Unknown \`.address\` attribute "${key}" - "size" or "addrsize"`,
+					`Unknown \`.address\` attribute "${key}" - ${ADDRESS_ATTRIBUTE_LIST}`,
 					[nameToken.start, nameToken.end],
 					origin,
 				);
@@ -827,44 +833,11 @@ function evaluateBuiltin(
 		}
 		if (bad) return undefined;
 
-		let size: bigint | null | undefined;
-		const sizeExpr = named.get("size");
-		if (sizeExpr !== undefined) {
-			const value = evaluate(sizeExpr, env);
-			if (value === undefined) return undefined;
-			if (typeof value === "object" && value.type === "null") size = null;
-			else if (typeof value === "bigint" && value >= 0n) size = value;
-			else {
-				env.report(
-					Codes.AddressCtorType,
-					`\`size:\` takes a non-negative integer or \`.null\`, not ${typeof value === "bigint" ? "a negative integer" : aKind(value)}`,
-					getExpressionLocation(sizeExpr),
-					origin,
-				);
-				return undefined;
-			}
-		}
-		let addrsize: 1 | 2 | 3 | null | undefined;
-		const addrsizeExpr = named.get("addrsize");
-		if (addrsizeExpr !== undefined) {
-			const value = evaluate(addrsizeExpr, env);
-			if (value === undefined) return undefined;
-			if (typeof value === "object" && value.type === "null") addrsize = null;
-			else if (value === 1n || value === 2n || value === 3n) {
-				addrsize = Number(value) as 1 | 2 | 3;
-			} else {
-				env.report(
-					Codes.AddressCtorType,
-					"`addrsize:` is 1 (zeropage), 2 (absolute), 3 (far), or `.null`",
-					getExpressionLocation(addrsizeExpr),
-					origin,
-				);
-				return undefined;
-			}
-		}
+		const attributes = evaluateAddressAttributes(named, env, origin);
+		if (attributes === undefined) return undefined;
 		const base = evaluate(positional[0]!, env);
 		if (base === undefined) return undefined;
-		return constructAddress(base, size, addrsize, "`.address`", span, env);
+		return constructAddress(base, attributes, "`.address`", span, env);
 	}
 
 	// The higher-order trio, exercising first-class functions: `.map(list,
@@ -1232,9 +1205,9 @@ function evaluateBuiltin(
 			return isAddressValue(value) && value.addrsize === 2 ? 1n : 0n;
 		// `.zeropage(x)`/`.absolute(x)`: sugar for `.address(x, addrsize: N)`.
 		case "zeropage":
-			return constructAddress(value, undefined, 1, "`.zeropage`", span, env);
+			return constructAddress(value, { addrsize: 1 }, "`.zeropage`", span, env);
 		case "absolute":
-			return constructAddress(value, undefined, 2, "`.absolute`", span, env);
+			return constructAddress(value, { addrsize: 2 }, "`.absolute`", span, env);
 		// `.integer(addr)` deliberately lowers a place to its measure;
 		// idempotent on integers so generic code can normalize.
 		case "integer":
@@ -1263,6 +1236,15 @@ function evaluateBuiltin(
 			env.report(
 				Codes.AddrsizeType,
 				`\`.addrsize\` takes an address, not ${aKind(value)}`,
+				getExpressionLocation(expr.args[0]!),
+				origin,
+			);
+			return undefined;
+		case "addrspace":
+			if (isAddressValue(value)) return value.addrspace ?? NULL;
+			env.report(
+				Codes.AddrspaceType,
+				`\`.addrspace\` takes an address, not ${aKind(value)}`,
 				getExpressionLocation(expr.args[0]!),
 				origin,
 			);
@@ -1536,6 +1518,29 @@ function addressSpace(addrsize: 1 | 2 | 3 | null): bigint {
 	return addrsize === null ? 0x10000n : 1n << (8n * BigInt(addrsize));
 }
 
+/** Whether two addresses may be compared/measured against each other: same
+ * address space, or either unknown (`.null` is the wildcard). */
+function sameSpace(a: AddressValue, b: AddressValue): boolean {
+	return (
+		a.addrspace === null || b.addrspace === null || a.addrspace === b.addrspace
+	);
+}
+
+function reportCrossSpace(
+	verb: string,
+	l: AddressValue,
+	r: AddressValue,
+	expr: InfixExpression,
+	env: EvalEnv,
+): void {
+	env.report(
+		Codes.AddressSpaceMismatch,
+		`Cannot ${verb} addresses in different address spaces (${l.addrspace} and ${r.addrspace}) - \`.integer()\` lowers deliberately`,
+		getExpressionLocation(expr),
+		getExpressionOrigin(expr),
+	);
+}
+
 // `+`/`-` wrap within the address's space - hardware-true (zeropage-indexed
 // addressing wraps in page zero; the bus wraps at 64K), and it means address
 // arithmetic can never go negative or out of range.
@@ -1561,14 +1566,98 @@ function compareOrder(
 }
 
 /**
+ * The address attribute keywords, shared by the `.address()` constructor,
+ * the `:=` attribute tail, and `.define_segment` (which takes `addrspace`
+ * only). Table-driven so reserved keys (`meta:`) slot in.
+ */
+export const ADDRESS_ATTRIBUTES = ["size", "addrsize", "addrspace"] as const;
+export type AddressAttributeKey = (typeof ADDRESS_ATTRIBUTES)[number];
+/** The keyword list as a diagnostic tail: `"size", "addrsize", or ...`. */
+export const ADDRESS_ATTRIBUTE_LIST = ADDRESS_ATTRIBUTES.map(
+	(k, i, all) => (i === all.length - 1 ? "or " : "") + `"${k}"`,
+).join(", ");
+
+export function isAddressAttributeKey(key: string): key is AddressAttributeKey {
+	return (ADDRESS_ATTRIBUTES as readonly string[]).includes(key);
+}
+
+/** Evaluated address attributes; a missing key means "not given" (the
+ * constructor defaults or inherits it). */
+export interface AddressAttributes {
+	size?: bigint | null;
+	addrsize?: 1 | 2 | 3 | null;
+	addrspace?: bigint | null;
+}
+
+/**
+ * Evaluate a set of address attribute expressions (keys already validated).
+ * Returns `undefined` when any is unresolved (settles later) or wrong-typed
+ * (reported) - either way the address can't be built this pass.
+ */
+export function evaluateAddressAttributes(
+	given: ReadonlyMap<AddressAttributeKey, Expression>,
+	env: EvalEnv,
+	origin?: string,
+): AddressAttributes | undefined {
+	const result: AddressAttributes = {};
+	for (const [key, expr] of given) {
+		const value = evaluate(expr, env);
+		if (value === undefined) return undefined;
+		const isNull = typeof value === "object" && value.type === "null";
+		switch (key) {
+			case "size":
+				if (isNull) result.size = null;
+				else if (typeof value === "bigint" && value >= 0n) result.size = value;
+				else {
+					env.report(
+						Codes.AddressCtorType,
+						`\`size:\` takes a non-negative integer or \`.null\`, not ${typeof value === "bigint" ? "a negative integer" : aKind(value)}`,
+						getExpressionLocation(expr),
+						origin,
+					);
+					return undefined;
+				}
+				break;
+			case "addrsize":
+				if (isNull) result.addrsize = null;
+				else if (value === 1n || value === 2n || value === 3n) {
+					result.addrsize = Number(value) as 1 | 2 | 3;
+				} else {
+					env.report(
+						Codes.AddressCtorType,
+						"`addrsize:` is 1 (zeropage), 2 (absolute), 3 (far), or `.null`",
+						getExpressionLocation(expr),
+						origin,
+					);
+					return undefined;
+				}
+				break;
+			case "addrspace":
+				if (isNull) result.addrspace = null;
+				else if (typeof value === "bigint") result.addrspace = value;
+				else {
+					env.report(
+						Codes.AddressCtorType,
+						`\`addrspace:\` takes an integer ID or \`.null\`, not ${aKind(value)}`,
+						getExpressionLocation(expr),
+						origin,
+					);
+					return undefined;
+				}
+				break;
+		}
+	}
+	return result;
+}
+
+/**
  * Build an address from an integer (fresh: size defaults to 1, addrsize to
- * unmarked) or another address (copy-with-overrides). Construction *asserts*
- * the unsigned range - only arithmetic wraps.
+ * unmarked, addrspace to 0) or another address (copy-with-overrides).
+ * Construction *asserts* the unsigned range - only arithmetic wraps.
  */
 export function constructAddress(
 	value: Value,
-	size: bigint | null | undefined,
-	addrsize: 1 | 2 | 3 | null | undefined,
+	attributes: AddressAttributes,
 	display: string,
 	span: readonly [number, number],
 	env: EvalEnv,
@@ -1577,12 +1666,14 @@ export function constructAddress(
 	let base: bigint;
 	let finalSize: bigint | null = 1n;
 	let finalAddrsize: 1 | 2 | 3 | null = null;
+	let finalAddrspace: bigint | null = 0n;
 	if (typeof value === "bigint") {
 		base = value;
 	} else if (isAddressValue(value)) {
 		base = value.base;
 		finalSize = value.size;
 		finalAddrsize = value.addrsize;
+		finalAddrspace = value.addrspace;
 	} else {
 		env.report(
 			Codes.AddressCtorType,
@@ -1592,8 +1683,11 @@ export function constructAddress(
 		);
 		return undefined;
 	}
-	if (size !== undefined) finalSize = size;
-	if (addrsize !== undefined) finalAddrsize = addrsize;
+	if (attributes.size !== undefined) finalSize = attributes.size;
+	if (attributes.addrsize !== undefined) finalAddrsize = attributes.addrsize;
+	if (attributes.addrspace !== undefined) {
+		finalAddrspace = attributes.addrspace;
+	}
 	const space = addressSpace(finalAddrsize);
 	if (base < 0n || base >= space) {
 		const range =
@@ -1610,7 +1704,13 @@ export function constructAddress(
 		);
 		return undefined;
 	}
-	return { type: "address", base, size: finalSize, addrsize: finalAddrsize };
+	return {
+		type: "address",
+		base,
+		size: finalSize,
+		addrsize: finalAddrsize,
+		addrspace: finalAddrspace,
+	};
 }
 
 /**
@@ -1769,15 +1869,18 @@ function infix(expr: InfixExpression, env: EvalEnv): Value | undefined {
 		const lv = evaluate(expr.left, env);
 		const rv = evaluate(expr.right, env);
 		if (lv === undefined || rv === undefined) return undefined;
-		// Two addresses are the same place if their bases agree - attributes
-		// are metadata, and `.if * = start` must not care how `start` was
-		// sized. (The fixpoint's `isEqual` stays fully structural.) An
-		// all-literal side is untyped and adopts, so `.assert CIOV = $E456`
-		// asks the question it looks like it asks; a *symbolic* integer
-		// stays a different kind and compares unequal, like any other
-		// cross-kind equality.
+		// Two addresses are the same place if their (space, base) agree - the
+		// same window offset in different banks is a different place, an
+		// unknown (`.null`) space is compatible with any; size/addrsize are
+		// metadata, and `.if * = start` must not care how `start` was sized.
+		// (The fixpoint's `isEqual` stays fully structural.) An all-literal
+		// side is untyped and adopts, so `.assert CIOV = $E456` asks the
+		// question it looks like it asks; a *symbolic* integer stays a
+		// different kind and compares unequal, like any other cross-kind
+		// equality.
 		if (isAddressValue(lv) && isAddressValue(rv)) {
-			return (op === "=") === (lv.base === rv.base) ? 1n : 0n;
+			const same = lv.base === rv.base && sameSpace(lv, rv);
+			return (op === "=") === same ? 1n : 0n;
 		}
 		if (
 			isAddressValue(lv) &&
@@ -1846,11 +1949,13 @@ function infix(expr: InfixExpression, env: EvalEnv): Value | undefined {
 			if (offset === undefined) return undefined;
 			// Wraps within the address's space; the interior pointer's extent
 			// is unknown, so `size` drops to null - re-wrap to re-attribute.
+			// The mark and the address space ride along (both encode intent).
 			return {
 				type: "address",
 				base: wrapBase(addr.base + offset, addressSpace(addr.addrsize)),
 				size: null,
 				addrsize: addr.addrsize,
+				addrspace: addr.addrspace,
 			};
 		}
 		const lNum = asNumber(lv, expr.left, env);
@@ -1865,9 +1970,14 @@ function infix(expr: InfixExpression, env: EvalEnv): Value | undefined {
 
 	if (isAddressValue(lv) || isAddressValue(rv)) {
 		if (op === "-") {
-			// `addr - addr` is a distance (signed integer); `addr - int`
-			// moves the place, wrapping in its space.
+			// `addr - addr` is a distance (signed integer) - meaningful only
+			// within one address space; `addr - int` moves the place,
+			// wrapping in its space.
 			if (isAddressValue(lv) && isAddressValue(rv)) {
+				if (!sameSpace(lv, rv)) {
+					reportCrossSpace("take the distance between", lv, rv, expr, env);
+					return undefined;
+				}
 				return lv.base - rv.base;
 			}
 			if (isAddressValue(lv)) {
@@ -1878,6 +1988,7 @@ function infix(expr: InfixExpression, env: EvalEnv): Value | undefined {
 					base: wrapBase(lv.base - offset, addressSpace(lv.addrsize)),
 					size: null,
 					addrsize: lv.addrsize,
+					addrspace: lv.addrspace,
 				};
 			}
 			// An all-literal left side is untyped and adopts address-ness:
@@ -1894,10 +2005,15 @@ function infix(expr: InfixExpression, env: EvalEnv): Value | undefined {
 			return undefined;
 		}
 		if (op === "<" || op === ">" || op === "<=" || op === ">=") {
-			// Addresses order among themselves; a mixed comparison is a type
-			// error unless the other side is an all-literal expression, which
-			// is untyped and adopts address-ness (`.if * > $7FFF`).
+			// Addresses order among themselves (within one address space); a
+			// mixed comparison is a type error unless the other side is an
+			// all-literal expression, which is untyped and adopts address-ness
+			// (`.if * > $7FFF`).
 			if (isAddressValue(lv) && isAddressValue(rv)) {
+				if (!sameSpace(lv, rv)) {
+					reportCrossSpace("order", lv, rv, expr, env);
+					return undefined;
+				}
 				return compareOrder(op, lv.base, rv.base);
 			}
 			const addr = isAddressValue(lv) ? lv : (rv as AddressValue);

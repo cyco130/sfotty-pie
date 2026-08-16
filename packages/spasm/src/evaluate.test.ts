@@ -89,6 +89,7 @@ describe("symbols and location counter", () => {
 			base: 0x0402n,
 			size: null,
 			addrsize: null,
+			addrspace: 0n,
 		});
 		expect(val(".integer(*)", { pc: 0x0400n })).toBe(0x0400n);
 	});
@@ -250,6 +251,7 @@ describe("addresses", () => {
 			base: 0x600n,
 			size: 1n,
 			addrsize: null,
+			addrspace: 0n,
 		});
 	});
 
@@ -259,6 +261,7 @@ describe("addresses", () => {
 			base: 0x600n,
 			size: 16n,
 			addrsize: 2,
+			addrspace: 0n,
 		});
 		expect(addr(".address($E456, size: .null)").size).toBe(null);
 	});
@@ -270,6 +273,7 @@ describe("addresses", () => {
 			base: 0x10n,
 			size: 4n,
 			addrsize: 1,
+			addrspace: 0n,
 		});
 		expect(addr(".address(.zeropage($10), addrsize: .null)").addrsize).toBe(
 			null,
@@ -341,6 +345,7 @@ describe("addresses", () => {
 			base: 0x604n,
 			size: null,
 			addrsize: null,
+			addrspace: 0n,
 		});
 		expect(addr("4 + .absolute($0600)").addrsize).toBe(2);
 		expect(addr(".address($0604) - 4").base).toBe(0x600n);
@@ -418,5 +423,86 @@ describe("addresses", () => {
 		expect(evalSrc('"a" + .address(1)').reports[0]).toContain(
 			"Cannot add a string and an address",
 		);
+	});
+});
+
+describe("address spaces", () => {
+	const addr = (src: string, opts?: Opts) =>
+		val(src, opts) as import("./value.ts").AddressValue;
+
+	test("addrspace: defaults to 0, constructs, and copies-with-overrides", () => {
+		expect(addr(".address($4000)").addrspace).toBe(0n);
+		expect(addr(".address($4000, addrspace: 2)").addrspace).toBe(2n);
+		expect(addr(".address($4000, addrspace: .null)").addrspace).toBe(null);
+		// Re-wrapping keeps the space unless overridden.
+		expect(
+			addr(".address(.address($4000, addrspace: 2), size: 4)").addrspace,
+		).toBe(2n);
+		expect(
+			addr(".address(.address($4000, addrspace: 2), addrspace: 3)").addrspace,
+		).toBe(3n);
+		expect(addr(".zeropage(.address($10, addrspace: 2))").addrspace).toBe(2n);
+	});
+
+	test("addrspace: takes an integer ID or .null", () => {
+		expect(evalSrc('.address(1, addrspace: "x")').reports[0]).toContain(
+			"`addrspace:` takes an integer ID or `.null`, not a string",
+		);
+		expect(evalSrc(".address(1, bank: 0)").reports[0]).toContain(
+			'Unknown `.address` attribute "bank" - "size", "addrsize", or "addrspace"',
+		);
+	});
+
+	test(".addrspace getter", () => {
+		expect(val(".addrspace(.address(0))")).toBe(0n);
+		expect(val(".addrspace(.address(0, addrspace: 7))")).toBe(7n);
+		expect(val(".addrspace(.address(0, addrspace: .null)) = .null")).toBe(1n);
+		expect(evalSrc(".addrspace(5)").reports[0]).toContain(
+			"`.addrspace` takes an address",
+		);
+	});
+
+	test("equality compares (space, base); .null is the wildcard", () => {
+		const A = ".address($4000, addrspace: 1)";
+		const B = ".address($4000, addrspace: 2)";
+		const N = ".address($4000, addrspace: .null)";
+		expect(val(`${A} = ${B}`)).toBe(0n);
+		expect(val(`${A} != ${B}`)).toBe(1n);
+		expect(val(`${A} = ${A}`)).toBe(1n);
+		expect(val(`${A} = ${N}`)).toBe(1n);
+		expect(val(`${N} = ${B}`)).toBe(1n);
+		// A literal side is untyped and adopts - it has no space to disagree.
+		expect(val(`${B} = $4000`)).toBe(1n);
+	});
+
+	test("+/- an integer preserves the space", () => {
+		expect(addr(".address($4000, addrspace: 2) + 4").addrspace).toBe(2n);
+		expect(addr("4 + .address($4000, addrspace: 2)").addrspace).toBe(2n);
+		expect(addr(".address($4000, addrspace: 2) - 4").addrspace).toBe(2n);
+	});
+
+	test("distance and ordering across differing known spaces error", () => {
+		const A = ".address($4000, addrspace: 1)";
+		const B = ".address($4100, addrspace: 2)";
+		const N = ".address($4100, addrspace: .null)";
+		expect(evalSrc(`${B} - ${A}`).reports).toEqual([
+			"Cannot take the distance between addresses in different address spaces (2 and 1) - `.integer()` lowers deliberately",
+		]);
+		expect(evalSrc(`${A} < ${B}`).reports).toEqual([
+			"Cannot order addresses in different address spaces (1 and 2) - `.integer()` lowers deliberately",
+		]);
+		// Same space, or a wildcard side, measures normally; lowering escapes.
+		expect(val(`${B} - .address($4000, addrspace: 2)`)).toBe(0x100n);
+		expect(val(`${N} - ${A}`)).toBe(0x100n);
+		expect(val(`${A} < ${N}`)).toBe(1n);
+		expect(val(`.integer(${B}) - .integer(${A})`)).toBe(0x100n);
+		// Literals adopt (no space of their own).
+		expect(val(`$4200 - ${B}`)).toBe(0x100n);
+		expect(val(`${A} < $5000`)).toBe(1n);
+	});
+
+	test("< and > lower regardless of space", () => {
+		expect(val("<.address($1234, addrspace: 5)")).toBe(0x34n);
+		expect(val(">.address($1234, addrspace: 5)")).toBe(0x12n);
 	});
 });

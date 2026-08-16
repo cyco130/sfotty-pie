@@ -53,9 +53,8 @@ export interface ListValue {
  * construction asserts the range and `+`/`-` wrap within it (hardware-true:
  * zeropage-indexed addressing wraps in page zero, the bus wraps at 64K).
  * `<`/`>` extract bytes as integers; other arithmetic must lower explicitly
- * with `.integer()`. The attribute set is deliberately open - `bank:`
- * (banking-window regions) and `meta:` (user-defined) are reserved to join
- * `size`/`addrsize` later.
+ * with `.integer()`. The attribute set is deliberately open - `meta:`
+ * (user-defined) is reserved to join `size`/`addrsize`/`addrspace` later.
  */
 export interface AddressValue {
 	type: "address";
@@ -68,6 +67,13 @@ export interface AddressValue {
 	/** Encoding width (1 zeropage, 2 absolute, 3 far); null = unmarked,
 	 * resolve by range (by region, once regions land). */
 	addrsize: 1 | 2 | 3 | null;
+	/** Address space: an integer ID telling apart same-base places behind a
+	 * banking window (encoding ignores it - the CPU sees the base; it is a
+	 * static-reasoning tag). 0 = the conventional space; null = unknown, a
+	 * wildcard compatible with any space (like `size: .null`). Not "bank":
+	 * the 65816's bank byte is part of `base`. Segments carry the tag and
+	 * their labels (and `*`) inherit it. */
+	addrspace: bigint | null;
 }
 
 /**
@@ -154,9 +160,14 @@ export function isEqual(a: Value | undefined, b: Value | undefined): boolean {
 	if (a.type === "null" && b.type === "null") return true;
 	// Full structural equality - the fixpoint's question is "would the next
 	// pass see the same thing?", attributes included. The `=` *operator*
-	// compares bases only (same place); that lives in the evaluator.
+	// compares (space, base) only (same place); that lives in the evaluator.
 	if (a.type === "address" && b.type === "address") {
-		return a.base === b.base && a.size === b.size && a.addrsize === b.addrsize;
+		return (
+			a.base === b.base &&
+			a.size === b.size &&
+			a.addrsize === b.addrsize &&
+			a.addrspace === b.addrspace
+		);
 	}
 	if (a.type === "list" && b.type === "list") {
 		if (a.entries.length !== b.entries.length) return false;

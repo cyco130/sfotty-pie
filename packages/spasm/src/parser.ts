@@ -230,10 +230,12 @@ class Parser {
 
 			case "define_segment": {
 				this.#consume();
+				const nameToken = this.#expect("string");
 				return {
 					type: "define-segment",
 					defineSegmentToken: token,
-					nameToken: this.#expect("string"),
+					nameToken,
+					attributes: this.#attributeTail(),
 				};
 			}
 
@@ -1134,6 +1136,7 @@ class Parser {
 			case "integer":
 			case "sizeof":
 			case "addrsize":
+			case "addrspace":
 			case "is_dictionary":
 			case "is_function":
 			case "is_operand":
@@ -1455,6 +1458,18 @@ class Parser {
 		params: FunctionParam[] | null,
 	): Assignment {
 		const expression = this.#expression(1);
+		return {
+			type: "assignment",
+			identifier,
+			operatorToken,
+			expression,
+			attributes: this.#attributeTail(),
+			params,
+		};
+	}
+
+	// An attribute tail: `, key: value, ...` after a statement's main operand.
+	#attributeTail(): Attribute[] {
 		const attributes: Attribute[] = [];
 		while (this.#token.type === ",") {
 			this.#consume();
@@ -1462,14 +1477,7 @@ class Parser {
 			const colonToken = this.#expect(":");
 			attributes.push({ key, colonToken, value: this.#expression(1) });
 		}
-		return {
-			type: "assignment",
-			identifier,
-			operatorToken,
-			expression,
-			attributes,
-			params,
-		};
+		return attributes;
 	}
 
 	// Call the lexer, skipping whitespace tokens
@@ -2093,10 +2101,9 @@ export interface DbgChannelExpression {
 }
 
 /**
- * One `key: value` in a definition's attribute tail (`X := $0300, size: 2`).
- * The tail is parsed and its keys are checked, but the value is currently
- * discarded and never evaluated - attribute semantics wait on the
- * address-vs-number value split (see design.md, "What's deferred").
+ * One `key: value` in an attribute tail - a `:=` definition's
+ * (`X := $0300, size: 2`, the address constructor's keywords) or a
+ * `.define_segment`'s (`.define_segment "BANK2", addrspace: 2`).
  */
 export interface Attribute {
 	key: Token<"identifier">;
@@ -2246,6 +2253,8 @@ export interface DefineSegment {
 	type: "define-segment";
 	defineSegmentToken: Token<"define_segment">;
 	nameToken: Token<"string">;
+	/** Segment attributes (`addrspace:`), inherited by its labels and `*`. */
+	attributes: Attribute[];
 }
 
 export interface Segment {
@@ -2303,6 +2312,7 @@ export const BUILTIN_NAMES = [
 	"integer",
 	"sizeof",
 	"addrsize",
+	"addrspace",
 	"is_dictionary",
 	"is_function",
 	"is_operand",

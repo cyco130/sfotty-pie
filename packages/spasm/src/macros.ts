@@ -1011,6 +1011,11 @@ function recordParamUses(
 				case "res":
 					walkExpr(content.count);
 					break;
+				case "define-segment":
+					for (const attribute of content.attributes) {
+						walkExpr(attribute.value);
+					}
+					break;
 				case "assignment": {
 					visitIf(content.identifier);
 					const shadowed = content.params
@@ -1351,9 +1356,7 @@ function substituteContent(
 				report,
 				shadowed,
 			);
-			// Attribute values are currently discarded unevaluated, but keep
-			// substituting into them so the tail stays a correctly-bound AST for
-			// when attribute semantics return.
+			// The attribute tail's values are expressions like any other.
 			content.attributes = content.attributes.map((attribute) => ({
 				...attribute,
 				value: substituteExpr(attribute.value, subst, origin, report),
@@ -1390,9 +1393,19 @@ function substituteContent(
 				}
 			}
 			break;
+		case "define-segment":
+			// The attribute tail substitutes like a definition's; the tokens
+			// stamp so segment diagnostics attribute to the macro's file.
+			content.attributes = content.attributes.map((attribute) => ({
+				...attribute,
+				value: substituteExpr(attribute.value, subst, origin, report),
+			}));
+			content.defineSegmentToken.origin =
+				content.defineSegmentToken.origin ?? origin;
+			content.nameToken.origin = content.nameToken.origin ?? origin;
+			break;
 		case "emit":
 		case "emplace":
-		case "define-segment":
 		case "discard": {
 			// No expressions to substitute - but the tokens stamp, so
 			// segment diagnostics (unknown/never-placed/discarded) reported
@@ -1402,9 +1415,7 @@ function substituteContent(
 					? content.emitToken
 					: content.type === "emplace"
 						? content.emplaceToken
-						: content.type === "define-segment"
-							? content.defineSegmentToken
-							: content.discardToken;
+						: content.discardToken;
 			keyword.origin = keyword.origin ?? origin;
 			content.nameToken.origin = content.nameToken.origin ?? origin;
 			break;
@@ -1807,6 +1818,15 @@ function definedNames(statements: readonly Statement[]): Set<string> {
 		if (content?.type === "import" && content.binding) {
 			names.add(content.binding.text);
 		}
+		// A named scope is a dict-valued symbol - `Cfg::window(...)` in an
+		// unexpanded body roots at `Banks`.
+		const scope =
+			content?.type === "scope-block"
+				? content
+				: content?.type === "export" && content.content?.type === "scope-block"
+					? content.content
+					: undefined;
+		if (scope?.nameToken) names.add(scope.nameToken.text);
 	}
 	return names;
 }
@@ -2134,6 +2154,11 @@ function visitContentExpressions(
 			break;
 		case "res":
 			visitExpression(content.count, visit);
+			break;
+		case "define-segment":
+			for (const attribute of content.attributes) {
+				visitExpression(attribute.value, visit);
+			}
 			break;
 		case "assignment":
 			visitExpression(content.expression, visit);

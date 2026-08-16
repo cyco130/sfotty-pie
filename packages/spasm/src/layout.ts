@@ -63,6 +63,13 @@ export type Item =
 export class Segment {
 	readonly name: string;
 	readonly items: Item[] = [];
+	/**
+	 * The segment's address space (`.define_segment "X", addrspace: N`):
+	 * its labels and `*` inherit it. `undefined` = not declared this pass
+	 * (defaults to the conventional space 0, or the previous pass's value
+	 * while a declaration later in the text is still to be reached).
+	 */
+	addrspace: bigint | null | undefined;
 	constructor(name: string) {
 		this.name = name;
 	}
@@ -85,6 +92,8 @@ export type EvaluateAt = (
 	expression: Expression,
 	moduleId: string,
 	location: bigint,
+	/** The rendering segment's address space (what `*` carries). */
+	addrspace: bigint | null,
 	trail?: readonly ExpansionSite[],
 ) => Value | undefined;
 
@@ -173,6 +182,8 @@ export function render(
 		let lc = baseLC;
 		let resIndex = 0;
 		const bytes: number[] = [];
+		// Collect is complete by render time, so a declared space is final.
+		const addrspace = segment.addrspace === undefined ? 0n : segment.addrspace;
 		// Labels define at the end of the walk so each can carry its
 		// *auto-run size*: the bytes from the label to the next boundary - a
 		// user-visible label (hygiene renames, marked by "@", don't cut a
@@ -228,6 +239,7 @@ export function render(
 						item.expression,
 						item.moduleId,
 						lc,
+						addrspace,
 						item.trail,
 					);
 					let count = 0n; // unresolved this pass -> 0; later passes settle it
@@ -339,6 +351,7 @@ export function render(
 					base: ((labelLc % 0x10000n) + 0x10000n) % 0x10000n,
 					size,
 					addrsize: null,
+					addrspace, // labels take their segment's space
 				},
 				item.symbolKind,
 				item.span,

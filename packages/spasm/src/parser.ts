@@ -1069,12 +1069,17 @@ class Parser {
 				const expression = this.#expression(1);
 				const closingBracketToken = this.#expect(")");
 
-				return {
-					type: "grouped-expression",
-					openingBracketToken,
-					expression,
-					closingBracketToken,
-				};
+				// A group's postfix tails chain like an identifier's (`(d)::k`,
+				// `(l)[0]`) - minus application, which needs a name to apply.
+				return this.#postfixTails(
+					{
+						type: "grouped-expression",
+						openingBracketToken,
+						expression,
+						closingBracketToken,
+					},
+					false,
+				);
 			}
 
 			// `.segment()` - the current segment's name. The parens keep the
@@ -1137,6 +1142,7 @@ class Parser {
 			case "sizeof":
 			case "addrsize":
 			case "addrspace":
+			case "attributes":
 			case "is_dictionary":
 			case "is_function":
 			case "is_operand":
@@ -1183,14 +1189,19 @@ class Parser {
 					}
 				}
 				const closingBracketToken = this.#expect(")");
-				return {
-					type: "builtin-call",
-					nameToken: token,
-					openingBracketToken,
-					args,
-					argNames,
-					closingBracketToken,
-				};
+				// A builtin's result takes postfix tails too - `.attributes(x)::size`,
+				// `.entries(d)[0]`.
+				return this.#postfixTails(
+					{
+						type: "builtin-call",
+						nameToken: token,
+						openingBracketToken,
+						args,
+						argNames,
+						closingBracketToken,
+					},
+					false,
+				);
 			}
 
 			case "null": {
@@ -2313,6 +2324,7 @@ export const BUILTIN_NAMES = [
 	"sizeof",
 	"addrsize",
 	"addrspace",
+	"attributes",
 	"is_dictionary",
 	"is_function",
 	"is_operand",

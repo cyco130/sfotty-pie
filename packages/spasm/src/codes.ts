@@ -31,10 +31,9 @@ export const Codes = {
 	NegativeShift: "SP2010",
 	CharacterNotSingleByte: "SP2011",
 	ScopeResolutionOnValue: "SP2012",
-	// SP2013, SP2016, SP2019, SP2020 are burned: they belonged to `.attributes`,
-	// `.sizeof`, and the `size:` value checks, removed until attribute semantics
-	// are settled. The attribute tail still parses, so the codes for its shape
-	// checks (SP2014, SP2015, SP2021) stay live.
+	// SP2013, SP2016, SP2019, SP2020 are burned: they belonged to the first
+	// `.attributes`/`.sizeof`/`size:` checks, removed while attribute semantics
+	// were unsettled (the builtins returned under new codes, SP2063/SP2078).
 	UnknownAttributeKey: "SP2014",
 	OnlyLabelsHaveAttributes: "SP2015",
 	// SP2017 is burned: it rejected a dictionary literal outside the right-hand
@@ -98,6 +97,9 @@ export const Codes = {
 	AddrspaceType: "SP2075",
 	AddressSpaceMismatch: "SP2076",
 	SegmentAttributeConflict: "SP2077",
+	AttributesType: "SP2078",
+	ReadFromWriteOnly: "SP2079",
+	WriteToReadOnly: "SP2080",
 
 	// 3xxx - encoding, layout, and segments
 	UnknownMnemonic: "SP3001",

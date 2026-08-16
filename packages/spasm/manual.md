@@ -568,28 +568,35 @@ X = .address($0600, size: 128)    ; the same thing as `buf`, spelled out
 start:                            ; the address the assembler is at
 ```
 
-An address carries three attributes; `X := base, key: value, ...` is sugar for `X = .address(base, key: value, ...)`, and the tail takes exactly the constructor's keywords:
+An address carries five attributes; `X := base, key: value, ...` is sugar for `X = .address(base, key: value, ...)`, and the tail takes exactly the constructor's keywords:
 
 - **`size:`** - the object's extent in bytes: an integer, or `.null` for "unknown". A positional `name:` label is sized automatically by the bytes from it to the next user-visible label, `.org`, segment switch, or end of module (so `end:` markers get size 0); `:=` and `.address()` default to 1. Read it with `.sizeof(x)`.
 - **`addrsize:`** - the encoding width, `1` (zeropage), `2` (absolute), `3` (far, reserved), or `.null` (default: resolve by range). A marked address forces its encoding: `.zeropage(x)`/`.absolute(x)` are sugar for `.address(x, addrsize: 1|2)`, and `lda .absolute(zp_thing)` emits the 3-byte form. Read it with `.addrsize(x)`; `.is_zeropage(x)`/`.is_absolute(x)` answer the mark.
 - **`addrspace:`** - the [address space](#address-spaces), an integer ID; `0` (default) is the conventional space, `.null` means unknown. Read it with `.addrspace(x)`.
+- **`readable:`** / **`writable:`** - the [access flags](#access-flags), integers taken by truth (default `1`), or `.null` for unknown (treated as allowed).
 
-Wrapping an existing address in `.address(x, ...)` copies it with the given attributes overridden.
+Wrapping an existing address in `.address(x, ...)` copies it with the given attributes overridden. `.attributes(x)` returns all five as a dictionary (`.attributes(x)::writable`, `.null` where unknown) - the one introspection door that keeps growing; the three named getters above are the ca65-shaped conveniences.
 
 **Arithmetic.** Construction asserts the unsigned range (`.zeropage($100)` is an error); `+`/`-` with an integer move the place and _wrap_ within its space (`.zeropage($FF) + 1` is `$00`; the 64K bus wraps too), keeping the mark and the space but dropping the size (an interior pointer's extent is unknown - re-wrap to re-attribute). `addr - addr` is a distance (a signed integer); `addr + addr` is an error. `<addr`/`>addr` extract bytes _as integers_ (a byte of an address is not a place). Every other operator is an error on an address - lower deliberately with `.integer(addr)`, and re-raise with `.address(...)`. Comparisons work address-to-address and integer-to-integer; a mixed comparison is an error unless the integer side is an all-literal expression, which is untyped and adopts (`.if * > $7FFF` and `.assert CIOV = $E456` read as they look). `=` compares places (space and base), ignoring size and mark. Predicates: `.is_address(x)`, `.is_integer(x)`.
 
 **Operands and data.** A memory operand wants an address (or a literal); an immediate wants an integer (or a literal). `.byte`/`.word` take integers only, widening and asserting, never truncating; addresses go through the address emitters - `.addr` (2 bytes), `.zpaddr` (1 byte, asserts zeropage), and `.rtsaddr` (`addr - 1`, for RTS-dispatch tables). Data statements take no attribute tail.
 
-The rules for the tail itself: only `:=` definitions carry one (`FOO = 5, size: 2` is an error; the positional `label:` takes none - write `name := *, size: n`), the keys are `size`, `addrsize`, and `addrspace`, and a key may be given once.
+The rules for the tail itself: only `:=` definitions carry one (`FOO = 5, size: 2` is an error; the positional `label:` takes none - write `name := *, size: n`), the keys are the five above, and a key may be given once.
 
 ### Address spaces
 
 On a banked machine the same bus address is several places - `$4000` in XE bank 2 is not `$4000` in bank 3, and neither is `$4000` in shared RAM. `addrspace:` is a plain integer tag that tells them apart statically; encoding ignores it entirely (the CPU sees 16 bits), so forgetting it costs nothing but the checks. It is not the 65816's bank byte, which is part of the address proper.
 
-- Segments carry it: `.define_segment "BANK2", addrspace: 2` - labels defined in the segment take its space at render, and `*` inside it does too (which is what lets a macro compare `.addrspace(target)` with `.addrspace(*)`). Undeclared segments, `:=` definitions, and `.address()` default to space 0.
+- Segments carry it: `.define_segment "BANK2", addrspace: 2` - labels defined in the segment take its space at render, and `*` inside it does too (which is what lets a macro compare `.addrspace(target)` with `.addrspace(*)`). Undeclared segments, `:=` definitions, and `.address()` default to space 0. (`readable:`/`writable:` are inherited the same way; `size:`/`addrsize:` are per object and never segment attributes.)
 - `=` compares (space, base): the same window offset in two banks is two places. A `.null` space is a wildcard - compatible with anything, like `size: .null`.
 - A distance or an ordering across two _differing known_ spaces is an error - `.integer()` lowers deliberately when bus positions are what you mean. `addr +- int` keeps the space.
 - **Branches and jumps are space-blind**: their displacement is bus arithmetic, and a bank-to-shared-RAM branch is the norm. The genuinely wrong case - a call into another bank's copy of your own window - needs window knowledge only a target library has, so the checking belongs to library macros: the standard `spasm/branch` family lowers for its range test on purpose, and an Atari banking module (ID vocabulary, window lookup, checked far-call macros) is planned.
+
+### Access flags
+
+`readable: 0` marks a place that must not be read (a write-only hardware register); `writable: 0` marks one that must not be written (ROM, a read-only register). The flags live on the _name_, which is what makes them useful on machines where one bus address is two registers: `HPOSP0 := $D000, readable: 0` and `M0PF := $D000, writable: 0` are two names for one location, each saying what it is for, and `lda HPOSP0` is the typo it looks like. Segments carry them for regions (`.define_segment "CART", writable: 0`), their labels and `*` inherit, and `+`/`-` keep them (a place inside ROM is still ROM).
+
+The check runs on every instruction with a memory operand, against the resolved operand: loads, compares, `bit`, jumps and branches _read_; `sta`/`stx`/`sty` _write_; the read-modify-write group (`inc`/`dec`/`asl`/`lsr`/`rol`/`ror` on memory) does both - so `inc WSYNC` on a write-only register is reported, correctly, for the garbage read. Indexed forms are judged on their base; indirect forms on the pointer they name (the pointer is only ever read there - `sta (ptr),y` writes somewhere else). Immediates and the data directives (`.addr X`) are not accesses. The deliberate exception - the RAM-under-ROM probe that really does write to a ROM address - spells its intent: `sta .address(OSROM, writable: 1)`.
 
 ## The multipass model
 
@@ -606,25 +613,25 @@ If the pass cap is hit without convergence (rare - it requires pathological layo
 
 ## Directive reference
 
-| Directive                                          | Section                                                   |
-| -------------------------------------------------- | --------------------------------------------------------- |
-| `.byte values...`                                  | [Data and fill directives](#data-and-fill-directives)     |
-| `.word values...`                                  | [Data and fill directives](#data-and-fill-directives)     |
-| `.res count`                                       | [Data and fill directives](#data-and-fill-directives)     |
-| `.org address`                                     | [Segments and output layout](#segments-and-output-layout) |
-| `.segment "NAME"`                                  | [Segments and output layout](#segments-and-output-layout) |
-| `.define_segment "NAME"[, addrspace: id]`          | [Segments and output layout](#segments-and-output-layout) |
-| `.code` `.rodata` `.data` `.bss` `.zeropage`       | [Segments and output layout](#segments-and-output-layout) |
-| `.emit "NAME"`                                     | [Segments and output layout](#segments-and-output-layout) |
-| `.emplace "NAME"`                                  | [Segments and output layout](#segments-and-output-layout) |
-| `.discard "NAME"`                                  | [Segments and output layout](#segments-and-output-layout) |
-| `.if cond` / `.elseif cond` / `.else` / `.endif`   | [Conditional assembly](#conditional-assembly)             |
-| `.error message`                                   | [Conditional assembly](#conditional-assembly)             |
-| `.import "spec"` / `name = .import "spec"`         | [Modules](#modules)                                       |
-| `.export ...`                                      | [Modules](#modules)                                       |
-| `.macro name params` ... `.endmacro`               | [Macros](#macros)                                         |
-| `.out` (parameter marker)                          | [Macros](#macros)                                         |
-| `name := expr, size: n, addrsize: n, addrspace: n` | [Integers and addresses](#integers-and-addresses)         |
+| Directive                                                  | Section                                                   |
+| ---------------------------------------------------------- | --------------------------------------------------------- |
+| `.byte values...`                                          | [Data and fill directives](#data-and-fill-directives)     |
+| `.word values...`                                          | [Data and fill directives](#data-and-fill-directives)     |
+| `.res count`                                               | [Data and fill directives](#data-and-fill-directives)     |
+| `.org address`                                             | [Segments and output layout](#segments-and-output-layout) |
+| `.segment "NAME"`                                          | [Segments and output layout](#segments-and-output-layout) |
+| `.define_segment "NAME"[, addrspace: id]`                  | [Segments and output layout](#segments-and-output-layout) |
+| `.code` `.rodata` `.data` `.bss` `.zeropage`               | [Segments and output layout](#segments-and-output-layout) |
+| `.emit "NAME"`                                             | [Segments and output layout](#segments-and-output-layout) |
+| `.emplace "NAME"`                                          | [Segments and output layout](#segments-and-output-layout) |
+| `.discard "NAME"`                                          | [Segments and output layout](#segments-and-output-layout) |
+| `.if cond` / `.elseif cond` / `.else` / `.endif`           | [Conditional assembly](#conditional-assembly)             |
+| `.error message`                                           | [Conditional assembly](#conditional-assembly)             |
+| `.import "spec"` / `name = .import "spec"`                 | [Modules](#modules)                                       |
+| `.export ...`                                              | [Modules](#modules)                                       |
+| `.macro name params` ... `.endmacro`                       | [Macros](#macros)                                         |
+| `.out` (parameter marker)                                  | [Macros](#macros)                                         |
+| `name := expr, size: n, addrsize: n, ...` (attribute tail) | [Integers and addresses](#integers-and-addresses)         |
 
 ## Not yet implemented
 

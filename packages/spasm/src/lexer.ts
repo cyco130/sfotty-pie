@@ -95,6 +95,7 @@ export const DOT_KEYWORDS = [
 	"sizeof",
 	"addrsize",
 	"addrspace",
+	"attributes",
 	"is_dictionary",
 	"is_list",
 	"is_function",

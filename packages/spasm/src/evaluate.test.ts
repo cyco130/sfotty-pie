@@ -90,6 +90,8 @@ describe("symbols and location counter", () => {
 			size: null,
 			addrsize: null,
 			addrspace: 0n,
+			readable: 1,
+			writable: 1,
 		});
 		expect(val(".integer(*)", { pc: 0x0400n })).toBe(0x0400n);
 	});
@@ -252,6 +254,8 @@ describe("addresses", () => {
 			size: 1n,
 			addrsize: null,
 			addrspace: 0n,
+			readable: 1,
+			writable: 1,
 		});
 	});
 
@@ -262,6 +266,8 @@ describe("addresses", () => {
 			size: 16n,
 			addrsize: 2,
 			addrspace: 0n,
+			readable: 1,
+			writable: 1,
 		});
 		expect(addr(".address($E456, size: .null)").size).toBe(null);
 	});
@@ -274,6 +280,8 @@ describe("addresses", () => {
 			size: 4n,
 			addrsize: 1,
 			addrspace: 0n,
+			readable: 1,
+			writable: 1,
 		});
 		expect(addr(".address(.zeropage($10), addrsize: .null)").addrsize).toBe(
 			null,
@@ -346,6 +354,8 @@ describe("addresses", () => {
 			size: null,
 			addrsize: null,
 			addrspace: 0n,
+			readable: 1,
+			writable: 1,
 		});
 		expect(addr("4 + .absolute($0600)").addrsize).toBe(2);
 		expect(addr(".address($0604) - 4").base).toBe(0x600n);
@@ -449,7 +459,7 @@ describe("address spaces", () => {
 			"`addrspace:` takes an integer ID or `.null`, not a string",
 		);
 		expect(evalSrc(".address(1, bank: 0)").reports[0]).toContain(
-			'Unknown `.address` attribute "bank" - "size", "addrsize", or "addrspace"',
+			'Unknown `.address` attribute "bank" - "size", "addrsize", "addrspace", "readable", or "writable"',
 		);
 	});
 
@@ -499,6 +509,49 @@ describe("address spaces", () => {
 		// Literals adopt (no space of their own).
 		expect(val(`$4200 - ${B}`)).toBe(0x100n);
 		expect(val(`${A} < $5000`)).toBe(1n);
+	});
+
+	test("readable:/writable: flags default 1, take any integer by truth or .null", () => {
+		expect(addr(".address($D01A)").readable).toBe(1);
+		expect(addr(".address($D01A)").writable).toBe(1);
+		const wo = addr(".address($D01A, readable: 0)");
+		expect(wo.readable).toBe(0);
+		expect(wo.writable).toBe(1);
+		expect(addr(".address($C000, writable: 0, readable: 5)").writable).toBe(0);
+		expect(addr(".address($C000, writable: 0, readable: 5)").readable).toBe(1);
+		expect(addr(".address($C000, writable: .null)").writable).toBe(null);
+		expect(evalSrc('.address(1, writable: "no")').reports[0]).toContain(
+			"`writable:` takes an integer flag or `.null`, not a string",
+		);
+	});
+
+	test("the flags ride +/- and copy-with-overrides", () => {
+		expect(addr(".address($C000, writable: 0) + 4").writable).toBe(0);
+		expect(addr(".address($C000, writable: 0) - 4").writable).toBe(0);
+		expect(
+			addr(".address(.address($C000, writable: 0), size: 4)").writable,
+		).toBe(0);
+		expect(
+			addr(".address(.address($C000, writable: 0), writable: 1)").writable,
+		).toBe(1);
+	});
+
+	test(".attributes returns every attribute as a dictionary", () => {
+		expect(val(".attributes(.address($C000, size: 4, writable: 0))")).toEqual({
+			type: "dict",
+			entries: new Map<string, Value>([
+				["size", 4n],
+				["addrsize", { type: "null" }],
+				["addrspace", 0n],
+				["readable", 1n],
+				["writable", 0n],
+			]),
+		});
+		expect(val(".attributes(.zeropage($10))::addrsize")).toBe(1n);
+		expect(val(".attributes(.address(0, size: .null))::size = .null")).toBe(1n);
+		expect(evalSrc(".attributes(5)").reports[0]).toContain(
+			"`.attributes` takes an address",
+		);
 	});
 
 	test("< and > lower regardless of space", () => {

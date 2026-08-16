@@ -41,9 +41,9 @@ export interface EvalEnv {
 	): Value | undefined;
 	/** Value of `*` (the location counter), or `undefined` outside a section. */
 	locationCounter: bigint | undefined;
-	/** The address space `*` lives in - the current segment's `addrspace:`.
-	 * Absent = the conventional space 0. */
-	locationSpace?: bigint | null;
+	/** The attributes `*` inherits from the current segment (`addrspace:`,
+	 * `readable:`, `writable:`). Absent = the defaults (space 0, r/w). */
+	locationAttributes?: SegmentAttributes;
 	/**
 	 * Report a hard error (type mismatch, divide-by-zero, bad escape). `file`
 	 * overrides the module the span refers into - hygiene-stamped tokens point
@@ -171,7 +171,9 @@ export function evaluate(expr: Expression, env: EvalEnv): Value | undefined {
 				base: wrapBase(env.locationCounter, addressSpace(null)),
 				size: 1n,
 				addrsize: null,
-				addrspace: env.locationSpace === undefined ? 0n : env.locationSpace,
+				addrspace: env.locationAttributes?.addrspace ?? 0n,
+				readable: env.locationAttributes?.readable ?? 1,
+				writable: env.locationAttributes?.writable ?? 1,
 			};
 		case "segment-expression": {
 			if (!env.currentSegment) {
@@ -553,7 +555,7 @@ function applyFunction(
 				? bindings.get(name)
 				: env.resolve(name, origin ?? fn.moduleId, refSpan),
 		locationCounter: env.locationCounter,
-		locationSpace: env.locationSpace,
+		locationAttributes: env.locationAttributes,
 		report: env.report,
 		strict: env.strict,
 		depth,
@@ -1240,6 +1242,32 @@ function evaluateBuiltin(
 				origin,
 			);
 			return undefined;
+		// `.attributes(addr)`: every attribute as a dictionary - the one
+		// introspection door that scales (no per-attribute getter for the
+		// access flags; `.sizeof`/`.addrsize`/`.addrspace` stay as the
+		// ca65-shaped conveniences).
+		case "attributes":
+			if (isAddressValue(value)) {
+				const nullable = (v: bigint | number | null): Value =>
+					v === null ? NULL : BigInt(v);
+				return {
+					type: "dict",
+					entries: new Map<string, Value>([
+						["size", nullable(value.size)],
+						["addrsize", nullable(value.addrsize)],
+						["addrspace", nullable(value.addrspace)],
+						["readable", nullable(value.readable)],
+						["writable", nullable(value.writable)],
+					]),
+				};
+			}
+			env.report(
+				Codes.AttributesType,
+				`\`.attributes\` takes an address, not ${aKind(value)}`,
+				getExpressionLocation(expr.args[0]!),
+				origin,
+			);
+			return undefined;
 		case "addrspace":
 			if (isAddressValue(value)) return value.addrspace ?? NULL;
 			env.report(
@@ -1570,7 +1598,22 @@ function compareOrder(
  * the `:=` attribute tail, and `.define_segment` (which takes `addrspace`
  * only). Table-driven so reserved keys (`meta:`) slot in.
  */
-export const ADDRESS_ATTRIBUTES = ["size", "addrsize", "addrspace"] as const;
+export const ADDRESS_ATTRIBUTES = [
+	"size",
+	"addrsize",
+	"addrspace",
+	"readable",
+	"writable",
+] as const;
+/** The attributes a segment may declare (its labels and `*` inherit them):
+ * everything but the per-object `size`/`addrsize`. */
+export const SEGMENT_ATTRIBUTES = [
+	"addrspace",
+	"readable",
+	"writable",
+] as const;
+export type SegmentAttributeKey = (typeof SEGMENT_ATTRIBUTES)[number];
+export type SegmentAttributes = Pick<AddressAttributes, SegmentAttributeKey>;
 export type AddressAttributeKey = (typeof ADDRESS_ATTRIBUTES)[number];
 /** The keyword list as a diagnostic tail: `"size", "addrsize", or ...`. */
 export const ADDRESS_ATTRIBUTE_LIST = ADDRESS_ATTRIBUTES.map(
@@ -1587,6 +1630,8 @@ export interface AddressAttributes {
 	size?: bigint | null;
 	addrsize?: 1 | 2 | 3 | null;
 	addrspace?: bigint | null;
+	readable?: 0 | 1 | null;
+	writable?: 0 | 1 | null;
 }
 
 /**
@@ -1645,6 +1690,21 @@ export function evaluateAddressAttributes(
 					return undefined;
 				}
 				break;
+			case "readable":
+			case "writable":
+				// A flag: any integer, by truth; `.null` = unknown (allowed).
+				if (isNull) result[key] = null;
+				else if (typeof value === "bigint") result[key] = value === 0n ? 0 : 1;
+				else {
+					env.report(
+						Codes.AddressCtorType,
+						`\`${key}:\` takes an integer flag or \`.null\`, not ${aKind(value)}`,
+						getExpressionLocation(expr),
+						origin,
+					);
+					return undefined;
+				}
+				break;
 		}
 	}
 	return result;
@@ -1667,6 +1727,8 @@ export function constructAddress(
 	let finalSize: bigint | null = 1n;
 	let finalAddrsize: 1 | 2 | 3 | null = null;
 	let finalAddrspace: bigint | null = 0n;
+	let finalReadable: 0 | 1 | null = 1;
+	let finalWritable: 0 | 1 | null = 1;
 	if (typeof value === "bigint") {
 		base = value;
 	} else if (isAddressValue(value)) {
@@ -1674,6 +1736,8 @@ export function constructAddress(
 		finalSize = value.size;
 		finalAddrsize = value.addrsize;
 		finalAddrspace = value.addrspace;
+		finalReadable = value.readable;
+		finalWritable = value.writable;
 	} else {
 		env.report(
 			Codes.AddressCtorType,
@@ -1688,6 +1752,8 @@ export function constructAddress(
 	if (attributes.addrspace !== undefined) {
 		finalAddrspace = attributes.addrspace;
 	}
+	if (attributes.readable !== undefined) finalReadable = attributes.readable;
+	if (attributes.writable !== undefined) finalWritable = attributes.writable;
 	const space = addressSpace(finalAddrsize);
 	if (base < 0n || base >= space) {
 		const range =
@@ -1710,6 +1776,8 @@ export function constructAddress(
 		size: finalSize,
 		addrsize: finalAddrsize,
 		addrspace: finalAddrspace,
+		readable: finalReadable,
+		writable: finalWritable,
 	};
 }
 
@@ -1949,13 +2017,16 @@ function infix(expr: InfixExpression, env: EvalEnv): Value | undefined {
 			if (offset === undefined) return undefined;
 			// Wraps within the address's space; the interior pointer's extent
 			// is unknown, so `size` drops to null - re-wrap to re-attribute.
-			// The mark and the address space ride along (both encode intent).
+			// The mark, the address space, and the access flags ride along
+			// (they describe the region; an interior pointer is still in it).
 			return {
 				type: "address",
 				base: wrapBase(addr.base + offset, addressSpace(addr.addrsize)),
 				size: null,
 				addrsize: addr.addrsize,
 				addrspace: addr.addrspace,
+				readable: addr.readable,
+				writable: addr.writable,
 			};
 		}
 		const lNum = asNumber(lv, expr.left, env);
@@ -1989,6 +2060,8 @@ function infix(expr: InfixExpression, env: EvalEnv): Value | undefined {
 					size: null,
 					addrsize: lv.addrsize,
 					addrspace: lv.addrspace,
+					readable: lv.readable,
+					writable: lv.writable,
 				};
 			}
 			// An all-literal left side is untyped and adopts address-ness:

@@ -274,7 +274,15 @@ export function formatValue(value: Value | undefined): string | undefined {
 				: value.addrspace === 0n
 					? ""
 					: `, space $${value.addrspace.toString(16).toUpperCase()}`;
-		return `$${padded} (address, size ${size}${mark}${space})`;
+		const access =
+			value.readable === 0 && value.writable === 0
+				? ", no access"
+				: value.readable === 0
+					? ", write-only"
+					: value.writable === 0
+						? ", read-only"
+						: "";
+		return `$${padded} (address, size ${size}${mark}${space}${access})`;
 	}
 	if (value.type === "operand") {
 		const inner = formatValue(value.value) ?? "?";

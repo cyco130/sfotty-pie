@@ -1314,8 +1314,8 @@ describe("placement attributes", () => {
 	});
 
 	test("unknown keys are rejected, so adding keys later stays additive", () => {
-		expect(asm("B := 1, foo: 2\n").messages).toContain(
-			'Unknown attribute "foo"',
+		expect(asm("B := 1, foo: 2\n").messages[0]).toContain(
+			'Unknown attribute "foo" - "size", "addrsize", "addrspace", "readable", or "writable"',
 		);
 	});
 
@@ -1371,6 +1371,8 @@ describe("address spaces", () => {
 			size: 1n,
 			addrsize: null,
 			addrspace: 2n,
+			readable: 1,
+			writable: 1,
 		});
 		expect(addrOf(symbols, "HERE").addrspace).toBe(2n);
 		expect(addrOf(symbols, "main").addrspace).toBe(0n);
@@ -1455,7 +1457,7 @@ describe("address spaces", () => {
 				'.define_segment "B", addrspace: 1\n.define_segment "B", addrspace: 2\n.discard "B"\n',
 			).messages,
 		).toEqual([
-			'Segment "B" is already in address space 1 - a segment lives in one address space',
+			'Segment "B" already has `addrspace: 1` - a segment declares each attribute once',
 		]);
 		// Agreeing declarations (say, from two modules) are fine.
 		expect(
@@ -1465,10 +1467,12 @@ describe("address spaces", () => {
 		).toEqual([]);
 	});
 
-	test(".define_segment takes only addrspace:, typed", () => {
+	test(".define_segment takes only the inheritable attributes, typed", () => {
 		expect(
 			asm('.define_segment "B", size: 1\n.discard "B"\n').messages,
-		).toEqual(['Unknown attribute "size" - only "addrspace" applies here']);
+		).toEqual([
+			'Unknown attribute "size" - "addrspace", "readable", or "writable"',
+		]);
 		expect(
 			asm('.define_segment "B", addrspace: "x"\n.discard "B"\n').messages,
 		).toEqual(["`addrspace:` takes an integer ID or `.null`, not a string"]);
@@ -1476,6 +1480,36 @@ describe("address spaces", () => {
 			asm('.define_segment "B", addrspace: 1, addrspace: 1\n.discard "B"\n')
 				.messages,
 		).toEqual(['Attribute "addrspace" is already set']);
+	});
+
+	test("readable/writable inherit from the segment, `*` too", () => {
+		const { symbols, messages } = asm(
+			'.define_segment "ROM", writable: 0\n' +
+				'.segment "ROM"\n.org $A000\ntable:\nHERE = *\n.byte 1\n' +
+				'.segment "OUTPUT"\nram:\n.byte 2\n.emit "ROM"\n',
+		);
+		expect(messages).toEqual([]);
+		expect(addrOf(symbols, "table").writable).toBe(0);
+		expect(addrOf(symbols, "table").readable).toBe(1);
+		expect(addrOf(symbols, "HERE").writable).toBe(0);
+		expect(addrOf(symbols, "ram").writable).toBe(1);
+	});
+
+	test("segment attributes merge per key across declarations; conflicts error", () => {
+		const { symbols, messages } = asm(
+			'.define_segment "ROM", writable: 0\n.define_segment "ROM", addrspace: 7\n' +
+				'.segment "ROM"\nl_:\n.byte 1\n.segment "OUTPUT"\n.emit "ROM"\n',
+		);
+		expect(messages).toEqual([]);
+		expect(addrOf(symbols, "l_").writable).toBe(0);
+		expect(addrOf(symbols, "l_").addrspace).toBe(7n);
+		expect(
+			asm(
+				'.define_segment "R", writable: 0\n.define_segment "R", writable: 1\n.discard "R"\n',
+			).messages,
+		).toEqual([
+			'Segment "R" already has `writable: 0` - a segment declares each attribute once',
+		]);
 	});
 
 	test("a macro can read the current space to pick a call form", () => {
@@ -3490,6 +3524,15 @@ describe("lists", () => {
 		expect(bytes).toEqual([10, 20, 30]);
 	});
 
+	test("builtin results and groups take postfix tails", () => {
+		const { bytes, messages } = asm(
+			"D = { k: { 4, 5 } }\nL = { 7, 8 }\n" +
+				".byte .entries(D)[0]::value[1], (D)::k[0], .slice(L, 1)[0], (L)[1]\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([5, 4, 8, 8]);
+	});
+
 	test("newlines separate entries like commas, as in dicts", () => {
 		const { bytes, messages } = asm(
 			"T = {\n\t5 ; five\n\t6\n\t7,\n}\n.byte T[2]\n",
@@ -4526,6 +4569,8 @@ describe("addresses from labels", () => {
 			size: 3n,
 			addrsize: null,
 			addrspace: 0n,
+			readable: 1,
+			writable: 1,
 		});
 		expect(addrOf(symbols, "buf").size).toBe(2n);
 		expect(addrOf(symbols, "end").size).toBe(0n);
@@ -4578,6 +4623,8 @@ describe("addresses from labels", () => {
 			size: 1n,
 			addrsize: null,
 			addrspace: 0n,
+			readable: 1,
+			writable: 1,
 		});
 		expect(addrOf(symbols, "Q_").size).toBe(4n);
 		// `X + 2` is an interior pointer (size unknown); `:=` then defaults it.
@@ -4918,5 +4965,74 @@ describe("mnemonic case", () => {
 		);
 		expect(messages).toEqual([]);
 		expect(bytes).toEqual([0xf0, 0x03, 0x4c, 0x05, 0x06]);
+	});
+});
+
+describe("access flags: readable/writable", () => {
+	const HW =
+		"HPOSP0 := $D000, readable: 0\n" + // write-only (M0PF on read)
+		"M0PF := $D000, writable: 0\n" + // read-only (HPOSP0 on write)
+		"WSYNC := $D40A, readable: 0\n" +
+		"CONSOL := $D01F\n"; // both
+
+	test("reads of write-only and writes to read-only places are errors", () => {
+		expect(
+			asm(HW + "sta HPOSP0\nlda M0PF\nsta CONSOL\nlda CONSOL\n").messages,
+		).toEqual([]);
+		expect(asm(HW + "lda HPOSP0\n").messages).toEqual([
+			"LDA reads a write-only place - `.address(x, readable: 1)` overrides deliberately",
+		]);
+		expect(asm(HW + "sta M0PF\n").messages).toEqual([
+			"STA writes a read-only place - `.address(x, writable: 1)` overrides deliberately",
+		]);
+		expect(asm(HW + "cmp M0PF,x\nbit M0PF\n").messages).toEqual([]);
+	});
+
+	test("read-modify-write does both", () => {
+		expect(asm(HW + "inc WSYNC\n").messages).toEqual([
+			"INC reads a write-only place (read-modify-write reads first) - `.address(x, readable: 1)` overrides deliberately",
+		]);
+		expect(asm(HW + "asl M0PF\n").messages).toEqual([
+			"ASL writes a read-only place - `.address(x, writable: 1)` overrides deliberately",
+		]);
+	});
+
+	test("indexed forms judge the base; indirect forms judge the pointer", () => {
+		expect(asm(HW + "sta HPOSP0,x\n").messages).toEqual([]);
+		expect(asm(HW + "lda HPOSP0,x\n").messages.length).toBe(1);
+		// The pointer is read even by a store through it; the pointee is unknown.
+		expect(asm("ptr := $80, readable: 0\nsta (ptr),y\n").messages.length).toBe(
+			1,
+		);
+		expect(
+			asm("ptr := $80, writable: 0\nsta (ptr),y\njmp (ptr)\n").messages,
+		).toEqual([]);
+	});
+
+	test("segment ROM: stores into it error; the override escapes", () => {
+		const rom =
+			'.define_segment "ROM", writable: 0\n.segment "ROM"\n.org $A000\nflag:\n.byte 0\n' +
+			'.segment "OUTPUT"\n';
+		expect(asm(rom + 'sta flag\n.emit "ROM"\n').messages).toEqual([
+			"STA writes a read-only place - `.address(x, writable: 1)` overrides deliberately",
+		]);
+		expect(
+			asm(rom + 'lda flag\nsta .address(flag, writable: 1)\n.emit "ROM"\n')
+				.messages,
+		).toEqual([]);
+	});
+
+	test(".null is unknown and allowed; the flags reach data emitters untouched", () => {
+		expect(asm("RW := $D000, readable: .null\nlda RW\n").messages).toEqual([]);
+		expect(asm(HW + ".addr HPOSP0, M0PF\n").messages).toEqual([]);
+	});
+
+	test("the := tail takes the flags, and .attributes reads them back", () => {
+		const { messages } = asm(
+			HW +
+				".assert .attributes(HPOSP0)::readable = 0 && .attributes(HPOSP0)::writable = 1\n" +
+				".assert .attributes(M0PF)::size = 1\n",
+		);
+		expect(messages).toEqual([]);
 	});
 });

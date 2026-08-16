@@ -71,6 +71,26 @@ const MODE_NAMES: Record<Mode, string> = {
 type Modes = Partial<Record<Mode, number>>;
 
 /**
+ * How an instruction touches its memory operand, for the `readable`/
+ * `writable` address attributes: stores write, read-modify-write does both,
+ * jumps/branches fetch (a read), and everything else reads. Indirect
+ * operands are judged on the pointer they name (the pointee is unknown);
+ * immediates and accumulator/implied forms touch no memory operand.
+ */
+type Access = "read" | "write" | "rmw";
+const ACCESS: Record<string, Access> = {
+	STA: "write",
+	STX: "write",
+	STY: "write",
+	INC: "rmw",
+	DEC: "rmw",
+	ASL: "rmw",
+	LSR: "rmw",
+	ROL: "rmw",
+	ROR: "rmw",
+};
+
+/**
  * Encode one instruction to its bytes. `operandValue` is the pre-evaluated
  * operand expression (undefined when there's no operand, or it's unresolved
  * this pass). An unresolved operand yields zero placeholders of the correct
@@ -268,6 +288,32 @@ export function encodeInstruction(
 					file,
 				);
 			}
+		}
+	}
+
+	// The access flags: a memory operand naming a place that says it can't
+	// be read (a write-only register) or written (ROM, a read-only register).
+	// Coerced operand values are judged too - the place is the place however
+	// it was wrapped. Indirect forms read the *pointer* they name; the
+	// pointer itself is only ever read here (`sta (ptr),y` writes elsewhere).
+	if (isAddress(value) && mode !== "imm" && mode !== "acc" && mode !== "imp") {
+		const indirect = mode === "ind" || mode === "inx" || mode === "iny";
+		const access = indirect ? "read" : (ACCESS[name] ?? "read");
+		if (value.readable === 0 && access !== "write") {
+			context.report(
+				Codes.ReadFromWriteOnly,
+				`${name} reads a write-only place${access === "rmw" ? " (read-modify-write reads first)" : ""} - \`.address(x, readable: 1)\` overrides deliberately`,
+				span,
+				file,
+			);
+		}
+		if (value.writable === 0 && access !== "read") {
+			context.report(
+				Codes.WriteToReadOnly,
+				`${name} writes a read-only place - \`.address(x, writable: 1)\` overrides deliberately`,
+				span,
+				file,
+			);
 		}
 	}
 

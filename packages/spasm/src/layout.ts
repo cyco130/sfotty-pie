@@ -1,4 +1,5 @@
 import { Codes } from "./codes.ts";
+import type { SegmentAttributes } from "./evaluate.ts";
 import type { Expression, ExpansionSite, MessageNote } from "./parser.ts";
 import type { SymbolKind } from "./symbols.ts";
 import type { AddressValue, Value } from "./value.ts";
@@ -64,12 +65,13 @@ export class Segment {
 	readonly name: string;
 	readonly items: Item[] = [];
 	/**
-	 * The segment's address space (`.define_segment "X", addrspace: N`):
-	 * its labels and `*` inherit it. `undefined` = not declared this pass
-	 * (defaults to the conventional space 0, or the previous pass's value
-	 * while a declaration later in the text is still to be reached).
+	 * The segment's declared attributes (`.define_segment "X", addrspace: N,
+	 * readable: 0, writable: 0`): its labels and `*` inherit them. A missing
+	 * key = not declared this pass (defaults apply - space 0, readable and
+	 * writable - or the previous pass's value while a declaration later in
+	 * the text is still to be reached).
 	 */
-	addrspace: bigint | null | undefined;
+	attributes: SegmentAttributes = {};
 	constructor(name: string) {
 		this.name = name;
 	}
@@ -92,8 +94,8 @@ export type EvaluateAt = (
 	expression: Expression,
 	moduleId: string,
 	location: bigint,
-	/** The rendering segment's address space (what `*` carries). */
-	addrspace: bigint | null,
+	/** The rendering segment's inheritable attributes (what `*` carries). */
+	attributes: SegmentAttributes,
 	trail?: readonly ExpansionSite[],
 ) => Value | undefined;
 
@@ -182,8 +184,8 @@ export function render(
 		let lc = baseLC;
 		let resIndex = 0;
 		const bytes: number[] = [];
-		// Collect is complete by render time, so a declared space is final.
-		const addrspace = segment.addrspace === undefined ? 0n : segment.addrspace;
+		// Collect is complete by render time, so declared attributes are final.
+		const attributes = segment.attributes;
 		// Labels define at the end of the walk so each can carry its
 		// *auto-run size*: the bytes from the label to the next boundary - a
 		// user-visible label (hygiene renames, marked by "@", don't cut a
@@ -239,7 +241,7 @@ export function render(
 						item.expression,
 						item.moduleId,
 						lc,
-						addrspace,
+						attributes,
 						item.trail,
 					);
 					let count = 0n; // unresolved this pass -> 0; later passes settle it
@@ -351,7 +353,10 @@ export function render(
 					base: ((labelLc % 0x10000n) + 0x10000n) % 0x10000n,
 					size,
 					addrsize: null,
-					addrspace, // labels take their segment's space
+					// Labels take their segment's inheritable attributes.
+					addrspace: attributes.addrspace ?? 0n,
+					readable: attributes.readable ?? 1,
+					writable: attributes.writable ?? 1,
 				},
 				item.symbolKind,
 				item.span,

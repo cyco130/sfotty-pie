@@ -54,7 +54,8 @@ export interface ListValue {
  * zeropage-indexed addressing wraps in page zero, the bus wraps at 64K).
  * `<`/`>` extract bytes as integers; other arithmetic must lower explicitly
  * with `.integer()`. The attribute set is deliberately open - `meta:`
- * (user-defined) is reserved to join `size`/`addrsize`/`addrspace` later.
+ * (user-defined) is reserved to join the five below later; `.attributes(x)`
+ * reads them all as a dictionary.
  */
 export interface AddressValue {
 	type: "address";
@@ -74,6 +75,13 @@ export interface AddressValue {
 	 * the 65816's bank byte is part of `base`. Segments carry the tag and
 	 * their labels (and `*`) inherit it. */
 	addrspace: bigint | null;
+	/** Whether the place may be read (1) or not (0 - a write-only hardware
+	 * register); null = unknown, treated as allowed. Default 1; segments
+	 * carry it and their labels inherit. */
+	readable: 0 | 1 | null;
+	/** Whether the place may be written (1) or not (0 - ROM, a read-only
+	 * register); null = unknown, treated as allowed. Default 1. */
+	writable: 0 | 1 | null;
 }
 
 /**
@@ -166,7 +174,9 @@ export function isEqual(a: Value | undefined, b: Value | undefined): boolean {
 			a.base === b.base &&
 			a.size === b.size &&
 			a.addrsize === b.addrsize &&
-			a.addrspace === b.addrspace
+			a.addrspace === b.addrspace &&
+			a.readable === b.readable &&
+			a.writable === b.writable
 		);
 	}
 	if (a.type === "list" && b.type === "list") {

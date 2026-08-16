@@ -14,8 +14,11 @@ import {
 	evaluate,
 	evaluateAddressAttributes,
 	isAddressAttributeKey,
+	SEGMENT_ATTRIBUTES,
 	type AddressAttributeKey,
 	type EvalEnv,
+	type SegmentAttributeKey,
+	type SegmentAttributes,
 } from "./evaluate.ts";
 import { render, Segment } from "./layout.ts";
 import { loadModules, type Host, type LoadedModule } from "./loader.ts";
@@ -382,8 +385,8 @@ function assembleModules(
 	let bases = new Map<string, bigint>(); // segment bases from the previous render
 	let resSizes = new Map<string, bigint>(); // `res` sizes from the previous render
 	let sizes = new Map<string, bigint>(); // segment sizes from the previous render
-	// declared segment address spaces from the previous collect
-	let spaces = new Map<string, bigint | null>();
+	// declared segment attributes from the previous collect
+	let segmentAttributes = new Map<string, SegmentAttributes>();
 
 	// Pessimistic shrink-only sizing is monotone; label values still flow a hop
 	// per pass (render defines them after collect). The cap is a generous
@@ -450,7 +453,7 @@ function assembleModules(
 			bases,
 			resSizes,
 			sizes,
-			spaces,
+			segmentAttributes,
 			debugRecords,
 			target,
 		);
@@ -525,12 +528,12 @@ function assembleModules(
 					);
 				}
 			},
-			(expression, moduleId, location, addrspace, trail) =>
+			(expression, moduleId, location, attributes, trail) =>
 				evaluate(
 					expression,
 					narratedEnv(
 						moduleEnv(moduleId, scopes, location, report, target, {
-							currentSpace: () => addrspace,
+							currentAttributes: () => attributes,
 						}),
 						trail,
 						moduleId,
@@ -556,12 +559,12 @@ function assembleModules(
 		const previousBases = bases;
 		const previousResSizes = resSizes;
 		const previousSizes = sizes;
-		const previousSpaces = spaces;
+		const previousAttributes = segmentAttributes;
 		output = result.bytes;
 		bases = result.bases;
 		resSizes = result.resSizes;
 		sizes = result.sizes;
-		spaces = collected.spaces;
+		segmentAttributes = collected.segmentAttributes;
 
 		// Converged only when the symbol table, the output bytes, AND the
 		// layout-feedback maps are all stable. Symbols alone miss non-symbol
@@ -577,7 +580,7 @@ function assembleModules(
 			mapsEqual(bases, previousBases) &&
 			mapsEqual(resSizes, previousResSizes) &&
 			mapsEqual(sizes, previousSizes) &&
-			mapsEqual(spaces, previousSpaces)
+			attributeMapsEqual(segmentAttributes, previousAttributes)
 		) {
 			converged = true;
 			break;
@@ -805,12 +808,13 @@ interface CollectResult {
 	/** Each `.discard`ed segment's (first) discard site. */
 	discards: Map<string, SegmentSite>;
 	/**
-	 * Each segment's declared address space (`.define_segment ..., addrspace:`),
-	 * for the ones that declared one. Fed back into the next pass's collect
-	 * so `*` in text that precedes the declaration still carries the right
-	 * space (one pass of lag, absorbed by the fixpoint, like `resSizes`).
+	 * Each segment's declared inheritable attributes (`.define_segment ...,
+	 * addrspace:/readable:/writable:`), for the ones that declared any. Fed
+	 * back into the next pass's collect so `*` in text that precedes the
+	 * declaration still carries the right values (one pass of lag, absorbed
+	 * by the fixpoint, like `resSizes`).
 	 */
-	spaces: Map<string, bigint | null>;
+	segmentAttributes: Map<string, SegmentAttributes>;
 }
 
 function collect(
@@ -820,7 +824,7 @@ function collect(
 	bases: Map<string, bigint>,
 	resSizes: Map<string, bigint>,
 	sizes: Map<string, bigint>,
-	previousSpaces: Map<string, bigint | null>,
+	previousAttributes: Map<string, SegmentAttributes>,
 	debugRecords: PendingDebugRecord[],
 	target: ResolvedTarget,
 ): CollectResult {
@@ -842,14 +846,14 @@ function collect(
 	const locations = new Map<string, bigint>();
 	const locationOf = (name: string) =>
 		locations.get(name) ?? bases.get(name) ?? 0n;
-	// The address space `*` carries in a segment: this pass's declaration
-	// once reached, else the previous pass's, else the conventional space.
-	const spaceOf = (segment: Segment): bigint | null =>
-		segment.addrspace !== undefined
-			? segment.addrspace
-			: (previousSpaces.get(segment.name) ?? 0n);
-	// The declaration sites, for the conflicting-redefinition note.
-	const spaceDeclaredAt = new Map<string, SegmentSite>();
+	// The attributes `*` carries in a segment: this pass's declarations once
+	// reached, else the previous pass's, else the defaults (applied by `*`).
+	const attributesOf = (segment: Segment): SegmentAttributes => ({
+		...previousAttributes.get(segment.name),
+		...segment.attributes,
+	});
+	// The declaration sites (segment + key), for the conflict note.
+	const attributeDeclaredAt = new Map<string, SegmentSite>();
 
 	for (const module of modules) {
 		const moduleId = module.id;
@@ -869,7 +873,7 @@ function collect(
 		let debugChannel = "";
 		const hooks: StackHooks = {
 			currentSegment: () => current.name,
-			currentSpace: () => spaceOf(current),
+			currentAttributes: () => attributesOf(current),
 			currentDebugChannel: () => debugChannel,
 			popValue: () => {
 				const entry = valueStack.pop();
@@ -931,13 +935,17 @@ function collect(
 							moduleId: file,
 						});
 					}
-					// The attribute tail: `addrspace:` only (a segment is a
-					// place-maker, not a place - size/addrsize are per label).
-					checkAttributeKeys(content.attributes, ["addrspace"], report, file);
-					const attribute = content.attributes.find(
-						(a) => a.key.text === "addrspace",
+					// The attribute tail: the inheritable attributes only (a
+					// segment is a place-maker, not a place - size/addrsize are
+					// per label). Each key is evaluated on its own so one
+					// unresolved key doesn't hold the others back.
+					checkAttributeKeys(
+						content.attributes,
+						SEGMENT_ATTRIBUTES,
+						report,
+						file,
 					);
-					if (!attribute) break;
+					if (content.attributes.length === 0) break;
 					const env = scopedEnv(
 						moduleEnv(
 							moduleId,
@@ -949,39 +957,43 @@ function collect(
 						),
 						scope,
 					);
-					const attributes = evaluateAddressAttributes(
-						new Map([["addrspace", attribute.value]]),
-						env,
-						getExpressionOrigin(attribute.value) ?? file,
-					);
-					// Unresolved (settles later) or wrong-typed (reported): the
-					// segment keeps its previous-pass/default space this pass.
-					if (attributes?.addrspace === undefined) break;
-					const site: SegmentSite = {
-						span: getExpressionLocation(attribute.value),
-						moduleId: getExpressionOrigin(attribute.value) ?? file,
-					};
-					const first = spaceDeclaredAt.get(name);
-					if (
-						first &&
-						segment.addrspace !== undefined &&
-						segment.addrspace !== attributes.addrspace
-					) {
-						report(
-							Codes.SegmentAttributeConflict,
-							`Segment "${name}" is already in address space ${segment.addrspace} - a segment lives in one address space`,
-							site.span,
-							site.moduleId,
-							{
-								notes: [
-									noteAt("First declared here", first.span, first.moduleId),
-								],
-							},
+					for (const attribute of content.attributes) {
+						const key = attribute.key.text;
+						if (!isSegmentAttributeKey(key)) continue;
+						const evaluated = evaluateAddressAttributes(
+							new Map([[key, attribute.value]]),
+							env,
+							getExpressionOrigin(attribute.value) ?? file,
 						);
-						break;
+						// Unresolved (settles later) or wrong-typed (reported): the
+						// segment keeps its previous-pass/default value this pass.
+						const value = evaluated?.[key];
+						if (value === undefined) continue;
+						const site: SegmentSite = {
+							span: getExpressionLocation(attribute.value),
+							moduleId: getExpressionOrigin(attribute.value) ?? file,
+						};
+						const declaredKey = name + "\0" + key;
+						const first = attributeDeclaredAt.get(declaredKey);
+						const current_ = segment.attributes[key];
+						if (first && current_ !== undefined && current_ !== value) {
+							report(
+								Codes.SegmentAttributeConflict,
+								`Segment "${name}" already has \`${key}: ${current_}\` - a segment declares each attribute once`,
+								site.span,
+								site.moduleId,
+								{
+									notes: [
+										noteAt("First declared here", first.span, first.moduleId),
+									],
+								},
+							);
+							continue;
+						}
+						if (!first) attributeDeclaredAt.set(declaredKey, site);
+						// The record is typed per key; assign through a widened view.
+						(segment.attributes as Record<string, unknown>)[key] = value;
 					}
-					if (!first) spaceDeclaredAt.set(name, site);
-					segment.addrspace = attributes.addrspace;
 					break;
 				}
 				case "segment": {
@@ -1201,7 +1213,7 @@ function collect(
 						// ones fail, so the pop count would depend on arm selection.
 						{
 							currentSegment: hooks.currentSegment,
-							currentSpace: hooks.currentSpace,
+							currentAttributes: hooks.currentAttributes,
 							currentDebugChannel: hooks.currentDebugChannel,
 						},
 						scope,
@@ -1533,13 +1545,13 @@ function collect(
 		}
 	}
 
-	const spaces = new Map<string, bigint | null>();
+	const segmentAttributes = new Map<string, SegmentAttributes>();
 	for (const segment of segments.values()) {
-		if (segment.addrspace !== undefined) {
-			spaces.set(segment.name, segment.addrspace);
+		if (Object.keys(segment.attributes).length > 0) {
+			segmentAttributes.set(segment.name, segment.attributes);
 		}
 	}
-	return { segments, firstSeen, discards, spaces };
+	return { segments, firstSeen, discards, segmentAttributes };
 }
 
 /**
@@ -1594,9 +1606,24 @@ function bytesEqual(a: readonly number[], b: readonly number[]): boolean {
 	return true;
 }
 
+function attributeMapsEqual(
+	a: ReadonlyMap<string, SegmentAttributes>,
+	b: ReadonlyMap<string, SegmentAttributes>,
+): boolean {
+	if (a.size !== b.size) return false;
+	for (const [key, value] of a) {
+		const other = b.get(key);
+		if (!other) return false;
+		for (const attribute of SEGMENT_ATTRIBUTES) {
+			if (value[attribute] !== other[attribute]) return false;
+		}
+	}
+	return true;
+}
+
 function mapsEqual(
-	a: ReadonlyMap<string, bigint | null>,
-	b: ReadonlyMap<string, bigint | null>,
+	a: ReadonlyMap<string, bigint>,
+	b: ReadonlyMap<string, bigint>,
 ): boolean {
 	if (a.size !== b.size) return false;
 	for (const [key, value] of a) {
@@ -1787,8 +1814,8 @@ function forBodyLocalNames(
  *  see `EvalEnv`. */
 interface StackHooks {
 	currentSegment?: () => string;
-	/** The current segment's address space, for `*` (default: space 0). */
-	currentSpace?: () => bigint | null;
+	/** The current segment's inheritable attributes, for `*`. */
+	currentAttributes?: () => SegmentAttributes;
 	currentDebugChannel?: () => string;
 	popValue?: () => { value: Value | undefined } | undefined;
 }
@@ -1807,7 +1834,7 @@ function moduleEnv(
 			return scopes.resolve(origin ?? moduleId, name);
 		},
 		locationCounter: location,
-		locationSpace: hooks?.currentSpace?.(),
+		locationAttributes: hooks?.currentAttributes?.(),
 		report: (code, message, span, file, options) =>
 			report(code, message, span, file ?? moduleId, options),
 		strict: true,
@@ -2117,6 +2144,10 @@ function checkAttributes(
 	checkAttributeKeys(assignment.attributes, ADDRESS_ATTRIBUTES, report, file);
 }
 
+function isSegmentAttributeKey(key: string): key is SegmentAttributeKey {
+	return (SEGMENT_ATTRIBUTES as readonly string[]).includes(key);
+}
+
 /** Validate an attribute tail's keys against an allowed set: unknown keys
  * and repeats are reported (each once). */
 function checkAttributeKeys(
@@ -2135,7 +2166,9 @@ function checkAttributeKeys(
 		if (!allowed.includes(key)) {
 			report(
 				Codes.UnknownAttributeKey,
-				`Unknown attribute "${key}"${allowed.length === 1 ? ` - only "${allowed[0]}" applies here` : ""}`,
+				`Unknown attribute "${key}" - ${allowed
+					.map((k, i) => (i === allowed.length - 1 ? "or " : "") + `"${k}"`)
+					.join(", ")}`,
 				keySpan,
 				file,
 			);

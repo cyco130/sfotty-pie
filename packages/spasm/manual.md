@@ -406,6 +406,16 @@ Nothing leaks into the bare namespace; the binding name itself is define-once, a
 
 There is no global scope shared between modules. The idiomatic way to connect a program to an output format is the [format macro pattern](#the-format-macro-pattern): the only cross-module channels are exports, imports, and macro parameters.
 
+### Import specifiers and the standard library
+
+`.import "./file.spasm"` (a `./` or `../` prefix, extension required) names a file relative to the importing one, exactly. `.import "name"` (bare, no extension) names a _library module_: it is looked up, with `.spasm` appended, in the configured library paths in order (`--lib` on the CLI, `libraryPaths` in `spasm.jsonc`) and then in the standard library shipped with spasm, whose modules are scoped by target - `spasm/...` for every target, `atari/...` under the atari target. A bare import never checks the importing file's directory; a relative one never searches library paths.
+
+The standard `spasm/` modules:
+
+- `spasm/version` - `VERSION` (string), `MAJOR`/`MINOR`/`PATCH` (integers); `.assert spasm::MAJOR >= 1` gates on the assembler.
+- `spasm/branch` - the relaxing long branches (`jne`/`jeq`/`jcc`/`jcs`/`jmi`/`jpl`/`jvc`/`jvs`), the known-flag jumps (`kne`... - a branch you assert is always taken, asserted under `-g`), and the compare aliases (`bge`/`blt`/`bgt`/`ble`/`bnz`/`bze` and their `j` forms).
+- `spasm/opcodes` - the opcode table as data: one dictionary per mnemonic keyed by addressing mode (`lda::immediate` is `$A9`; keys are `immediate`, `zeropage`, `absolute`, `zeropage_x_indexed`, `absolute_x_indexed`, `zeropage_y_indexed`, `absolute_y_indexed`, `indirect`, `x_indexed_indirect`, `indirect_y_indexed`, `relative`, `accumulator`, `implied` - the `is_..._operand` names where the shape decides, split by width where it doesn't), and the inverse `opcodes` list (`opcodes[$A9]` is `{ mnemonic: "lda", mode: "immediate" }`, `.null` for the undocumented ones). Handy for self-modifying code (`lda #lda::immediate` / `sta patch`) and for tables that describe code.
+
 ## Macros
 
 A macro is a named statement sequence, expanded at each call site before assembly begins:

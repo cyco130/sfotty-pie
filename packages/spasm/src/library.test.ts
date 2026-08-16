@@ -142,3 +142,38 @@ test("spasm/branch: jgt out of range skips over the jmp correctly", async () => 
 		0xf0, 0x05, 0x90, 0x03, 0x4c, 0x00, 0x06, 0x60,
 	]);
 });
+
+// spasm/opcodes - the opcode table as data.
+
+test("spasm/opcodes: mnemonic dicts keyed by mode", async () => {
+	const { messages, bytes } = await build(
+		'.import "spasm/opcodes"\n' +
+			".byte lda::immediate, lda::zeropage, lda::absolute, lda::zeropage_x_indexed\n" +
+			".byte lda::absolute_x_indexed, lda::absolute_y_indexed, lda::x_indexed_indirect, lda::indirect_y_indexed\n" +
+			".byte ldx::zeropage_y_indexed, jmp::indirect, bne::relative, asl::accumulator, nop::implied\n" +
+			'.byte .has_key(lda, "implied"), .has_key(sta, "absolute")\n' +
+			// A symbol named like a mnemonic does not disturb the instruction.
+			"\tlda #lda::immediate\n",
+	);
+	expect(messages).toEqual([]);
+	expect(bytes).toEqual([
+		0xa9, 0xa5, 0xad, 0xb5, 0xbd, 0xb9, 0xa1, 0xb1, 0xb6, 0x6c, 0xd0, 0x0a,
+		0xea, 0, 1, 0xa9, 0xa9,
+	]);
+});
+
+test("spasm/opcodes: the inverse list", async () => {
+	const { messages, bytes } = await build(
+		'.import "spasm/opcodes"\n' +
+			".assert .length(opcodes) = 256\n" +
+			'.assert opcodes[$A9]::mnemonic = "lda" && opcodes[$A9]::mode = "immediate"\n' +
+			'.assert opcodes[$00]::mnemonic = "brk" && opcodes[$00]::mode = "implied"\n' +
+			'.assert opcodes[$0A]::mode = "accumulator" && opcodes[$D0]::mode = "relative"\n' +
+			".assert opcodes[$02] = .null && opcodes[$FF] = .null\n" +
+			// Round trip: every dict entry appears at its opcode.
+			'.assert opcodes[lda::immediate]::mnemonic = "lda"\n' +
+			".byte 1\n",
+	);
+	expect(messages).toEqual([]);
+	expect(bytes).toEqual([1]);
+});

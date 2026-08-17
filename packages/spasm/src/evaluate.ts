@@ -595,10 +595,15 @@ function applyFunction(
 	const inner: EvalEnv = {
 		definitionOf: env.definitionOf,
 		argumentSites: sites,
-		resolve: (name, origin, refSpan) =>
-			origin === undefined && bindings.has(name)
-				? bindings.get(name)
-				: env.resolve(name, origin ?? fn.moduleId, refSpan),
+		resolve: (name, origin, refSpan) => {
+			if (origin === undefined && bindings.has(name)) return bindings.get(name);
+			// A settable symbol reads as it stood at the definition.
+			const captured = fn.captured?.get((origin ?? fn.moduleId) + SEP + name);
+			if (fn.captured?.has((origin ?? fn.moduleId) + SEP + name)) {
+				return captured;
+			}
+			return env.resolve(name, origin ?? fn.moduleId, refSpan);
+		},
 		moduleId: fn.moduleId,
 		locationCounter: env.locationCounter,
 		locationAttributes: env.locationAttributes,

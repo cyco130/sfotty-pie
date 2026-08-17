@@ -1027,6 +1027,12 @@ function recordParamUses(
 					}
 					break;
 				}
+				case "set":
+					// The target is a reference (a param can't be one, but the
+					// walk is uniform); the value is an expression.
+					walkExpr(content.identifier);
+					walkExpr(content.expression);
+					break;
 				case "instruction":
 					for (const operand of content.operands) {
 						if (
@@ -1367,6 +1373,32 @@ function substituteContent(
 				origin,
 				report,
 			);
+			break;
+		}
+		case "set": {
+			// The target is a *reference*: a body-local `.var` renames with
+			// its definition (hygiene), an outer one keeps its name and gets
+			// the writing module stamped, like any free name. A param in
+			// target position would splice an argument expression - not a
+			// name - so it's rejected.
+			const target = substituteExpr(content.identifier, subst, origin, report);
+			if (target.type === "identifier") {
+				content.identifier = target;
+			} else {
+				report(
+					Codes.ArgumentMustBeIdentifier,
+					"`.set` needs a symbol name - a macro argument cannot be the target",
+					tokenSpan(content.identifier),
+					origin,
+				);
+			}
+			content.expression = substituteExpr(
+				content.expression,
+				subst,
+				origin,
+				report,
+			);
+			content.setToken.origin = content.setToken.origin ?? origin;
 			break;
 		}
 		case "instruction":
@@ -1928,6 +1960,10 @@ function validateBody(
 					for (const p of added) bound.delete(p.nameToken.text);
 					break;
 				}
+				case "set":
+					check(content.identifier);
+					check(content.expression);
+					break;
 				case "instruction":
 					if (isMacro(content.mnemonic.text)) break;
 					for (const operand of content.operands) {
@@ -2185,6 +2221,10 @@ function visitContentExpressions(
 		case "error-directive":
 			visitExpression(content.message, visit);
 			if (content.anchor) visitExpression(content.anchor, visit);
+			break;
+		case "set":
+			visitExpression(content.identifier, visit);
+			visitExpression(content.expression, visit);
 			break;
 		case "assert-directive":
 			visitExpression(content.condition, visit);

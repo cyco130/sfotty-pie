@@ -43,6 +43,10 @@ export type Item =
 			 * count reports in the macro's file. */
 			reportFile?: string;
 			trail?: readonly ExpansionSite[];
+			/** The settable symbols as they stood where the `.res` was
+			 * collected - a count reads them at its textual position, not
+			 * their final values. */
+			variables?: ReadonlyMap<string, Value | undefined>;
 	  }
 	| {
 			kind: "emit" | "emplace";
@@ -97,6 +101,8 @@ export type EvaluateAt = (
 	/** The rendering segment's inheritable attributes (what `*` carries). */
 	attributes: SegmentAttributes,
 	trail?: readonly ExpansionSite[],
+	/** The item's captured settable-symbol values, if any. */
+	variables?: ReadonlyMap<string, Value | undefined>,
 ) => Value | undefined;
 
 type Reporter = (
@@ -243,6 +249,7 @@ export function render(
 						lc,
 						attributes,
 						item.trail,
+						item.variables,
 					);
 					let count = 0n; // unresolved this pass -> 0; later passes settle it
 					if (value !== undefined && typeof value !== "bigint") {

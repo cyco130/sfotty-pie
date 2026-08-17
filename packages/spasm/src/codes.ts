@@ -100,6 +100,9 @@ export const Codes = {
 	AttributesType: "SP2078",
 	ReadFromWriteOnly: "SP2079",
 	WriteToReadOnly: "SP2080",
+	SetOfNonVariable: "SP2081",
+	SetBeforeVar: "SP2082",
+	VariableExported: "SP2083",
 
 	// 3xxx - encoding, layout, and segments
 	UnknownMnemonic: "SP3001",

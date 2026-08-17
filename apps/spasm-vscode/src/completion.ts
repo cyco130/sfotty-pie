@@ -712,11 +712,18 @@ function candidateFor(
 				? KIND.module
 				: definition.kind === "function"
 					? KIND.function
-					: KIND.constant;
+					: definition.kind === "variable"
+						? KIND.variable
+						: KIND.constant;
 	return { label: name, kind, detail: detailFor(definition) };
 }
 
 function detailFor(definition: Definition): string | undefined {
 	const formatted = formatValue(definition.value);
-	return formatted === undefined ? undefined : `= ${formatted}`;
+	if (formatted === undefined) return undefined;
+	// A settable symbol's table value is the last one set; a read sees
+	// whatever was set before it.
+	return definition.kind === "variable"
+		? `.var, last ${formatted}`
+		: `= ${formatted}`;
 }

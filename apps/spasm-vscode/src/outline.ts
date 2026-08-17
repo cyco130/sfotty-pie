@@ -162,6 +162,7 @@ function kindOf(definition: Definition, isDictEntry: boolean): OutlineKind {
 		case "macro":
 			return KIND.method;
 		case "parameter":
+		case "variable":
 			return KIND.variable;
 		default:
 			return isDictEntry ? KIND.enumMember : KIND.constant;

@@ -5262,3 +5262,144 @@ describe(".addressing_mode_name", () => {
 		]);
 	});
 });
+
+describe("settable symbols: .var / .set", () => {
+	test("a read sees the last .set before it in text", () => {
+		const { bytes, messages } = asm(
+			".var n = 1\n.byte n\n.set n = n + 1\n.byte n\n.set n = 10\n.byte n\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([1, 2, 10]);
+	});
+
+	test("type may change; any value goes", () => {
+		const { bytes, messages } = asm(
+			'.var v = 1\n.byte v\n.set v = "ab"\n.byte .length(v)\n.set v = { k: 7 }\n.byte v::k\n.set v = .immediate_operand(3)\nlda v\n',
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([1, 2, 7, 0xa9, 3]);
+	});
+
+	test("no forward references: a read or .set before the .var is an error", () => {
+		expect(asm(".byte n\n.var n = 1\n").messages).toEqual([
+			'Undefined symbol "n"',
+		]);
+		expect(asm(".set n = 2\n.var n = 1\n").messages).toEqual([
+			'"n" is set before its `.var` - a settable symbol has no forward references',
+		]);
+		expect(asm(".set n = 2\n").messages).toEqual([
+			'Undefined symbol "n" - `.set` updates a `.var` defined above',
+		]);
+	});
+
+	test(".set on a constant, label, or expression macro is an error; .var twice is a redefinition", () => {
+		expect(asm("K = 1\n.set K = 2\n").messages).toEqual([
+			'"K" is a constant - only a `.var` symbol can be `.set`',
+		]);
+		expect(asm("L := 1\n.set L = 2\n").messages).toEqual([
+			'"L" is a label - only a `.var` symbol can be `.set`',
+		]);
+		expect(asm("F(v) = v\n.set F = 2\n").messages).toEqual([
+			'"F" is an expression macro - only a `.var` symbol can be `.set`',
+		]);
+		expect(asm(".var n = 1\n.var n = 2\n").messages).toEqual([
+			'Symbol "n" is already defined',
+		]);
+		expect(asm(".var n = 1\nn = 2\n").messages).toEqual([
+			'Symbol "n" is already defined',
+		]);
+	});
+
+	test("never exported", () => {
+		expect(asm(".export .var n = 1\n").messages).toEqual([
+			"A settable symbol (`.var`) is module-private and cannot be exported",
+		]);
+	});
+
+	test("a macro's .set reaches the writing module's variable, per expansion", () => {
+		const { bytes, messages } = asm(
+			".var expanded = 0\n" +
+				".macro foo\n\t.set expanded = expanded + 1\n\t.byte expanded\n.endmacro\n" +
+				"foo\nfoo\nfoo\n.assert expanded = 3\n.byte expanded\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([1, 2, 3, 3]);
+	});
+
+	test("a .var inside a macro body is per-expansion local", () => {
+		const { bytes, messages } = asm(
+			".macro twice v\n\t.var t = v\n\t.set t = t * 2\n\t.byte t\n.endmacro\n" +
+				"twice 3\ntwice 5\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([6, 10]);
+		expect(
+			asm(".macro m\n\t.var t = 1\n.endmacro\nm\n.byte t\n").messages,
+		).toEqual(['Undefined symbol "t"']);
+	});
+
+	test("across modules: a library macro's counter lives in the library", async () => {
+		const host = memHost({
+			main: '.import "lib"\ncount\ncount\n.byte total()\n',
+			lib:
+				".var n = 0\n.export .macro count\n\t.set n = n + 1\n.endmacro\n" +
+				".export total() = n\n",
+		});
+		const r = await assemble("main", host);
+		expect(r.diagnostics.map((d) => d.message)).toEqual([]);
+		// total() pinned n at its definition (0) - see the expression-macro rule.
+		expect([...r.output]).toEqual([0]);
+	});
+
+	test(".for: a body .var is per iteration; a .set on an outer var accumulates", () => {
+		const { bytes, messages } = asm(
+			".var sum = 0\n.for v : { 1, 2, 3 }\n.var sq = v * v\n.set sum = sum + sq\n.endfor\n.byte sum\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([14]);
+	});
+
+	test(".if arms and conditions read sequentially", () => {
+		const { bytes, messages } = asm(
+			".var mode = 0\n.if mode = 0\n.byte 1\n.set mode = 1\n.endif\n.if mode = 1\n.byte 2\n.endif\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([1, 2]);
+	});
+
+	test(".res reads the value at its position, not the final one", () => {
+		const { bytes, messages } = asm(
+			".var foo = 1\n.res foo\n.set foo = 2\n.res foo\n.byte 9\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([0, 0, 0, 9]);
+	});
+
+	test("expression macros pin variables at their definition", () => {
+		const { bytes, messages } = asm(
+			".var n = 1\nF(v) = v + n\n.set n = 100\n.byte F(1), n\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([2, 100]);
+		// Defined before the .var: nothing to pin, and no forward reference.
+		expect(asm("G() = m\n.var m = 1\n.byte G()\n").messages).toEqual([
+			'Undefined symbol "m"',
+		]);
+	});
+
+	test("a statement macro's parameter default reads at the expansion site", () => {
+		const { bytes, messages } = asm(
+			".var my_var = 1\n.macro foo bar = my_var\n\t.byte bar\n.endmacro\nfoo\n.set my_var = 2\nfoo\nfoo 9\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([1, 2, 9]);
+	});
+
+	test("values may depend on the layout and converge", () => {
+		const { symbols, messages } = asm(
+			".var last = *\n.org $0600\n.byte 1, 2\n.set last = *\nEND = last\n",
+		);
+		expect(messages).toEqual([]);
+		expect(loc(symbols.get("END"))).toBe(0x0602n);
+	});
+});

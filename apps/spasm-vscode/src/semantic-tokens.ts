@@ -114,6 +114,7 @@ function classify(
 		// function calls in any language; labels are addresses - the "plain
 		// symbols" - and read like variables, with constants readonly.
 		case "label":
+		case "variable": // settable - a variable in the ordinary sense too
 			return { type: TYPE.variable, modifiers: 0 };
 		case "namespace":
 			return { type: TYPE.namespace, modifiers: 0 };

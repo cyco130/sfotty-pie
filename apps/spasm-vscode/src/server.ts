@@ -859,6 +859,12 @@ connection.onHover((params): Hover | null => {
 		if (text !== undefined) {
 			lines.push(...definitionExcerpt(text, definition.start));
 		}
+		// A settable symbol's initializer is just the first value; showing it
+		// beside "last = ..." misleads, so the excerpt keeps `.var name` only.
+		if (definition.kind === "variable" && lines.length) {
+			const last = lines.length - 1;
+			lines[last] = lines[last]!.replace(/^(\s*\.var\s+\S+)\s*=.*$/i, "$1");
+		}
 		parts.push("```spasm", ...lines, "```");
 	}
 	// Layout is per-program: when entries converge this symbol to different
@@ -869,7 +875,16 @@ connection.onHover((params): Hover | null => {
 				.map((v) => `${formatValue(v.value) ?? "?"} (${v.entry})`)
 				.join(" | ")
 		: formatValue(definition.value);
-	if (value !== undefined) parts.push("", `= ${value}`);
+	if (value !== undefined) {
+		// A settable symbol's table value is the last one set in the program;
+		// each read sees whatever was set before it.
+		parts.push(
+			"",
+			definition.kind === "variable"
+				? `settable, last = ${value}`
+				: `= ${value}`,
+		);
+	}
 	if (definition.file !== path) {
 		parts.push("", `*${basename(definition.file)}*`);
 	}

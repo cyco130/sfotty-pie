@@ -552,13 +552,14 @@ function assembleModules(
 					);
 				}
 			},
-			(expression, moduleId, location, attributes, trail) =>
+			(expression, moduleId, location, attributes, trail, variables) =>
 				evaluate(
 					expression,
 					narratedEnv(
 						moduleEnv(moduleId, scopes, location, report, target, {
 							currentAttributes: () => attributes,
 							segmentInfo: collected.segmentInfo,
+							variables,
 						}),
 						trail,
 						moduleId,
@@ -923,6 +924,11 @@ function collect(
 	};
 	// The declaration sites (segment + key), for the conflict note.
 	const attributeDeclaredAt = new Map<string, SegmentSite>();
+	// The settable symbols (`.var`/`.set`), by qualified name, as of the
+	// current point of the walk - reset per pass with everything else in
+	// collect. Shared across modules: a library macro's `.set` targets its
+	// writing module's variable, wherever it expands.
+	const variables = new Map<string, Value | undefined>();
 
 	for (const module of modules) {
 		const moduleId = module.id;
@@ -944,6 +950,8 @@ function collect(
 			currentSegment: () => current.name,
 			currentAttributes: () => attributesOf(current),
 			segmentInfo,
+			variables,
+			defineVariable: (key, value) => variables.set(key, value),
 			currentDebugChannel: () => debugChannel,
 			popValue: () => {
 				const entry = valueStack.pop();
@@ -1213,6 +1221,14 @@ function collect(
 							);
 						}
 					} else if (content.content?.type === "assignment") {
+						if (content.content.varToken) {
+							report(
+								Codes.VariableExported,
+								"A settable symbol (`.var`) is module-private and cannot be exported",
+								[content.exportToken.start, content.exportToken.end],
+								moduleId,
+							);
+						}
 						defineAssignment(
 							content.content,
 							moduleId,
@@ -1264,6 +1280,63 @@ function collect(
 						statement.expansionTrail,
 					);
 					break;
+				case "set": {
+					// `.set name = expr`: the name must be a variable defined
+					// above (in the writing module - hygiene stamps a body's
+					// free names; a `.for` body-local takes its rename).
+					const { identifier } = content;
+					const module = identifier.origin ?? moduleId;
+					const name = scope?.renames.get(identifier.text) ?? identifier.text;
+					const key = module + SEP + name;
+					const span: readonly [number, number] = [
+						identifier.start,
+						identifier.end,
+					];
+					const kind = scopes.kindOf(module, name);
+					if (kind !== undefined && kind !== "variable") {
+						report(
+							Codes.SetOfNonVariable,
+							`"${identifier.text}" is ${kind === "label" ? "a label" : kind === "function" ? "an expression macro" : "a constant"} - only a \`.var\` symbol can be \`.set\``,
+							span,
+							module,
+						);
+						break;
+					}
+					if (!variables.has(key)) {
+						report(
+							kind === "variable" ? Codes.SetBeforeVar : Codes.UndefinedSymbol,
+							kind === "variable"
+								? `"${identifier.text}" is set before its \`.var\` - a settable symbol has no forward references`
+								: `Undefined symbol "${identifier.text}" - \`.set\` updates a \`.var\` defined above`,
+							span,
+							module,
+							{ symbol: name },
+						);
+						break;
+					}
+					scopes.recordReference(module, name, span);
+					const env = narratedEnv(
+						scopedEnv(
+							moduleEnv(
+								moduleId,
+								scopes,
+								locationOf(current.name),
+								report,
+								target,
+								hooks,
+							),
+							scope,
+						),
+						statement.expansionTrail,
+						moduleId,
+						[],
+						containsSplice(content),
+					);
+					const value = evaluate(content.expression, env);
+					variables.set(key, value);
+					scopes.assignLocal(module, name, value);
+					break;
+				}
 				case "scope-block":
 					collectScopeBlock(content, scope);
 					break;
@@ -1286,6 +1359,7 @@ function collect(
 							currentAttributes: hooks.currentAttributes,
 							segmentInfo: hooks.segmentInfo,
 							currentDebugChannel: hooks.currentDebugChannel,
+							variables: hooks.variables,
 						},
 						scope,
 						statement.expansionTrail,
@@ -1893,6 +1967,17 @@ interface StackHooks {
 	segmentInfo?: (name: string) => SegmentInfo | undefined;
 	currentDebugChannel?: () => string;
 	popValue?: () => { value: Value | undefined } | undefined;
+	/**
+	 * The settable symbols' current values at this evaluation point, keyed
+	 * by qualified name (module SEP name). `.var`/`.set` write here in
+	 * collect order; a read of a variable-kind symbol answers from here -
+	 * `undefined` (not reached yet this pass) never falls back to the
+	 * table's previous-pass value. Render-time evaluation (`.res`) gets the
+	 * map as it stood when the item was collected.
+	 */
+	variables?: ReadonlyMap<string, Value | undefined>;
+	/** `.var`'s write into the variable table (collect only). */
+	defineVariable?: (key: string, value: Value | undefined) => void;
 }
 
 function moduleEnv(
@@ -1905,8 +1990,13 @@ function moduleEnv(
 ): EvalEnv {
 	return {
 		resolve: (name, origin, span) => {
-			if (span) scopes.recordReference(origin ?? moduleId, name, span);
-			return scopes.resolve(origin ?? moduleId, name);
+			const module = origin ?? moduleId;
+			if (span) scopes.recordReference(module, name, span);
+			// A settable symbol reads its value at this textual point.
+			if (scopes.kindOf(module, name) === "variable") {
+				return hooks?.variables?.get(module + SEP + name);
+			}
+			return scopes.resolve(module, name);
 		},
 		moduleId,
 		definitionOf: (name, origin) => {
@@ -2038,6 +2128,34 @@ function defineAssignment(
 	const span: readonly [number, number] = [start, end];
 	const definitionModule = origin ?? moduleId;
 
+	// `.var name = expr`: a settable symbol. Defined in the table (define-once
+	// per pass, kind "variable", value = the pass's last for tooling and
+	// convergence) and written into the collect-time variable table, which
+	// is what reads consult from here on. Any value, dictionaries included -
+	// held whole, never lowered into entry symbols (they could go stale).
+	if (assignment.varToken) {
+		const value = evaluate(assignment.expression, env);
+		const prior = scopes.defineLocal(
+			definitionModule,
+			text,
+			value,
+			"variable",
+			span,
+		);
+		if (prior) {
+			report(
+				Codes.AlreadyDefined,
+				`Symbol "${text}" is already defined`,
+				span,
+				definitionModule,
+				{ notes: [noteAt("First defined here", prior, definitionModule)] },
+			);
+			return;
+		}
+		hooks?.defineVariable?.(definitionModule + SEP + text, value);
+		return;
+	}
+
 	if (assignment.params) {
 		// An expression macro: a function-valued symbol. Interned per definition
 		// site so the value is identity-stable across passes (the fixpoint
@@ -2053,6 +2171,21 @@ function defineAssignment(
 				moduleId,
 			};
 			functionValues.set(assignment, fn);
+		}
+		// Pin the settable symbols the body reads to their values here: the
+		// body text sits at the definition, so that is where its reads
+		// happen - later `.set`s don't reach it, and applications stay pure.
+		// Refreshed per pass (the interned value is shared across passes).
+		if (hooks?.variables) {
+			const captured = new Map<string, Value | undefined>();
+			forEachIdentifier(assignment.expression, (token) => {
+				const module = token.origin ?? moduleId;
+				if (scopes.kindOf(module, token.text) === "variable") {
+					const key = module + SEP + token.text;
+					captured.set(key, hooks.variables!.get(key));
+				}
+			});
+			fn.captured = captured.size ? captured : undefined;
 		}
 		// A defaulted param can only be followed by defaulted params -
 		// positional call sites would be ambiguous otherwise.
@@ -2425,6 +2558,11 @@ function collectContent(
 				span: getExpressionLocation(content.count),
 				reportFile: getExpressionOrigin(content.count) ?? moduleId,
 				trail,
+				// The count evaluates at render; it must see the settable
+				// symbols as they are *here*.
+				variables: hooks?.variables?.size
+					? new Map(hooks.variables)
+					: undefined,
 			});
 			return location + (resSizes.get(output.name + "\0" + ordinal) ?? 0n);
 		}

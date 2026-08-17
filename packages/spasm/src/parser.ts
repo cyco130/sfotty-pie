@@ -369,6 +369,36 @@ class Parser {
 				};
 			}
 
+			// `.var name = expr` - a settable symbol's definition: an assignment
+			// with the mark. `.set name = expr` - the update; the name is a
+			// reference, not a definition.
+			case "var": {
+				this.#consume();
+				const identifier = this.#expect("identifier");
+				const operatorToken = this.#expect("=");
+				return {
+					type: "assignment",
+					identifier,
+					operatorToken,
+					expression: this.#expression(1),
+					attributes: [],
+					params: null,
+					varToken: token,
+				};
+			}
+			case "set": {
+				this.#consume();
+				const identifier = this.#expect("identifier");
+				const operatorToken = this.#expect("=");
+				return {
+					type: "set",
+					setToken: token,
+					identifier,
+					operatorToken,
+					expression: this.#expression(1),
+				};
+			}
+
 			case "assert": {
 				this.#consume();
 				const condition = this.#expression(1);
@@ -1953,6 +1983,7 @@ export type StatementContent =
 	| Byte
 	| Word
 	| Assignment
+	| SetDirective
 	| DefineSegment
 	| Segment
 	| Emit
@@ -2139,11 +2170,25 @@ export interface Assignment {
 	identifier: Token<"identifier">;
 	operatorToken: Token<"=" | ":=">;
 	expression: Expression;
+	/** Present on `.var name = expr`: a settable symbol - defined here, and
+	 * later `.set` statements change it. Every definition-enumerating pass
+	 * treats it as an ordinary definition (hygiene, arm/iteration scoping);
+	 * only the assembler cares that it can change. */
+	varToken?: Token<"var">;
 	/** Placement attributes; only `:=` definitions may carry them. */
 	attributes: Attribute[];
 	/** Parameters of an expression macro (`DOUBLE(x) = 2 * x`); null for a
 	 * plain definition. */
 	params: FunctionParam[] | null;
+}
+
+/** `.set name = expr` - update a settable symbol (`.var`) defined above. */
+export interface SetDirective {
+	type: "set";
+	setToken: Token<"set">;
+	identifier: Token<"identifier">;
+	operatorToken: Token<"=">;
+	expression: Expression;
 }
 
 /** One expression-macro parameter, with an optional default. */

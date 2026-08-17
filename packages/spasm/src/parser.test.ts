@@ -91,8 +91,10 @@ function content(c: StatementContent): string {
 				? `${head} ${c.operands.map(operand).join(", ")}`
 				: head;
 		}
+		case "set":
+			return `.set ${c.identifier.text} = ${expr(c.expression)}`;
 		case "assignment":
-			return `${c.identifier.text}${
+			return `${c.varToken ? ".var " : ""}${c.identifier.text}${
 				c.params ? `(${c.params.map((p) => p.nameToken.text).join(", ")})` : ""
 			} ${c.operatorToken.text} ${expr(c.expression)}${c.attributes
 				.map((a) => `, ${a.key.text}: ${expr(a.value)}`)

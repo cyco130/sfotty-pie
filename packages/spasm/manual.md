@@ -10,6 +10,7 @@ For the JavaScript API and the CLI, see the [readme](./readme.md); for the assem
 - [Source format](#source-format)
 - [Numbers, strings, and characters](#numbers-strings-and-characters)
 - [Symbols: constants and labels](#symbols-constants-and-labels)
+  - [Settable symbols](#settable-symbols)
   - [Anonymous labels](#anonymous-labels)
   - [Local labels](#local-labels)
 - [Expressions](#expressions)
@@ -105,11 +106,30 @@ start:             ; a label: the current location
 
 `=` defines a **constant** and `:=` defines a **label** (an address-valued symbol). Both take arbitrary expressions; the kind records intent - only labels may carry [address attributes](#integers-and-addresses), and constants may hold non-numeric values like [dictionaries](#dictionaries) and [expression macros](#expression-macros). `name:` is the positional form of a label: it binds `name` to the address the assembler is currently at.
 
-**Symbols are define-once.** There is no `.set`-style mutable variable; defining the same name twice is an error.
+**Symbols are define-once.** Defining the same name twice is an error. The one exception is explicit: a **settable symbol**, introduced with `.var name = expr` and changed with `.set name = expr` - see [Settable symbols](#settable-symbols).
 
 **Forward references work everywhere.** A symbol may be used before it is defined - in operands, in `.byte`/`.word` data, in other definitions (`SYM1 = SYM2 + 3` with `SYM2` defined later). The multipass engine resolves them; see [The multipass model](#the-multipass-model). One current limitation: a genuinely cyclic definition (`A = B` and `B = A`) is not specifically detected - it converges to unresolved and is reported as an undefined symbol.
 
 Symbols are scoped to their [module](#modules) and private unless exported.
+
+### Settable symbols
+
+`.var name = expr` defines a settable symbol; `.set name = expr` changes it. Everything else stays define-once, so the two keywords are the whole story: `.set` on a constant, label, or expression macro is an error, and so is a second `.var` of the same name.
+
+```
+.var count = 0
+.macro item text
+	.set count = count + 1     ; the writing module's `count`, at each expansion
+	.byte text, 0
+.endmacro
+item "one"
+item "two"
+.assert count = 2
+```
+
+The rule that makes them predictable: **a read is replaced by the value current at the read's textual position.** Reads see the last `.set` before them in source order (macro expansions included - a body's `.set` happens at each expansion site); a `.res` count, though it is measured later, still sees the value as of its line; `.if` conditions and `.for` iterations read as they run. There are **no forward references** - a read or `.set` before the `.var` is an error, never something that resolves later - and settable symbols are **module-private** (`.export .var` is an error). The value may be anything and may change kind (`.set v = "text"` after `.var v = 0` is fine).
+
+Scoping is lexical, like everything else: a `.var` inside a macro body is a fresh local per expansion (hygiene), a `.set` there reaches the nearest visible one - the body's own, else the _writing_ module's, so a library macro's counter lives in the library and callers cannot touch it. Inside `.for`/`.repeat` a body `.var` is per iteration and a `.set` on an outer symbol accumulates across iterations. A statement macro's parameter default is body text too, so `.macro foo bar = my_var` reads `my_var` at each expansion that omits `bar` - the current setting, not the one at the `.macro`. Expression macros are not expansions - their body text sits at the definition - so a settable symbol read inside one is **pinned to its value at the definition**; later `.set`s do not reach it, and applications stay pure.
 
 ### Anonymous labels
 
@@ -638,6 +658,7 @@ If the pass cap is hit without convergence (rare - it requires pathological layo
 | `.emit "NAME"`                                             | [Segments and output layout](#segments-and-output-layout) |
 | `.emplace "NAME"`                                          | [Segments and output layout](#segments-and-output-layout) |
 | `.discard "NAME"`                                          | [Segments and output layout](#segments-and-output-layout) |
+| `.var name = expr` / `.set name = expr`                    | [Settable symbols](#settable-symbols)                     |
 | `.if cond` / `.elseif cond` / `.else` / `.endif`           | [Conditional assembly](#conditional-assembly)             |
 | `.error message`                                           | [Conditional assembly](#conditional-assembly)             |
 | `.import "spec"` / `name = .import "spec"`                 | [Modules](#modules)                                       |

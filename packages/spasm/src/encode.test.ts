@@ -82,11 +82,11 @@ describe("errors", () => {
 	test("unsupported addressing mode", () => {
 		expect(encodeSrc("nop $1234", { value: 0x1234n })).toEqual({
 			bytes: [],
-			reports: ["NOP has no absolute addressing mode"],
+			reports: ["`nop` has no absolute addressing mode"],
 		});
 		expect(encodeSrc("lda")).toEqual({
 			bytes: [],
-			reports: ["LDA has no implied addressing mode"],
+			reports: ["`lda` has no implied addressing mode"],
 		});
 	});
 

@@ -1425,6 +1425,66 @@ function evaluateBuiltin(
 			return isOperand(value) ? 1n : 0n;
 		case "is_null":
 			return typeof value === "object" && value.type === "null" ? 1n : 0n;
+		// `.addressing_mode_name(operand)`: the mode an operand would select,
+		// spelled the way diagnostics spell modes ("(indirect,X)", "zero
+		// page,Y", ...). Shape decides for most; a simple or indexed operand
+		// is zero page or absolute by its value - a mark forces, an unmarked
+		// place or integer goes by range (unresolved -> unresolved). Without
+		// an instruction there is no "relative" or "implied": a branch's
+		// target is a simple operand here.
+		case "addressing_mode_name": {
+			const shape = isOperand(value) ? value.shape : "simple";
+			const inner = isOperand(value) ? value.value : value;
+			const width = (): "zero page" | "absolute" | undefined => {
+				if (inner === undefined) return undefined;
+				if (isAddressValue(inner)) {
+					if (inner.addrsize === 1) return "zero page";
+					if (inner.addrsize === 2) return "absolute";
+					return inner.base < 0x100n ? "zero page" : "absolute";
+				}
+				if (typeof inner === "bigint") {
+					return inner >= 0n && inner < 0x100n ? "zero page" : "absolute";
+				}
+				env.report(
+					Codes.OperandType,
+					`\`.addressing_mode_name\` takes an operand, not ${aKind(inner)}`,
+					getExpressionLocation(expr.args[0]!),
+					origin,
+				);
+				return undefined;
+			};
+			switch (shape) {
+				case "a":
+					return "accumulator";
+				case "x":
+				case "y":
+					env.report(
+						Codes.OperandType,
+						"A register operand has no addressing mode",
+						getExpressionLocation(expr.args[0]!),
+						origin,
+					);
+					return undefined;
+				case "immediate":
+					return "immediate";
+				case "indirect":
+					return "indirect";
+				case "x_indexed_indirect":
+					return "(indirect,X)";
+				case "indirect_y_indexed":
+					return "(indirect),Y";
+				case "x_indexed":
+				case "y_indexed": {
+					const w = width();
+					return w === undefined
+						? undefined
+						: `${w},${shape === "x_indexed" ? "X" : "Y"}`;
+				}
+				case "simple":
+					return width();
+			}
+			break;
+		}
 		case "operand_value": {
 			if (!isOperand(value)) {
 				env.report(

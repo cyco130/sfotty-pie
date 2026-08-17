@@ -104,6 +104,8 @@ export function encodeInstruction(
 ): number[] {
 	const { mnemonic, operands } = instruction;
 	const name = mnemonic.text.toUpperCase();
+	// How diagnostics spell the instruction: the mnemonic as written, quoted.
+	const display = `\`${mnemonic.text}\``;
 	// Mnemonics are lowercase-only: the hardware vocabulary stays out of the
 	// case-variant space, so a user macro like `jne` is exactly as
 	// first-class as the built-in set.
@@ -142,7 +144,7 @@ export function encodeInstruction(
 		const second = expressionOf(operands[1]!);
 		context.report(
 			Codes.TooManyOperands,
-			`Too many operands for ${name}`,
+			`Too many operands for ${display}`,
 			getOperandLocation(operands[1]!),
 			second ? getExpressionOrigin(second) : mnemonic.origin,
 		);
@@ -228,7 +230,7 @@ export function encodeInstruction(
 			getOperandPunctuationTokens(operand).every((t) => t.origin === file);
 		context.report(
 			Codes.NoSuchAddressingMode,
-			`${name} has no ${MODE_NAMES[mode]} addressing mode`,
+			`${display} has no ${MODE_NAMES[mode]} addressing mode`,
 			uniform ? getOperandLocation(operand) : span,
 			file,
 			{ instruction: true },
@@ -273,7 +275,7 @@ export function encodeInstruction(
 			if (mode === "abs" || mode === "abx" || mode === "aby") {
 				context.report(
 					Codes.ForcedModeUnavailable,
-					`${name} has no zeropage form for this operand shape`,
+					`${display} has no zeropage form for this operand shape`,
 					span,
 					file,
 				);
@@ -302,7 +304,7 @@ export function encodeInstruction(
 		if (value.readable === 0 && access !== "write") {
 			context.report(
 				Codes.ReadFromWriteOnly,
-				`${name} reads a write-only place${access === "rmw" ? " (read-modify-write reads first)" : ""} - \`.address(x, readable: 1)\` overrides deliberately`,
+				`${display} reads a write-only place${access === "rmw" ? " (read-modify-write reads first)" : ""} - \`.address(x, readable: 1)\` overrides deliberately`,
 				span,
 				file,
 			);
@@ -310,7 +312,7 @@ export function encodeInstruction(
 		if (value.writable === 0 && access !== "read") {
 			context.report(
 				Codes.WriteToReadOnly,
-				`${name} writes a read-only place - \`.address(x, writable: 1)\` overrides deliberately`,
+				`${display} writes a read-only place - \`.address(x, writable: 1)\` overrides deliberately`,
 				span,
 				file,
 			);

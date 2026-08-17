@@ -888,7 +888,7 @@ describe("macros", () => {
 	});
 
 	test("a real instruction rejects an operand list", () => {
-		expect(asm("lda 1, 2\n").messages).toContain("Too many operands for LDA");
+		expect(asm("lda 1, 2\n").messages).toContain("Too many operands for `lda`");
 	});
 
 	test("an .out param defines a caller-visible symbol", () => {
@@ -2615,7 +2615,7 @@ describe("macro-expansion diagnostics", () => {
 		expect(result.diagnostics).toHaveLength(1);
 		const error = result.diagnostics[0]!;
 		expect(error.code).toBe("SP3003");
-		expect(error.message).toBe("ADC has no indirect addressing mode");
+		expect(error.message).toBe("`adc` has no indirect addressing mode");
 		// The call-site argument, whole operand: the parens are the caller's
 		// tokens too, so the span widens past the expression.
 		expect(error.file).toBe("main");
@@ -4723,7 +4723,7 @@ describe("operand typing", () => {
 
 	test("an unsatisfiable force is an error", () => {
 		expect(asm("jmp .zeropage($20)\n").messages).toEqual([
-			"JMP has no zeropage form for this operand shape",
+			"`jmp` has no zeropage form for this operand shape",
 		]);
 		expect(asm("lda (.absolute($20)),y\n").messages).toEqual([
 			"An indirect pointer is zeropage-wide - it cannot be forced absolute",
@@ -4980,20 +4980,20 @@ describe("access flags: readable/writable", () => {
 			asm(HW + "sta HPOSP0\nlda M0PF\nsta CONSOL\nlda CONSOL\n").messages,
 		).toEqual([]);
 		expect(asm(HW + "lda HPOSP0\n").messages).toEqual([
-			"LDA reads a write-only place - `.address(x, readable: 1)` overrides deliberately",
+			"`lda` reads a write-only place - `.address(x, readable: 1)` overrides deliberately",
 		]);
 		expect(asm(HW + "sta M0PF\n").messages).toEqual([
-			"STA writes a read-only place - `.address(x, writable: 1)` overrides deliberately",
+			"`sta` writes a read-only place - `.address(x, writable: 1)` overrides deliberately",
 		]);
 		expect(asm(HW + "cmp M0PF,x\nbit M0PF\n").messages).toEqual([]);
 	});
 
 	test("read-modify-write does both", () => {
 		expect(asm(HW + "inc WSYNC\n").messages).toEqual([
-			"INC reads a write-only place (read-modify-write reads first) - `.address(x, readable: 1)` overrides deliberately",
+			"`inc` reads a write-only place (read-modify-write reads first) - `.address(x, readable: 1)` overrides deliberately",
 		]);
 		expect(asm(HW + "asl M0PF\n").messages).toEqual([
-			"ASL writes a read-only place - `.address(x, writable: 1)` overrides deliberately",
+			"`asl` writes a read-only place - `.address(x, writable: 1)` overrides deliberately",
 		]);
 	});
 
@@ -5014,7 +5014,7 @@ describe("access flags: readable/writable", () => {
 			'.define_segment "ROM", writable: 0\n.segment "ROM"\n.org $A000\nflag:\n.byte 0\n' +
 			'.segment "OUTPUT"\n';
 		expect(asm(rom + 'sta flag\n.emit "ROM"\n').messages).toEqual([
-			"STA writes a read-only place - `.address(x, writable: 1)` overrides deliberately",
+			"`sta` writes a read-only place - `.address(x, writable: 1)` overrides deliberately",
 		]);
 		expect(
 			asm(rom + 'lda flag\nsta .address(flag, writable: 1)\n.emit "ROM"\n')
@@ -5180,8 +5180,8 @@ describe("expansion narration for splice-dependent body errors", () => {
 			"mwa (5678), $6002\n";
 		const result = assemble(src, "t");
 		expect(result.diagnostics.map((d) => d.message)).toEqual([
-			"LDA has no indirect addressing mode",
-			"LDA has no indirect addressing mode",
+			"`lda` has no indirect addressing mode",
+			"`lda` has no indirect addressing mode",
 		]);
 		// Attributed to the body operand, narrated to each call.
 		for (const [i, d] of result.diagnostics.entries()) {
@@ -5200,7 +5200,7 @@ describe("expansion narration for splice-dependent body errors", () => {
 			"t",
 		);
 		expect(result.diagnostics.map((d) => d.message)).toEqual([
-			"LDA has no indirect addressing mode",
+			"`lda` has no indirect addressing mode",
 		]);
 		expect(result.diagnostics[0]!.notes ?? []).toEqual([]);
 	});
@@ -5216,6 +5216,49 @@ describe("expansion narration for splice-dependent body errors", () => {
 		]);
 		expect(r.diagnostics[0]!.notes?.map((n) => n.message)).toEqual([
 			"While expanding `use`",
+		]);
+	});
+});
+
+describe(".addressing_mode_name", () => {
+	test("names the mode an operand would select", () => {
+		const { bytes, messages } = asm(
+			".macro show op\n\t.byte .addressing_mode_name(op) = NAME\n.endmacro\n" +
+				'NAME = "immediate"\nshow #1\n' +
+				"ZP := $80\nABS := $600\n" +
+				'.assert .addressing_mode_name(ZP) = "zero page"\n' +
+				'.assert .addressing_mode_name(ABS) = "absolute"\n' +
+				'.assert .addressing_mode_name(.zeropage($80)) = "zero page"\n' +
+				'.assert .addressing_mode_name(.absolute($80)) = "absolute"\n' +
+				'.assert .addressing_mode_name($10) = "zero page"\n' +
+				'.assert .addressing_mode_name(.x_indexed_operand(ZP)) = "zero page,X"\n' +
+				'.assert .addressing_mode_name(.y_indexed_operand(ABS)) = "absolute,Y"\n' +
+				'.assert .addressing_mode_name(.indirect_operand(ABS)) = "indirect"\n' +
+				'.assert .addressing_mode_name(.x_indexed_indirect_operand(ZP)) = "(indirect,X)"\n' +
+				'.assert .addressing_mode_name(.indirect_y_indexed_operand(ZP)) = "(indirect),Y"\n' +
+				'.assert .addressing_mode_name(.a_operand()) = "accumulator"\n' +
+				'.assert .addressing_mode_name(.immediate_operand(5)) = "immediate"\n',
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([1]);
+	});
+
+	test("shaped macro arguments report their mode", () => {
+		const { bytes, messages } = asm(
+			".macro tag op\n\t.byte .length(.addressing_mode_name(op))\n.endmacro\n" +
+				"tag ($80),y\ntag $600,x\ntag #3\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual(["(indirect),Y".length, "absolute,X".length, 9]);
+	});
+
+	test("registers and non-operands are errors", () => {
+		expect(
+			asm(".macro t op\n\t.byte .addressing_mode_name(op)\n.endmacro\nt x\n")
+				.messages,
+		).toEqual(["A register operand has no addressing mode"]);
+		expect(asm('.byte .addressing_mode_name("s")\n').messages).toEqual([
+			"`.addressing_mode_name` takes an operand, not a string",
 		]);
 	});
 });

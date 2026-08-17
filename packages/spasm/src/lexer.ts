@@ -108,6 +108,7 @@ export const DOT_KEYWORDS = [
 	"filter",
 	"reduce",
 	"operand_value",
+	"addressing_mode_name",
 	"null",
 	"is_null",
 	"if",

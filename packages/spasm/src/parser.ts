@@ -1168,6 +1168,7 @@ class Parser {
 			case "peek":
 			case "dpeek":
 			case "dump":
+			case "addressing_mode_name":
 			case "operand_value": {
 				this.#consume();
 				const openingBracketToken = this.#expect("(");
@@ -2340,6 +2341,7 @@ export const BUILTIN_NAMES = [
 	"is_function",
 	"is_operand",
 	"operand_value",
+	"addressing_mode_name",
 	"is_null",
 	"is_list",
 	"length",

@@ -154,6 +154,8 @@ export const Codes = {
 	SegmentNotInMap: "SP3048",
 	SegmentMapType: "SP3049",
 	SegmentMapIncomplete: "SP3050",
+	LoadWithoutRun: "SP3051",
+	RunWithoutLoad: "SP3052",
 
 	// 6xxx - lints (warnings)
 	UnusedSymbol: "SP6001",

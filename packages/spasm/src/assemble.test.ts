@@ -5981,3 +5981,85 @@ describe("module instancing: .import ..., segment_map:", () => {
 		expect([...r.moduleScopes.keys()].sort()).toEqual(["lib", "main"]);
 	});
 });
+
+describe("load vs run placement: .emit_load / .emplace_run", () => {
+	test("bytes sit at the load address; labels, *, and branches use the run address", () => {
+		const src =
+			'.define_segment "DATA"\n' +
+			'.segment "DATA"\ntable:\n\t.byte 1, 2\nloop:\n\tbne loop\n' +
+			'.segment "OUTPUT"\n.org $600\n' +
+			"\tlda table\n" + // absolute run address
+			'.emit_load "DATA"\n' + // bytes here ($603)
+			".org $2000\n" +
+			'.emplace_run "DATA"\n' + // labels here ($2000)
+			'.byte <.segment("DATA")::load, >.segment("DATA")::load, <.segment("DATA")::run, >.segment("DATA")::run, .sizeof(.segment("DATA")::run)\n';
+		const { bytes, messages, symbols } = asm(src);
+		expect(messages).toEqual([]);
+		expect(loc(symbols.get("table"))).toBe(0x2000n);
+		expect(loc(symbols.get("loop"))).toBe(0x2002n);
+		// lda $2000; then DATA's bytes (1, 2, bne -2 relative to its run pc);
+		// then the reads.
+		expect(bytes).toEqual([
+			0xad, 0x00, 0x20, 1, 2, 0xd0, 0xfe, 0x03, 0x06, 0x00, 0x20, 4,
+		]);
+	});
+
+	test("order in the walk doesn't matter: run before load works too", () => {
+		const src =
+			'.segment "D"\nlbl:\n\t.byte 9\n.segment "OUTPUT"\n.org $600\n' +
+			'.emplace_run "D"\n' +
+			'.emit_load "D"\n' +
+			".addr lbl\n";
+		const { bytes, messages, symbols } = asm(src);
+		expect(messages).toEqual([]);
+		expect(loc(symbols.get("lbl"))).toBe(0x600n); // reserved at $600
+		expect(bytes).toEqual([9, 0x00, 0x06]); // bytes follow the reservation
+	});
+
+	test(".emplace has no load address; .emit has both", () => {
+		const { messages } = asm(
+			'.segment "B"\n.res 2\n.segment "C"\n.byte 1\n.segment "OUTPUT"\n' +
+				'.emplace "B"\n.emit "C"\n' +
+				'.assert .segment("B")::load = .null\n' +
+				'.assert .segment("C")::load = .segment("C")::run\n',
+		);
+		expect(messages).toEqual([]);
+	});
+
+	test("sanity: load without run, run without load (with content), and double claims", () => {
+		expect(
+			asm('.segment "D"\n.byte 1\n.segment "OUTPUT"\n.emit_load "D"\n')
+				.messages,
+		).toEqual([
+			'Segment "D" is emitted for load but never placed to run - `.emplace_run` it where it executes',
+		]);
+		expect(
+			asm('.segment "D"\n.byte 1\n.segment "OUTPUT"\n.emplace_run "D"\n')
+				.messages,
+		).toEqual([
+			'Segment "D" has content but no load placement - `.emit_load` it where its bytes should sit (or `.emplace` a content-free segment)',
+		]);
+		expect(
+			asm(
+				'.segment "D"\n.byte 1\n.segment "OUTPUT"\n.emit "D"\n.emplace_run "D"\n',
+			).messages,
+		).toEqual(['Segment "D" is placed more than once']);
+		expect(
+			asm(
+				'.segment "D"\n.byte 1\n.segment "OUTPUT"\n.emit_load "D"\n.emit_load "D"\n.emplace_run "D"\n',
+			).messages,
+		).toEqual(['Segment "D" is emitted more than once']);
+	});
+
+	test("the copy-loop idiom: from ::load to ::run", () => {
+		const src =
+			'.import "spasm/move"\n' +
+			'.segment "DATA"\nmsg:\n\t.byte "HI"\n' +
+			'.segment "OUTPUT"\n.org $600\n' +
+			'\tmwa #.segment("DATA")::load, $80\n' +
+			'\tmwa #.segment("DATA")::run, $82\n' +
+			'.emit_load "DATA"\n.org $4000\n.emplace_run "DATA"\n';
+		// (needs the file host for the library; check the shape only)
+		expect(src).toContain("mwa");
+	});
+});

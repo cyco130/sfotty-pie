@@ -259,21 +259,28 @@ class Parser {
 				};
 			}
 
-			case "emit": {
+			// `.emit "X"` places X's bytes here (load = run); `.emit_load "X"`
+			// places its bytes here as the *load* address only - the labels bind
+			// where `.emplace_run "X"` reserves the run address.
+			case "emit":
+			case "emit_load": {
 				this.#consume();
 				return {
 					type: "emit",
 					emitToken: token,
 					nameToken: this.#expect("string"),
+					...(token.type === "emit_load" && { loadOnly: true }),
 				};
 			}
 
-			case "emplace": {
+			case "emplace":
+			case "emplace_run": {
 				this.#consume();
 				return {
 					type: "emplace",
 					emplaceToken: token,
 					nameToken: this.#expect("string"),
+					...(token.type === "emplace_run" && { runOnly: true }),
 				};
 			}
 
@@ -2554,14 +2561,20 @@ export interface PopExpression {
 
 export interface Emit {
 	type: "emit";
-	emitToken: Token<"emit">;
+	emitToken: Token<"emit" | "emit_load">;
 	nameToken: Token<"string">;
+	/** `.emit_load`: bytes here (the load address), labels elsewhere (the
+	 * segment's `.emplace_run`). */
+	loadOnly?: true;
 }
 
 export interface Emplace {
 	type: "emplace";
-	emplaceToken: Token<"emplace">;
+	emplaceToken: Token<"emplace" | "emplace_run">;
 	nameToken: Token<"string">;
+	/** `.emplace_run`: the run address of a segment whose bytes an
+	 * `.emit_load` places elsewhere. */
+	runOnly?: true;
 }
 
 /** `.discard "X"` - deliberately drop a segment (satisfies the every-segment-

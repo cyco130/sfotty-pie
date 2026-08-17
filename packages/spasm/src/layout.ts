@@ -56,6 +56,12 @@ export type Item =
 			/** The macro-expansion path that produced the statement, for
 			 * "while expanding" notes on render-time diagnostics. */
 			trail?: readonly ExpansionSite[];
+			/** `.emit_load`: bytes here (load address), labels bind at the
+			 * segment's `.emplace_run`. */
+			loadOnly?: true;
+			/** `.emplace_run`: the run address (labels bind here) of a segment
+			 * whose bytes an `.emit_load` places elsewhere. */
+			runOnly?: true;
 	  }
 	| {
 			/** A run boundary for automatic label sizing - pushed where the
@@ -120,8 +126,12 @@ type Reporter = (
 
 export interface RenderResult {
 	bytes: number[];
-	/** The base (absolute load address) each rendered segment landed at. */
+	/** The *run* base each rendered segment landed at - where its labels
+	 * point (`.emit`, `.emplace`, `.emplace_run`). */
 	bases: Map<string, bigint>;
+	/** The *load* base - where its bytes sit (`.emit`, `.emit_load`); null
+	 * for a segment placed to run only (`.emplace`), whose bytes are nowhere. */
+	loadBases: Map<string, bigint | null>;
 	/**
 	 * Resolved size of each `res` item, keyed by segment name + NUL + the
 	 * item's ordinal among the segment's `res` items. Fed back into the next
@@ -151,17 +161,22 @@ export function render(
 	defineLabel: DefineLabel,
 	evaluateAt: EvaluateAt,
 	report: Reporter,
+	previousBases: ReadonlyMap<string, bigint> = new Map(),
 ): RenderResult {
 	const bases = new Map<string, bigint>();
+	const loadBases = new Map<string, bigint | null>();
 	const resSizes = new Map<string, bigint>();
 	const sizes = new Map<string, bigint>();
+	// A segment renders once per pass, when the walk first reaches either of
+	// its placements; the other placement reuses the bytes.
+	const rendered = new Map<string, number[]>();
 	const onStack = new Set<string>();
-	// The placement site (`.emit`/`.emplace` item) of each placed segment, for
-	// "first placed here" and cycle-chain notes; the root has no site.
-	const placements = new Map<
-		string,
-		{ span: readonly [number, number]; moduleId: string }
-	>();
+	// The placement sites of each placed segment - run side and load side
+	// separately (`.emit` is both) - for "first placed here" and cycle-chain
+	// notes; the root has no site.
+	type Site = { span: readonly [number, number]; moduleId: string };
+	const placements = new Map<string, Site>(); // run side (any placement)
+	const loadPlacements = new Map<string, Site>();
 	const stackList: string[] = [];
 
 	const placementNote = (message: string, name: string): MessageNote[] => {
@@ -309,9 +324,14 @@ export function render(
 						);
 						break;
 					}
-					// A second placement would assign the segment a second base -
-					// two contradictory addresses for every label in it.
-					if (bases.has(sub.name)) {
+					// Which sides this placement claims: `.emit` both, `.emplace`
+					// run, `.emit_load` load, `.emplace_run` run. A second claim of
+					// a side is a contradiction (two addresses for the labels, or
+					// two copies of the bytes).
+					const claimsRun = !(item.kind === "emit" && item.loadOnly);
+					const claimsLoad = item.kind === "emit";
+					const site: Site = { span: item.span, moduleId: item.moduleId };
+					if (claimsRun && placements.has(sub.name)) {
 						report(
 							Codes.PlacedMoreThanOnce,
 							`Segment "${sub.name}" is placed more than once`,
@@ -321,10 +341,28 @@ export function render(
 						);
 						break;
 					}
-					placements.set(sub.name, {
-						span: item.span,
-						moduleId: item.moduleId,
-					});
+					if (claimsLoad && loadPlacements.has(sub.name)) {
+						const first = loadPlacements.get(sub.name)!;
+						report(
+							Codes.PlacedMoreThanOnce,
+							`Segment "${sub.name}" is emitted more than once`,
+							item.span,
+							item.moduleId,
+							{
+								notes: [
+									{
+										message: "First emitted here",
+										start: first.span[0],
+										end: first.span[1],
+										file: first.moduleId,
+									},
+								],
+							},
+						);
+						break;
+					}
+					if (claimsRun) placements.set(sub.name, site);
+					if (claimsLoad) loadPlacements.set(sub.name, site);
 					if (emplaced && item.kind === "emit") {
 						report(
 							Codes.EmitInsideEmplaced,
@@ -333,13 +371,34 @@ export function render(
 							item.moduleId,
 						);
 					}
-					const subBytes = renderSegment(
-						sub,
-						lc,
-						emplaced || item.kind === "emplace",
-					);
-					if (item.kind === "emit") bytes.push(...subBytes);
-					lc += BigInt(subBytes.length); // emplace reserves without emitting
+					// The run base the segment renders against: this placement
+					// if it claims the run side; for a load-only placement, the
+					// run base already assigned this pass (`.emplace_run` reached
+					// first) or the previous pass's (one pass of lag, absorbed by
+					// the fixpoint) - and, failing both, here.
+					const runBase = claimsRun
+						? lc
+						: (bases.get(sub.name) ?? previousBases.get(sub.name) ?? lc);
+					let subBytes = rendered.get(sub.name);
+					if (subBytes === undefined) {
+						subBytes = renderSegment(
+							sub,
+							runBase,
+							emplaced || (item.kind === "emplace" && !item.runOnly),
+						);
+						rendered.set(sub.name, subBytes);
+					} else if (claimsRun) {
+						// Rendered already by an earlier `.emit_load` (against a
+						// lagging base): this is the real run base for next pass.
+						bases.set(sub.name, lc);
+					}
+					if (claimsLoad) {
+						loadBases.set(sub.name, lc);
+						bytes.push(...subBytes);
+					} else if (item.kind === "emplace" && !item.runOnly) {
+						loadBases.set(sub.name, null); // run only: bytes nowhere
+					}
+					lc += BigInt(subBytes.length); // a reservation advances too
 					break;
 				}
 			}
@@ -377,5 +436,6 @@ export function render(
 
 	const root = segments.get(rootName);
 	const bytes = root ? renderSegment(root, 0n, false) : [];
-	return { bytes, bases, resSizes, sizes };
+	loadBases.set(rootName, 0n);
+	return { bytes, bases, loadBases, resSizes, sizes };
 }

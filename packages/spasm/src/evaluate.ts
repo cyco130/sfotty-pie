@@ -1861,16 +1861,21 @@ function anchorSite(
 /** What `.segment(name)` reads: declared attributes plus placement. */
 export interface SegmentInfo {
 	attributes: SegmentAttributes;
-	/** Rendered base and byte size; `undefined` = not placed (yet), `null` =
-	 * discarded (never placed, by decision). */
+	/** Rendered *run* base (where labels point) and byte size; `undefined`
+	 * = not placed (yet), `null` = discarded (never placed, by decision). */
 	base: bigint | null | undefined;
 	size: bigint | null | undefined;
+	/** Rendered *load* base (where the bytes sit): `undefined` = not placed
+	 * (yet), `null` = no bytes anywhere (`.emplace`d, or discarded). */
+	loadBase: bigint | null | undefined;
 }
 
 /**
  * `.segment(name)`: the segment's attributes as a dictionary -
- * `{ addrspace, readable, writable, addrsize, load, run }`. `load` (where the bytes
- * sit) and `run` (where the code expects to execute) are today one address,
+ * `{ addrspace, readable, writable, addrsize, load, run }`. `run` is where
+ * the code expects to execute (labels, `*`); `load` is where its bytes sit
+ * in the file's image - the same address under `.emit`, different under
+ * `.emit_load`/`.emplace_run`, `.null` for a run-only `.emplace`. Both are
  * `.address(base, size: rendered size)` carrying the segment's inheritable
  * attributes; a discarded segment has `.null` for both; an unplaced one has
  * them unresolved (the entries settle when render places it).
@@ -1913,19 +1918,21 @@ function segmentValue(
 	const { attributes } = info;
 	const nullable = (v: bigint | number | null): Value =>
 		v === null ? NULL : BigInt(v);
-	let place: Value | undefined;
-	if (info.base === null || info.size === null) place = NULL;
-	else if (info.base !== undefined && info.size !== undefined) {
-		place = {
+	const placeAt = (base: bigint | null | undefined): Value | undefined => {
+		if (base === null || info.size === null) return NULL;
+		if (base === undefined || info.size === undefined) return undefined;
+		return {
 			type: "address",
-			base: wrapBase(info.base, addressSpace(null)),
+			base: wrapBase(base, addressSpace(null)),
 			size: info.size,
 			addrsize: null,
 			addrspace: attributes.addrspace ?? 0n,
 			readable: attributes.readable ?? 1,
 			writable: attributes.writable ?? 1,
 		};
-	}
+	};
+	const run = placeAt(info.base);
+	const load = placeAt(info.loadBase);
 	return {
 		type: "dict",
 		entries: new Map<string, Value | undefined>([
@@ -1933,8 +1940,8 @@ function segmentValue(
 			["readable", nullable(attributes.readable ?? 1)],
 			["writable", nullable(attributes.writable ?? 1)],
 			["addrsize", nullable(attributes.addrsize ?? 2)],
-			["load", place],
-			["run", place],
+			["load", load],
+			["run", run],
 		]),
 	};
 }

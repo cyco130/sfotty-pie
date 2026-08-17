@@ -135,6 +135,8 @@ export const DOT_KEYWORDS = [
 	"library",
 	"weak",
 	"segment_map",
+	"emit_load",
+	"emplace_run",
 	"dbgtrace",
 	"dbgassert",
 	"dbgchannel",

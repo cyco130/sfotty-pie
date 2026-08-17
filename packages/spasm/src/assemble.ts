@@ -398,7 +398,8 @@ function assembleModules(
 	let output: number[] = [];
 	let diagnostics: Message[] = [];
 	let debugRecords: PendingDebugRecord[] = [];
-	let bases = new Map<string, bigint>(); // segment bases from the previous render
+	let bases = new Map<string, bigint>(); // segment run bases from the previous render
+	let loadBases = new Map<string, bigint | null>(); // and load bases
 	let resSizes = new Map<string, bigint>(); // `res` sizes from the previous render
 	let sizes = new Map<string, bigint>(); // segment sizes from the previous render
 	// declared segment attributes from the previous collect
@@ -490,6 +491,7 @@ function assembleModules(
 			scopes,
 			report,
 			bases,
+			loadBases,
 			resSizes,
 			sizes,
 			previousSegments,
@@ -520,18 +522,55 @@ function assembleModules(
 		// with `.emit`/`.emplace` somewhere, or deliberately dropped with
 		// `.discard`. This is the typo net: a stray `.segment "CODW"` must not
 		// silently orphan its bytes.
+		// `placedAt` = the run side (`.emit`/`.emplace`/`.emplace_run`);
+		// `loadPlacedAt` = the load side (`.emit`/`.emit_load`). A segment
+		// needs a run placement (or a discard); one that carries content and
+		// is placed to run only by `.emplace_run` needs a load placement too,
+		// and a `.emit_load` needs its `.emplace_run`.
 		const placedAt = new Map<string, SegmentSite>();
+		const loadPlacedAt = new Map<string, SegmentSite>();
+		const runOnlyAt = new Map<string, SegmentSite>();
 		for (const segment of segments.values()) {
 			for (const item of segment.items) {
+				if (item.kind !== "emit" && item.kind !== "emplace") continue;
+				const site = { span: item.span, moduleId: item.moduleId };
+				const claimsRun = !(item.kind === "emit" && item.loadOnly);
+				const claimsLoad = item.kind === "emit";
+				if (claimsRun && !placedAt.has(item.segment))
+					placedAt.set(item.segment, site);
+				if (claimsLoad && !loadPlacedAt.has(item.segment))
+					loadPlacedAt.set(item.segment, site);
 				if (
-					(item.kind === "emit" || item.kind === "emplace") &&
-					!placedAt.has(item.segment)
+					item.kind === "emplace" &&
+					item.runOnly &&
+					!runOnlyAt.has(item.segment)
 				) {
-					placedAt.set(item.segment, {
-						span: item.span,
-						moduleId: item.moduleId,
-					});
+					runOnlyAt.set(item.segment, site);
 				}
+			}
+		}
+		for (const [name, site] of loadPlacedAt) {
+			if (!placedAt.has(name) && segments.has(name) && !discards.has(name)) {
+				report(
+					Codes.LoadWithoutRun,
+					`Segment "${name}" is emitted for load but never placed to run - \`.emplace_run\` it where it executes`,
+					site.span,
+					site.moduleId,
+				);
+			}
+		}
+		for (const [name, site] of runOnlyAt) {
+			const segment = segments.get(name);
+			const hasContent = segment?.items.some(
+				(item) => item.kind === "bytes" && item.bytes.length > 0,
+			);
+			if (hasContent && !loadPlacedAt.has(name)) {
+				report(
+					Codes.RunWithoutLoad,
+					`Segment "${name}" has content but no load placement - \`.emit_load\` it where its bytes should sit (or \`.emplace\` a content-free segment)`,
+					site.span,
+					site.moduleId,
+				);
 			}
 		}
 		for (const [name, site] of discards) {
@@ -556,7 +595,12 @@ function assembleModules(
 			}
 		}
 		for (const name of segments.keys()) {
-			if (name === "OUTPUT" || placedAt.has(name) || discards.has(name)) {
+			if (
+				name === "OUTPUT" ||
+				placedAt.has(name) ||
+				loadPlacedAt.has(name) || // reported above, more specifically
+				discards.has(name)
+			) {
 				continue;
 			}
 			const seen = firstSeen.get(name);
@@ -612,6 +656,7 @@ function assembleModules(
 					],
 					symbol: options?.symbol,
 				}),
+			bases,
 		);
 		// A zero-page segment (`addrsize: 1`) must land wholly inside page
 		// zero: checked against where this render put it. (Its addresses still
@@ -652,6 +697,8 @@ function assembleModules(
 		const previousAttributes = segmentAttributes;
 		output = result.bytes;
 		bases = result.bases;
+		const previousLoadBases = loadBases;
+		loadBases = result.loadBases;
 		resSizes = result.resSizes;
 		sizes = result.sizes;
 		segmentAttributes = collected.segmentAttributes;
@@ -677,6 +724,7 @@ function assembleModules(
 			!scopes.changedSince(snapshot) &&
 			bytesEqual(output, previous) &&
 			mapsEqual(bases, previousBases) &&
+			mapsEqual(loadBases, previousLoadBases) &&
 			mapsEqual(resSizes, previousResSizes) &&
 			mapsEqual(sizes, previousSizes) &&
 			attributeMapsEqual(segmentAttributes, previousAttributes)
@@ -932,6 +980,7 @@ function assembleModules(
 			attributes: segment.attributes,
 			base: discarded ? null : bases.get(name),
 			size: discarded ? null : sizes.get(name),
+			loadBase: discarded ? null : loadBases.get(name),
 		});
 	}
 
@@ -1110,6 +1159,7 @@ function collect(
 	scopes: Scopes,
 	report: Reporter,
 	bases: Map<string, bigint>,
+	loadBases: Map<string, bigint | null>,
 	resSizes: Map<string, bigint>,
 	sizes: Map<string, bigint>,
 	previous: PreviousSegments,
@@ -1185,6 +1235,7 @@ function collect(
 			},
 			base: discarded ? null : bases.get(name),
 			size: discarded ? null : sizes.get(name),
+			loadBase: discarded ? null : loadBases.get(name),
 		};
 	};
 	// The declaration sites (segment + key), for the conflict note.
@@ -1670,6 +1721,10 @@ function collect(
 						moduleId: file,
 						span: [content.nameToken.start, content.nameToken.end],
 						trail: statement.expansionTrail,
+						...(content.type === "emit" &&
+							content.loadOnly && { loadOnly: true as const }),
+						...(content.type === "emplace" &&
+							content.runOnly && { runOnly: true as const }),
 					});
 					rootContentAt(
 						[content.nameToken.start, content.nameToken.end],
@@ -2445,8 +2500,8 @@ function attributeMapsEqual(
 }
 
 function mapsEqual(
-	a: ReadonlyMap<string, bigint>,
-	b: ReadonlyMap<string, bigint>,
+	a: ReadonlyMap<string, bigint | null>,
+	b: ReadonlyMap<string, bigint | null>,
 ): boolean {
 	if (a.size !== b.size) return false;
 	for (const [key, value] of a) {

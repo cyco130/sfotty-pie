@@ -70,6 +70,28 @@ class Parser {
 		};
 	}
 
+	// A statement inside a block body (`.if` arm, `.macro`/`.for`/`.repeat`/
+	// `.scope` body): a parse error in it is recorded and the rest of its
+	// line skipped, and the *block keeps parsing* - so one bad line doesn't
+	// unbalance the enclosing `.endif`/`.endmacro` and cascade into a wall
+	// of structural errors. Returns null when the line was skipped.
+	#bodyStatement(): Statement | null {
+		try {
+			return this.#statement();
+		} catch (error) {
+			if (!(error instanceof ParseError)) throw error;
+			this.#errors.push(error);
+			while (
+				this.#token.type !== "newline" &&
+				(this.#token.type as TokenType) !== "eof"
+			) {
+				this.#consume();
+			}
+			if (this.#token.type === "newline") this.#consume();
+			return null;
+		}
+	}
+
 	#statement(): Statement {
 		const labels: Label[] = [];
 
@@ -531,7 +553,10 @@ class Parser {
 					this.#token.type !== "endfor" &&
 					(this.#token.type as TokenType) !== "eof"
 				) {
-					body.push(this.#statement());
+					{
+						const parsed = this.#bodyStatement();
+						if (parsed) body.push(parsed);
+					}
 				}
 				const endforToken = this.#expect("endfor");
 				return {
@@ -557,7 +582,10 @@ class Parser {
 					this.#token.type !== "endrepeat" &&
 					(this.#token.type as TokenType) !== "eof"
 				) {
-					body.push(this.#statement());
+					{
+						const parsed = this.#bodyStatement();
+						if (parsed) body.push(parsed);
+					}
 				}
 				const endrepeatToken = this.#expect("endrepeat");
 				return {
@@ -586,7 +614,10 @@ class Parser {
 					this.#token.type !== "endscope" &&
 					(this.#token.type as TokenType) !== "eof"
 				) {
-					body.push(this.#statement());
+					{
+						const parsed = this.#bodyStatement();
+						if (parsed) body.push(parsed);
+					}
 				}
 				const endscopeToken = this.#expect("endscope");
 				return {
@@ -662,7 +693,10 @@ class Parser {
 					this.#token.type !== "endmacro" &&
 					(this.#token.type as TokenType) !== "eof"
 				) {
-					body.push(this.#statement());
+					{
+						const parsed = this.#bodyStatement();
+						if (parsed) body.push(parsed);
+					}
 				}
 				this.#expect("endmacro");
 				return { type: "macro", macroToken: token, nameToken, params, body };
@@ -715,8 +749,10 @@ class Parser {
 				}
 				case "eof":
 					throw new ParseError(token, ['".endif"']);
-				default:
-					arm.body.push(this.#statement());
+				default: {
+					const parsed = this.#bodyStatement();
+					if (parsed) arm.body.push(parsed);
+				}
 			}
 		}
 	}

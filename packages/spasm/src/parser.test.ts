@@ -522,3 +522,20 @@ describe("trivia (formatter raw material)", () => {
 		}
 	});
 });
+
+describe("error recovery inside blocks", () => {
+	test("a bad line inside .if/.macro is skipped; the block structure survives", () => {
+		const { errors, module } = parse(
+			new SourceFile(
+				"t",
+				".macro m\n\t.if 1\n\t\t.set v = v + x, x\n\t.endif\n.endmacro\nK = 1\n",
+			),
+		);
+		expect(errors.map((e) => e.message)).toEqual(["Newline or eof expected"]);
+		// The macro parsed as one statement, followed by the assignment.
+		expect(module.statements.map((s) => s.content?.type)).toEqual([
+			"macro",
+			"assignment",
+		]);
+	});
+});

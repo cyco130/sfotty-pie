@@ -1885,8 +1885,13 @@ function writtenSpan(
 			? getExpressionLocation(expression)
 			: undefined;
 	}
-	const occurrence = anchor.substitutedAt.find((site) => site.file === file);
-	return occurrence ? [occurrence.start, occurrence.end] : undefined;
+	// Outermost hop first: through nested expansions the *innermost*
+	// occurrence is the one in the body that holds this operator.
+	for (let i = anchor.substitutedAt.length - 1; i >= 0; i--) {
+		const site = anchor.substitutedAt[i]!;
+		if (site.file === file) return [site.start, site.end];
+	}
+	return undefined;
 }
 
 /** Whether an infix expression's sides come from different source files

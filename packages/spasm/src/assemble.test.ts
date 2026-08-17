@@ -6209,6 +6209,14 @@ describe("diagnostic spans across spliced text", () => {
 		const r = assemble(src, "t");
 		const error = r.diagnostics.find((d) => d.code === Codes.NeverPlaced)!;
 		expect(src.slice(error.start, error.end)).toBe('prefix + "ZP"');
+		// Through a nested expansion (the argument spliced twice), the span is
+		// still the innermost body's expression.
+		const nested =
+			'.macro def prefix\n\t.define_segment prefix + "ZP"\n.endmacro\n' +
+			'.macro outer p\n\tdef p\n.endmacro\nouter "INIT_"\n';
+		const r2 = assemble(nested, "t");
+		const e2 = r2.diagnostics.find((d) => d.code === Codes.NeverPlaced)!;
+		expect(nested.slice(e2.start, e2.end)).toBe('prefix + "ZP"');
 	});
 });
 

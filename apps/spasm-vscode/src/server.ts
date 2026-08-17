@@ -853,18 +853,22 @@ connection.onHover((params): Hover | null => {
 		// An import specifier: the module's doc is the leading comment block
 		// at the top of its file, rendered as prose.
 		const doc = text === undefined ? [] : moduleDoc(text);
-		if (doc.length) parts.push(...doc);
+		if (doc.length) parts.push(...docMarkdown(doc));
 	} else {
-		const lines: string[] = [];
-		if (text !== undefined) {
-			lines.push(...definitionExcerpt(text, definition.start));
-		}
+		const excerpt =
+			text === undefined
+				? { doc: [], code: [] }
+				: definitionExcerpt(text, definition.start);
+		const lines = excerpt.code;
 		// A settable symbol's initializer is just the first value; showing it
 		// beside "last = ..." misleads, so the excerpt keeps `.var name` only.
 		if (definition.kind === "variable" && lines.length) {
 			const last = lines.length - 1;
 			lines[last] = lines[last]!.replace(/^(\s*\.var\s+\S+)\s*=.*$/i, "$1");
 		}
+		// The doc comment renders as markdown (fenced examples highlight as
+		// spasm); the definition itself stays code.
+		if (excerpt.doc.length) parts.push(...docMarkdown(excerpt.doc), "");
 		parts.push("```spasm", ...lines, "```");
 	}
 	// Layout is per-program: when entries converge this symbol to different
@@ -1067,13 +1071,53 @@ function moduleDoc(text: string): string[] {
 }
 
 /**
- * The line containing `offset` plus the run of whole-line comments above it
- * (capped, for pathological comment walls). A single empty line may sit
- * between the comment block and the definition - so doc comments don't have
- * to touch the `.macro` they describe - but a blank *within* the run still
- * ends it (a paragraph gap ends the doc).
+ * A doc comment's lines (comment markers already stripped) as markdown for
+ * the hover: passed through as written - the convention is that doc
+ * comments *are* markdown - except that a bare ``` fence opens as spasm, so
+ * examples highlight with the extension's own grammar. Fences with an
+ * explicit language keep it.
  */
-function definitionExcerpt(text: string, offset: number): string[] {
+function docMarkdown(lines: readonly string[]): string[] {
+	let inFence = false;
+	return lines.map((line) => {
+		const fence = /^(\s*)(```+|~~~+)(.*)$/.exec(line);
+		if (!fence) return line;
+		if (inFence) {
+			inFence = false;
+			return line;
+		}
+		inFence = true;
+		return fence[3]!.trim() === "" ? `${fence[1]}${fence[2]}spasm` : line;
+	});
+}
+
+/** Whether a source line ends in a `;` comment (outside strings). */
+function hasTrailingComment(line: string): boolean {
+	let quoted: '"' | "'" | undefined;
+	for (let i = 0; i < line.length; i++) {
+		const char = line[i]!;
+		if (quoted) {
+			if (char === "\\") i++;
+			else if (char === quoted) quoted = undefined;
+		} else if (char === '"' || char === "'") quoted = char;
+		else if (char === ";") return true;
+	}
+	return false;
+}
+
+/**
+ * The definition at `offset` for the hover: `code` is its line (plus, for a
+ * label alone on its line, the line it labels); `doc` is the run of
+ * whole-line comments above it with the comment markers stripped (capped,
+ * for pathological comment walls). A single empty line may sit between the
+ * comment block and the definition - so doc comments don't have to touch the
+ * `.macro` they describe - unless the definition line carries its own
+ * trailing comment; a blank *within* the run still ends it.
+ */
+function definitionExcerpt(
+	text: string,
+	offset: number,
+): { doc: string[]; code: string[] } {
 	const lineStart = (from: number): number =>
 		text.lastIndexOf("\n", from - 1) + 1;
 
@@ -1083,8 +1127,12 @@ function definitionExcerpt(text: string, offset: number): string[] {
 		.slice(start, endIndex === -1 ? text.length : endIndex)
 		.trimEnd();
 
+	// Preceding comment lines belong to the definition; one blank line may
+	// separate them - unless the definition carries its own trailing comment,
+	// which then is its documentation, and a comment block across a gap is
+	// somebody else's.
 	const comments: string[] = [];
-	let separatorBudget = 1;
+	let separatorBudget = hasTrailingComment(definitionLine) ? 0 : 1;
 	while (start > 0 && comments.length < 16) {
 		const previousStart = lineStart(start - 1);
 		const line = text.slice(previousStart, start - 1).trim();
@@ -1094,11 +1142,11 @@ function definitionExcerpt(text: string, offset: number): string[] {
 			continue;
 		}
 		if (!line.startsWith(";")) break;
-		comments.unshift(line);
+		comments.unshift(line.replace(/^;+ ?/, ""));
 		start = previousStart;
 	}
 
-	const lines = [...comments, definitionLine];
+	const lines = [definitionLine];
 
 	// A label alone on its line says nothing - show what it labels: the next
 	// non-empty line (the routine's first instruction, a `.res`, ...).
@@ -1119,7 +1167,7 @@ function definitionExcerpt(text: string, offset: number): string[] {
 		}
 	}
 
-	return lines;
+	return { doc: comments, code: lines };
 }
 
 /**

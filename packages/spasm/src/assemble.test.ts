@@ -6191,3 +6191,15 @@ describe(".from_entries", () => {
 		).toEqual(["`.from_entries` keys are strings, not an integer"]);
 	});
 });
+
+describe("diagnostic spans across spliced text", () => {
+	test("an infix error mixing body text and a spliced default points at the operator", () => {
+		const src = '.macro m v = "x"\n\tK = {} + v\n.endmacro\nm\n';
+		const r = assemble(src, "t");
+		const error = r.diagnostics.find((d) => d.type === "error")!;
+		expect(error.message).toBe(
+			"Cannot add an empty `{}` and a string - `+` combines like with like: strings, lists, or dictionaries",
+		);
+		expect(src.slice(error.start, error.end)).toBe("+");
+	});
+});

@@ -2327,6 +2327,9 @@ function kindOfValue(
 /** The kind with its article, for prose messages. */
 export function aKind(value: Value): string {
 	const kind = kindOfValue(value);
+	// The transparent `{}` is both the empty dictionary and the empty list;
+	// naming it one of them misleads (`{} + "x"` is not a merge attempt).
+	if (isEmpty(value)) return "an empty `{}`";
 	if (kind === "operand") return "an operand";
 	if (kind === "address") return "an address";
 	if (kind === "integer") return "an integer";

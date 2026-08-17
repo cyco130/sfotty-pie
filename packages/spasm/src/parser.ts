@@ -1832,11 +1832,18 @@ export function getExpressionLocation(
 				expression.weakToken.start,
 				getExpressionLocation(expression.expression)[1],
 			];
-		case "infix-expression":
+		case "infix-expression": {
+			// A span must index one file: when the sides come from different
+			// sources (a spliced macro argument beside body text), the
+			// operator - always the writing site's own token - is the span.
+			if (mixedSources(expression)) {
+				return [expression.operator.start, expression.operator.end];
+			}
 			return [
 				getExpressionLocation(expression.left)[0],
 				getExpressionLocation(expression.right)[1],
 			];
+		}
 		default:
 			impossible(expression);
 	}
@@ -1854,6 +1861,22 @@ export function getExpressionOrigin(
 	expression: Expression,
 ): string | undefined {
 	return getExpressionAnchorToken(expression)?.origin;
+}
+
+/** Whether an infix expression's sides come from different source files
+ * (one spliced in by macro expansion): its span can't straddle them. */
+function mixedSources(expression: InfixExpression): boolean {
+	const left = getExpressionAnchorToken(expression.left);
+	const right = getExpressionAnchorToken(expression.right);
+	// Different files; or a side that was spliced in (a macro argument or a
+	// parameter default - text from elsewhere, even in the same file); or a
+	// span that would run backwards.
+	return (
+		left?.origin !== right?.origin ||
+		Boolean(left?.substitutedAt?.length) ||
+		Boolean(right?.substitutedAt?.length) ||
+		(right !== undefined && left !== undefined && right.end < left.start)
+	);
 }
 
 /**
@@ -1887,7 +1910,11 @@ export function getExpressionAnchorToken(
 		case "call-expression":
 			return getExpressionAnchorToken(expression.callee);
 		case "infix-expression":
-			return getExpressionAnchorToken(expression.left);
+			// Mixed sources: the operator token is the one that agrees with
+			// the location above (see `getExpressionLocation`).
+			return mixedSources(expression)
+				? expression.operator
+				: getExpressionAnchorToken(expression.left);
 		case "segment-expression":
 			return expression.segmentToken;
 		case "pop-expression":

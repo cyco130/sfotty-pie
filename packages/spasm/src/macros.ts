@@ -1710,6 +1710,9 @@ function substituteExpr(
 		case "infix-expression":
 			return {
 				...expr,
+				// The operator stamps too: it is the span of a mixed-source
+				// expression's diagnostics (a spliced argument beside body text).
+				operator: { ...expr.operator, origin: expr.operator.origin ?? origin },
 				left: substituteExpr(expr.left, subst, origin, report, shadowed),
 				right: substituteExpr(expr.right, subst, origin, report, shadowed),
 			};

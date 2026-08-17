@@ -1265,6 +1265,7 @@ class Parser {
 			case "encode":
 			case "has_key":
 			case "contains":
+			case "from_entries":
 			case "slice":
 			case "range":
 			case "entries":
@@ -2513,6 +2514,7 @@ export const BUILTIN_NAMES = [
 	"encode",
 	"has_key",
 	"contains",
+	"from_entries",
 	"slice",
 	"range",
 	"entries",

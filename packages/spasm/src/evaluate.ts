@@ -1270,6 +1270,68 @@ function evaluateBuiltin(
 	// access: `.has_key(d, k) ? d[k] : .null` is the optional-access idiom
 	// (the lazy ternary never evaluates the missing branch). A present but
 	// still-unresolved entry answers 1 - the key exists, its value defers.
+	// `.from_entries(list)`: the inverse of `.entries` - a dictionary from a
+	// list of `{ key: "name", value: v }` dicts (any string key; a repeated
+	// key takes the last value, like a `+` merge). Data-driven dictionary
+	// construction; the result is an ordinary, statically-keyed dictionary.
+	if (name === "from_entries") {
+		if (expr.args.length !== 1) {
+			env.report(
+				Codes.BuiltinArity,
+				`\`.from_entries\` takes 1 argument, got ${expr.args.length}`,
+				span,
+				origin,
+			);
+			return undefined;
+		}
+		const list = evaluate(expr.args[0]!, env);
+		if (list === undefined) return undefined;
+		const items = listEntries(list);
+		if (items === undefined) {
+			env.report(
+				Codes.NotAList,
+				`\`.from_entries\` takes a list of { key, value } entries, not ${aKind(list)}`,
+				getExpressionLocation(expr.args[0]!),
+				origin,
+			);
+			return undefined;
+		}
+		const entries = new Map<string, Value | undefined>();
+		for (const item of items) {
+			if (item === undefined) return undefined; // settles later
+			const key =
+				typeof item === "object" && item.type === "dict"
+					? item.entries.get("key")
+					: undefined;
+			if (
+				typeof item !== "object" ||
+				item.type !== "dict" ||
+				!item.entries.has("key") ||
+				!item.entries.has("value")
+			) {
+				env.report(
+					Codes.EntriesType,
+					`\`.from_entries\` entries are { key: "name", value: v } dictionaries, not ${aKind(item)}`,
+					getExpressionLocation(expr.args[0]!),
+					origin,
+				);
+				return undefined;
+			}
+			if (key === undefined) return undefined; // key unresolved; settles
+			if (typeof key !== "string") {
+				env.report(
+					Codes.EntriesType,
+					`\`.from_entries\` keys are strings, not ${aKind(key)}`,
+					getExpressionLocation(expr.args[0]!),
+					origin,
+				);
+				return undefined;
+			}
+			entries.set(key, item.entries.get("value"));
+		}
+		return { type: "dict", entries };
+	}
+
 	// `.contains(list, value)`: membership by `=` semantics (structural
 	// equality, cross-kind unequal, addresses by place) - the list-as-set
 	// idiom (`.if !.contains(seen, name)` / `.set seen = seen + { name }`).

@@ -6168,3 +6168,26 @@ describe(".contains", () => {
 		]);
 	});
 });
+
+describe(".from_entries", () => {
+	test("builds a dictionary from { key, value } entries; last key wins; round-trips .entries", () => {
+		const { bytes, messages } = asm(
+			'OUT = "OUTPUT"\n' +
+				'D = .from_entries({ { key: OUT, value: 1 }, { key: "K2", value: 2 }, { key: OUT, value: 3 } })\n' +
+				".byte D::OUTPUT, D::K2, .length(.entries(D))\n" +
+				".assert .has_key(D, OUT)\n" +
+				"E = { A_: 1, B_: 2 }\n.assert .from_entries(.entries(E)) = E\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([3, 2, 2]);
+		expect(
+			asm(".byte .length(.entries(.from_entries({ 1 })))\n").messages,
+		).toEqual([
+			'`.from_entries` entries are { key: "name", value: v } dictionaries, not an integer',
+		]);
+		expect(
+			asm(".byte .length(.entries(.from_entries({ { key: 1, value: 2 } })))\n")
+				.messages,
+		).toEqual(["`.from_entries` keys are strings, not an integer"]);
+	});
+});

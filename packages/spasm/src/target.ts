@@ -20,6 +20,12 @@ export interface ResolvedTarget {
 	 * (`.import "spasm/branch"`, `.import "atari/pokey"`). Everything is
 	 * scoped; a prefix outside this list doesn't resolve for the target. */
 	libraries: readonly string[];
+	/** The output formats the target knows, by file extension: the module
+	 * whose `output_<format>` macro lays a program out. The default output
+	 * (an entry that lays nothing out itself) picks one by the output
+	 * file's extension, else `defaultFormat`. */
+	formats: Readonly<Record<string, string>>;
+	defaultFormat: string;
 }
 
 export const TARGETS: Record<TargetName, ResolvedTarget> = {
@@ -28,12 +34,16 @@ export const TARGETS: Record<TargetName, ResolvedTarget> = {
 		cpu: "nmos",
 		encoding: "utf8",
 		libraries: ["spasm"],
+		formats: { bin: "spasm/output/bin" },
+		defaultFormat: "bin",
 	},
 	atari: {
 		name: "atari",
 		cpu: "nmos",
 		encoding: "atari",
 		libraries: ["atari", "spasm"],
+		formats: { xex: "atari/output/xex", bin: "spasm/output/bin" },
+		defaultFormat: "xex",
 	},
 };
 
@@ -47,7 +57,35 @@ export interface AssembleOptions {
 	target?: TargetName;
 	/** Default-encoding override (beats the target's). */
 	encoding?: Encoding;
+	/**
+	 * The default output's format, for an entry that lays nothing out
+	 * itself: a format name (`"xex"`, one of the target's `formats`), or
+	 * undefined for the target's `defaultFormat`. The CLI derives it from
+	 * the output file's extension. `false` disables the default output
+	 * (tooling only - the CLI has no such switch).
+	 */
+	format?: string | false;
+	/**
+	 * `format` was asked for explicitly (the CLI's `--format`): an entry
+	 * that lays out its own output is then an error, so the request isn't
+	 * silently ignored.
+	 */
+	explicitFormat?: boolean;
+	/**
+	 * Tooling: wrap even an entry whose exports don't all map to the output
+	 * macro's parameters, passing the ones that do (a helper module opened
+	 * on its own has routine exports, not output knobs).
+	 */
+	lenientDefaultOutput?: boolean;
 }
+
+/** The extension-to-target inference the CLI uses when no target is given:
+ * output file extensions that belong to exactly one target. */
+export const TARGET_BY_EXTENSION: Readonly<Record<string, TargetName>> = {
+	xex: "atari",
+	car: "atari",
+	atr: "atari",
+};
 
 /** The effective target: bundle plus member overrides. */
 export function resolveTarget(options?: AssembleOptions): ResolvedTarget {

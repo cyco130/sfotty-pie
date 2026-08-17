@@ -156,6 +156,9 @@ export const Codes = {
 	SegmentMapIncomplete: "SP3050",
 	LoadWithoutRun: "SP3051",
 	FinalOperand: "SP3053",
+	UnmappedEntryExport: "SP3054",
+	NoDefaultOutput: "SP3055",
+	FormatIgnored: "SP3056",
 	RunWithoutLoad: "SP3052",
 
 	// 6xxx - lints (warnings)

@@ -347,13 +347,19 @@ async function validateAll(): Promise<void> {
 	// is the fix.
 	for (const path of openByPath.keys()) {
 		if (!texts.has(path)) {
-			// A standalone file still assembles with its project's options.
+			// A standalone file still assembles with its project's options -
+			// and gets the default output leniently: a helper module's
+			// exports are routines, not output knobs, and what matters is
+			// that its segments land somewhere so addresses resolve.
 			const configPath = await findConfig(dirname(path));
 			const options =
 				(configPath !== undefined
 					? projects.get(configPath)?.options
 					: undefined) ?? {};
-			await runEntry({ module: path, name: defaultEntryName(path) }, options);
+			await runEntry(
+				{ module: path, name: defaultEntryName(path) },
+				{ ...options, explicitFormat: false, lenientDefaultOutput: true },
+			);
 		}
 	}
 
@@ -1206,7 +1212,7 @@ interface ProjectConfig {
 }
 
 /** Read a spasm.jsonc's `entries` (resolved relative to the config file)
- *  and build context (`target`, `encoding` - invalid values are ignored;
+ *  and build context (`target`, `encoding`, `format` - invalid values are ignored;
  *  the CLI is where they error loudly). */
 /**
  * An entry from spasm.jsonc: a plain module path, or an object
@@ -1227,6 +1233,7 @@ async function readConfig(configPath: string): Promise<ProjectConfig> {
 					entries?: unknown;
 					target?: unknown;
 					encoding?: unknown;
+					format?: unknown;
 					libraryPaths?: unknown;
 					standardLibrary?: unknown;
 			  }
@@ -1238,6 +1245,12 @@ async function readConfig(configPath: string): Promise<ProjectConfig> {
 		}
 		if (typeof config?.encoding === "string" && isEncoding(config.encoding)) {
 			options.encoding = config.encoding;
+		}
+		// The default output's format (the CLI's `--format`); explicit here
+		// as there, so an entry that lays itself out reports the conflict.
+		if (typeof config?.format === "string") {
+			options.format = config.format;
+			options.explicitFormat = true;
 		}
 		if (Array.isArray(config?.libraryPaths)) {
 			// Project-relative, like entries.

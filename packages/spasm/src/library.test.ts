@@ -9,17 +9,30 @@ import { createFileHost } from "./file-host.ts";
 const root = mkdtempSync(join(tmpdir(), "spasm-lib-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
-async function build(source: string, target?: "atari") {
+async function build(
+	source: string,
+	target?: "atari",
+	options: {
+		format?: string | false;
+		explicitFormat?: boolean;
+		lenientDefaultOutput?: boolean;
+	} = {},
+) {
 	const entry = join(root, `t${Math.abs(hash(source))}.spasm`);
 	mkdirSync(root, { recursive: true });
 	writeFileSync(entry, source);
-	const result = await assemble(entry, createFileHost({ target }), { target });
+	const result = await assemble(entry, createFileHost({ target }), {
+		target,
+		...options,
+	});
 	return {
 		messages: result.diagnostics
 			.filter((d) => d.type === "error")
 			.map((d) => d.message),
+		diagnostics: result.diagnostics,
 		bytes: [...result.output],
 		debug: result.debugInfo,
+		source,
 	};
 }
 
@@ -346,4 +359,86 @@ test("spasm/move: undecidable overlaps become run-time asserts (under -g)", asyn
 	).toEqual([
 		"`mwa`: the (indirect,x) pointers overlap - bumping one rewrites the other",
 	]);
+});
+
+// The default output: an entry that lays nothing out gets the target's
+// format applied, its exports as the output macro's arguments.
+test("default output: atari wraps in output_xex, exports are the arguments", async () => {
+	const r = await build(
+		".code\n.export start:\n\tlda #1\n\trts\n.export load := $3000\n.export init:\n\trts\n",
+		"atari",
+	);
+	expect(r.messages).toEqual([]);
+	expect(r.bytes).toEqual([
+		0xff, 0xff, 0x00, 0x30, 0x03, 0x30, 0xa9, 0x01, 0x60, 0x60, 0xe0, 0x02,
+		0xe3, 0x02, 0x00, 0x30, 0x03, 0x30,
+	]);
+});
+
+test("default output: no exports is a run-less xex; generic is a raw image", async () => {
+	const xex = await build(".code\n\tnop\n", "atari");
+	expect(xex.messages).toEqual([]);
+	expect(xex.bytes).toEqual([0xff, 0xff, 0x00, 0x20, 0x01, 0x20, 0x60, 0xea]);
+	const bin = await build(".code\n.export start:\n\tnop\n.data\n.byte 9\n");
+	expect(bin.messages).toEqual([]);
+	expect(bin.bytes).toEqual([0xea, 9]);
+});
+
+test("default output: an entry that lays itself out, or never leaves OUTPUT, is untouched", async () => {
+	const own = await build(
+		'.code\n\tnop\n.segment "OUTPUT"\n.emit "CODE"\n',
+		"atari",
+	);
+	expect(own.messages).toEqual([]);
+	expect(own.bytes).toEqual([0xea]);
+	const plain = await build("\tnop\n.byte 1\n", "atari");
+	expect(plain.bytes).toEqual([0xea, 1]);
+	// An explicit format against an entry that lays itself out is an error.
+	const explicit = await build(
+		'.code\n\tnop\n.segment "OUTPUT"\n.emit "CODE"\n',
+		"atari",
+		{
+			format: "xex",
+			explicitFormat: true,
+		},
+	);
+	expect(explicit.messages).toEqual([
+		'Format "xex" has no effect: the entry lays out its own output (the default output only applies to an entry that emits no segments itself)',
+	]);
+	// `format: false` never wraps (tooling).
+	const off = await build(".code\n\tnop\n", "atari", { format: false });
+	expect(off.messages[0]).toContain("never placed");
+});
+
+test("default output: unmapped exports are errors at the export; lenient skips them", async () => {
+	const src = ".code\n.export strat:\n\trts\n.export .macro m\n.endmacro\n";
+	const r = await build(src, "atari");
+	expect(r.messages).toEqual([
+		'Export "strat" is not a parameter of `output_xex` (start, init, load, zp_start, prefix, output, no_rts) - the default output passes an entry\'s exports as its arguments; call the output macro yourself to keep other exports',
+		'Exported macro "m" has no consumer: the entry gets the default output, which passes its exports to `output_xex` (start, init, load, zp_start, prefix, output, no_rts) - call the output macro yourself to keep other exports',
+	]);
+	const d = r.diagnostics[0]!;
+	expect(src.slice(d.start, d.end)).toBe("strat");
+	const lenient = await build(src, "atari", { lenientDefaultOutput: true });
+	expect(lenient.messages).toEqual([]);
+	expect(lenient.bytes).toEqual([
+		0xff, 0xff, 0x00, 0x20, 0x01, 0x20, 0x60, 0x60,
+	]);
+});
+
+test("default output: `format` picks a format the target knows; a wrapper-side error is reattributed", async () => {
+	const bin = await build(".code\n\tnop\n", "atari", { format: "bin" });
+	expect(bin.messages).toEqual([]);
+	expect(bin.bytes).toEqual([0xea]);
+	const bad = await build(".code\n\tnop\n", "atari", { format: "car" });
+	expect(bad.messages[0]).toBe(
+		'No default output format "car" for target "atari" (xex, bin) - call an output macro yourself',
+	);
+	// A bad `start` type surfaces at the entry with the wrapper named.
+	const typed = await build('.code\n.export start = "x"\n', "atari");
+	expect(
+		typed.messages.some((m) =>
+			m.startsWith("In the default output (`output_xex`):"),
+		),
+	).toBe(true);
 });

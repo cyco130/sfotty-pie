@@ -21,6 +21,7 @@ export type { AddressValue, Value } from "./value.ts";
 export {
 	isTargetName,
 	resolveTarget,
+	TARGET_BY_EXTENSION,
 	TARGETS,
 	type AssembleOptions,
 	type ResolvedTarget,

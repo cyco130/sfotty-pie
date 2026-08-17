@@ -59,6 +59,17 @@ import {
 	getExpressionAnchorToken,
 } from "./parser.ts";
 import type { SubstitutionSite, Token } from "./lexer.ts";
+import {
+	exportSites,
+	exportedMacroParams,
+	formatMacro,
+	needsDefaultOutput,
+	reattributeWrapper,
+	reportUnmappedExport,
+	wrapperIdFor,
+	wrapperSource,
+	wrappingHost,
+} from "./default-output.ts";
 import { SourceFile } from "./source-file.ts";
 import {
 	resolveTarget,
@@ -333,7 +344,92 @@ async function assembleProject(
 ): Promise<AssembleResult> {
 	const loadDiagnostics: Message[] = [];
 	const modules = await loadModules(entryId, host, loadDiagnostics);
-	return assembleModules(modules, entryId, loadDiagnostics, options);
+	const entry = modules.find((m) => m.id === entryId);
+	if (
+		options?.format === false ||
+		!entry ||
+		loadDiagnostics.some((d) => d.type === "error")
+	) {
+		return assembleModules(modules, entryId, loadDiagnostics, options);
+	}
+	if (!needsDefaultOutput(modules)) {
+		if (options?.explicitFormat && options.format) {
+			// An explicit format against an entry that lays itself out would
+			// be ignored - say so instead.
+			loadDiagnostics.push({
+				type: "error",
+				code: Codes.FormatIgnored,
+				start: 0,
+				end: 0,
+				message: `Format "${options.format}" has no effect: the entry lays out its own output (the default output only applies to an entry that emits no segments itself)`,
+				file: entryId,
+			});
+		}
+		return assembleModules(modules, entryId, loadDiagnostics, options);
+	}
+
+	// The default output: nothing in the closure lays segments out, so wrap
+	// the entry in the format's output call (see default-output.ts).
+	const target = resolveTarget(options);
+	const format = options?.format ?? target.defaultFormat;
+	const spec = target.formats[format];
+	const macro = formatMacro(format);
+	if (spec === undefined) {
+		loadDiagnostics.push({
+			type: "error",
+			code: Codes.NoDefaultOutput,
+			start: 0,
+			end: 0,
+			message: `No default output format "${format}" for target "${target.name}" (${Object.keys(target.formats).join(", ")}) - call an output macro yourself`,
+			file: entryId,
+		});
+		return assembleModules(modules, entryId, loadDiagnostics, options);
+	}
+	// The format library's macro parameters are the schema for the entry's
+	// exports; the library is read once ahead to check them.
+	let libraryId: string | undefined;
+	try {
+		libraryId = await host.resolve(spec, entryId);
+	} catch {
+		/* reported by the wrapper's own import below */
+	}
+	let params: string[] | undefined;
+	if (libraryId !== undefined) {
+		try {
+			const source = await host.read(libraryId);
+			const { module } = parse(new SourceFile(libraryId, source));
+			params = exportedMacroParams(
+				{
+					id: libraryId,
+					path: libraryId,
+					sourceFile: new SourceFile(libraryId, source),
+					statements: module.statements,
+					imports: [],
+				},
+				macro,
+			);
+		} catch {
+			/* likewise */
+		}
+	}
+	const passed: string[] = [];
+	for (const site of exportSites(entry)) {
+		if (params && !site.macro && params.includes(site.name)) {
+			if (!passed.includes(site.name)) passed.push(site.name);
+		} else if (params && !options?.lenientDefaultOutput) {
+			reportUnmappedExport(loadDiagnostics, entryId, site, macro, params);
+		}
+	}
+	const wrapperId = wrapperIdFor(entryId);
+	const source = wrapperSource(entryId, spec, macro, passed);
+	const wrapped = await loadModules(
+		wrapperId,
+		wrappingHost(host, wrapperId, source, entryId),
+		loadDiagnostics,
+	);
+	const result = assembleModules(wrapped, wrapperId, loadDiagnostics, options);
+	reattributeWrapper(result.diagnostics, wrapperId, entryId, macro);
+	return result;
 }
 
 /**

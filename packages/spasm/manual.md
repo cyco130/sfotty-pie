@@ -24,6 +24,8 @@ For the JavaScript API and the CLI, see the [readme](./readme.md); for the assem
   - [Segment maps](#segment-maps)
   - [Lints](#lints)
 - [Macros](#macros)
+  - [The format macro pattern](#the-format-macro-pattern)
+  - [The default output](#the-default-output)
 - [Expression macros](#expression-macros)
 - [Dictionaries](#dictionaries)
 - [Integers and addresses](#integers-and-addresses)
@@ -590,6 +592,22 @@ start:
 ```
 
 After expansion the format's `.word start` is an ordinary reference to the program's own label - no global scope needed.
+
+The standard library ships formats this way: `atari/output/xex` exports `output_xex` (and `xex_segment_map` for [multi-stage instancing](#segment-maps)), `spasm/output/bin` exports `output_bin`. They follow one convention, so a program can move between formats: the module is `<prefix>/output/<format>` and exports `output_<format>`, whose first positional parameter is `start`, the program's entry point (what the format does with it is the format's business - RUNAD for xex, a bounds check for a raw image); everything else is a keyword (`load:`, `init:`, ...).
+
+### The default output
+
+An entry that never lays anything out - it uses named segments (`.code`, `.segment "DATA"`) but nothing in its import closure `.emit`s, `.emplace`s, or `.discard`s a segment or writes to `"OUTPUT"` (macro bodies and untaken `.if` arms count) - gets the target's format applied for it. The assembler wraps it in a synthetic module:
+
+```
+entry = .import "game.spasm"
+.import "atari/output/xex"
+output_xex start: entry::start, load: entry::load
+```
+
+The entry's **exports are the output macro's arguments**: `.export start:` names the entry point, `.export init:` an INITAD routine, `.export load := $3000` moves the program - any parameter of the format's macro (hover the macro for the list). An export that matches no parameter is an error at the export (a wrapped entry's exports have no other consumer, so a stray one is a typo like `.export strat:`); write the output call yourself to export other things. Nothing exported at all is fine (a run-less xex, a raw image at 0).
+
+The format is the output file's extension when the target knows it (`-o game.xex`), else the target's default (`xex` for atari, `bin` for generic); `--format bin` picks one explicitly, and is an error when the entry lays itself out (it would have no effect). The CLI also infers the target from an extension that belongs to exactly one target: `-o game.xex` is `-t atari`. A program that lays itself out - calls `output_xex` or `.emit`s directly - is never wrapped; the single-segment case needs nothing either, since the bare default segment _is_ `OUTPUT`.
 
 ## Expression macros
 

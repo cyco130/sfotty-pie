@@ -1108,8 +1108,8 @@ function hasTrailingComment(line: string): boolean {
 /**
  * The definition at `offset` for the hover: `code` is its line (plus, for a
  * label alone on its line, the line it labels); `doc` is the run of
- * whole-line comments above it with the comment markers stripped (capped,
- * for pathological comment walls). A single empty line may sit between the
+ * whole-line comments above it with the comment markers stripped (capped at
+ * 120 lines, for pathological comment walls). A single empty line may sit between the
  * comment block and the definition - so doc comments don't have to touch the
  * `.macro` they describe - unless the definition line carries its own
  * trailing comment; a blank *within* the run still ends it.
@@ -1133,7 +1133,9 @@ function definitionExcerpt(
 	// somebody else's.
 	const comments: string[] = [];
 	let separatorBudget = hasTrailingComment(definitionLine) ? 0 : 1;
-	while (start > 0 && comments.length < 16) {
+	// Generous cap - a documented macro's parameter list runs long, and the
+	// walk is upward, so a cap cuts the *top* of the doc.
+	while (start > 0 && comments.length < 120) {
 		const previousStart = lineStart(start - 1);
 		const line = text.slice(previousStart, start - 1).trim();
 		if (line === "" && comments.length === 0 && separatorBudget > 0) {

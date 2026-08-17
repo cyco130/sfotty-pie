@@ -156,6 +156,10 @@
 		.emit prefix + "DATA"
 	end:
 		.emplace prefix + "BSS"
+		; GR.0's display list and screen sit at the top of a 48K machine's
+		; RAM, from $BC20; a program that reaches them is overwritten by
+		; the OS (and vice versa).
+		.assert * <= $BC20, "output_xex: the program overflows into GR.0's screen memory (past $BC1F)"
 
 		; The zero-page block: LOADEDZP loaded at `zp_start`, ZEROPAGE
 		; reserved right after it.

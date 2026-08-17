@@ -1,13 +1,20 @@
 #!/usr/bin/env node
 import {
+	attachDebugInfo,
+	parseDebugInfo,
 	ReadOptions,
 	Sfotty,
 	traceLine,
+	type DebugInfo,
 	type Memory,
+	type ObserverHandle,
 } from "@sfotty-pie/sfotty";
 import fs from "node:fs";
 import readline from "node:readline";
 import { crashDump } from "./crash-dump.ts";
+
+const USAGE =
+	"usage: sfotty [--trace] [--max-cycles=N] [-g|--debug] [--traces=SPEC] [--asserts=SPEC] [--] <program.sp65> [args...]";
 
 async function main() {
 	const args = process.argv.slice(2);
@@ -19,7 +26,35 @@ async function main() {
 	const filename = args[index];
 	if (!filename) {
 		console.error("No filename specified");
+		console.error(USAGE);
 		process.exit(1);
+	}
+
+	let maxCycles = Infinity;
+	let trace = false;
+	let debug = false;
+	// Debug record specs (see the sfotty core's `DebugController`): with
+	// `-g`, every trace and assert is on unless a spec narrows it.
+	let tracesSpec = "*";
+	let assertsSpec = "";
+
+	const opts = args.slice(0, index);
+	for (const opt of opts) {
+		if (opt === "--trace") {
+			trace = true;
+		} else if (opt.startsWith("--max-cycles=")) {
+			maxCycles = parseInt(opt.slice("--max-cycles=".length));
+		} else if (opt === "-g" || opt === "--debug") {
+			debug = true;
+		} else if (opt.startsWith("--traces=")) {
+			tracesSpec = opt.slice("--traces=".length);
+		} else if (opt.startsWith("--asserts=")) {
+			assertsSpec = opt.slice("--asserts=".length);
+		} else {
+			console.error(`Unrecognized option ${opt}`);
+			console.error(USAGE);
+			process.exit(3);
+		}
 	}
 
 	// Read the file; its 6-byte magic determines whether it's a valid image.
@@ -29,6 +64,31 @@ async function main() {
 	if (!buffer.subarray(0, expected.length).equals(expected)) {
 		console.error("File is not a Sfotty Pie executable");
 		process.exit(1);
+	}
+
+	// `-g`: the spasm debug-info sidecar rides the executable's full name
+	// (`hello.sp65.debug.json`, what `spasm -g` writes). Asked for and
+	// missing is an error - a silent no-debug run would be worse.
+	let debugInfo: DebugInfo | undefined;
+	if (debug) {
+		const sidecar = filename + ".debug.json";
+		let text: string;
+		try {
+			text = await fs.promises.readFile(sidecar, "utf8");
+		} catch {
+			console.error(
+				`No debug info: cannot read ${sidecar} (assemble with \`spasm -g\` to write it)`,
+			);
+			process.exit(1);
+		}
+		try {
+			debugInfo = parseDebugInfo(text);
+		} catch (error) {
+			console.error(
+				`Bad debug info in ${sidecar}: ${error instanceof Error ? error.message : String(error)}`,
+			);
+			process.exit(1);
+		}
 	}
 
 	const ram = new Uint8Array(65536).fill(0);
@@ -168,28 +228,34 @@ async function main() {
 
 	const sfotty = new Sfotty(bus);
 
-	let maxCycles = Infinity;
-	let trace = false;
-
-	const opts = args.slice(0, index);
-	for (const opt of opts) {
-		if (opt === "--trace") {
-			trace = true;
-		} else if (opt.startsWith("--max-cycles=")) {
-			maxCycles = parseInt(opt.slice("--max-cycles=".length));
-		} else {
-			console.error(`Unrecognized option ${opt}`);
-			process.exit(3);
-		}
-	}
-
 	// Side-effect-free reader for the disassembler and the crash dump.
 	const peek = (address: number) =>
 		bus.read(address & 0xffff, ReadOptions.PEEK);
 
+	// Debug records observe committed fetches at their addresses; onFetch
+	// below dispatches to them.
+	const observers = new Map<number, (() => void)[]>();
+	const observeExecute = (
+		address: number,
+		callback: () => void,
+	): ObserverHandle => {
+		const list = observers.get(address) ?? [];
+		list.push(callback);
+		observers.set(address, list);
+		return {
+			remove: () => {
+				const current = observers.get(address) ?? [];
+				const at = current.indexOf(callback);
+				if (at >= 0) current.splice(at, 1);
+				if (current.length === 0) observers.delete(address);
+			},
+		};
+	};
+
 	// onFetch fires once per committed instruction: record the address in a
 	// ring buffer for the crash dump (`head` points at the oldest entry once
-	// the buffer is full) and emit the trace line when tracing.
+	// the buffer is full), emit the trace line when tracing, and fire the
+	// debug records at that address.
 	const RECENT_INSTRUCTIONS = 16;
 	const recentPCs: number[] = [];
 	let recentHead = 0;
@@ -199,7 +265,27 @@ async function main() {
 		if (trace) {
 			process.stderr.write(traceLine(sfotty, peek, pc) + "\n");
 		}
+		const list = observers.get(pc);
+		if (list) for (const callback of [...list]) callback();
 	};
+
+	if (debugInfo) {
+		// Traces print to stderr; a failed assert crashes the program (a
+		// guest that broke its own invariant), with the same dump a CIM gets.
+		const controller = attachDebugInfo(
+			{ cpu: sfotty, peek, observeExecute },
+			debugInfo,
+			(message, kind) => {
+				process.stderr.write(message + "\n");
+				if (kind === "assert") {
+					dump();
+					process.exit(2);
+				}
+			},
+		);
+		controller.traces(tracesSpec);
+		controller.asserts(assertsSpec);
+	}
 
 	// Post-mortem dump to stderr, shared by the CIM-crash path and the
 	// unhandled-I/O exits in the bus handlers above.

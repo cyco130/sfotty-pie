@@ -1,10 +1,8 @@
-.import "./lib.spasm"
-
-output_sfotty_exe start
+.import "sfotty/sys"
 
 .segment "CODE"
 
-start:
+.export start:
 	; Copy args to the stdout
 	ldx #0
 next_arg:

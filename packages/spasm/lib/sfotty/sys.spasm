@@ -1,0 +1,17 @@
+; The Sfotty Pie CLI machine: the I/O page and the argument area.
+;
+; Page 2 is I/O (an access to an undefined address there crashes the
+; program); page 3 holds the command line as a null-terminated list of
+; null-terminated strings; the program loads at $0400 and the vectors sit
+; at $FFFA. Everything else is RAM.
+
+.library
+
+.export EXIT   := $0200, readable: 0 ; W: any write exits with the written code
+.export STDIN  := $0201, writable: 0 ; R: a byte from standard input (blocking; 0 at EOF)
+.export STDOUT := $0202, readable: 0 ; W: a byte to standard output
+.export STDERR := $0203, readable: 0 ; W: a byte to standard error
+.export RAND   := $0240, writable: 0 ; R: a random byte
+.export FSTIN  := $0241, writable: 0 ; R: stdin status - bit 7 set at EOF (blocks until known)
+
+.export ARGS := $0300, size: $100 ; the command line: strings, NUL-separated, NUL NUL at the end

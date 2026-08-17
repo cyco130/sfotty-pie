@@ -1,6 +1,4 @@
-.import "./lib.spasm"
-
-output_sfotty_exe start
+.import "sfotty/sys"
 
 .segment "ZEROPAGE"
 	low: .res 1
@@ -33,7 +31,7 @@ output_sfotty_exe start
 .endmacro
 
 .segment "CODE"
-start:
+.export start:
 	cld
 
 	; Initialize high and low

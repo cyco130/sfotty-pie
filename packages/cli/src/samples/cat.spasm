@@ -1,10 +1,8 @@
-.import "./lib.spasm"
-
-output_sfotty_exe start
+.import "sfotty/sys"
 
 .segment "CODE"
 
-start:
+.export start:
 	; Copy stdin to stdout
 	lda FSTIN
 	bmi exit

@@ -6,7 +6,7 @@ import { ENCODINGS, isEncoding, type Encoding } from "./text-encoding.ts";
  * just on the bundle's members. Deliberately small: output shape belongs to
  * format modules; placement to the (future) linker.
  */
-export type TargetName = "generic" | "atari";
+export type TargetName = "generic" | "atari" | "sfotty";
 
 export interface ResolvedTarget {
 	name: TargetName;
@@ -44,6 +44,16 @@ export const TARGETS: Record<TargetName, ResolvedTarget> = {
 		libraries: ["atari", "spasm"],
 		formats: { xex: "atari/output/xex", bin: "spasm/output/bin" },
 		defaultFormat: "xex",
+	},
+	// The Sfotty Pie CLI's hypothetical machine (`@sfotty-pie/cli`): flat
+	// RAM, an I/O page, `.sp65` executables.
+	sfotty: {
+		name: "sfotty",
+		cpu: "nmos",
+		encoding: "utf8",
+		libraries: ["sfotty", "spasm"],
+		formats: { sp65: "sfotty/output/sp65", bin: "spasm/output/bin" },
+		defaultFormat: "sp65",
 	},
 };
 
@@ -88,6 +98,7 @@ export const TARGET_BY_EXTENSION: Readonly<Record<string, TargetName>> = {
 	xex: "atari",
 	car: "atari",
 	atr: "atari",
+	sp65: "sfotty",
 };
 
 /** The effective target: bundle plus member overrides. */

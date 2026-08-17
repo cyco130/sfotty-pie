@@ -1,0 +1,69 @@
+; The Sfotty Pie CLI executable (`.sp65`): a 16-byte header - `SFOTTY`, four
+; reserved zero bytes, the NMI/reset/IRQ vectors - then the program image,
+; loaded at $0400.
+
+.library
+
+.macro define_segments
+	.define_segment "ZEROPAGE", addrsize: 1
+	.define_segment "CODE"
+	.define_segment "AUXCODE"
+	.define_segment "RODATA"
+	.define_segment "RWCODE"
+	.define_segment "DATA"
+	.define_segment "BSS"
+.endmacro
+
+; Emit an `.sp65` executable: the header with `start` as the reset vector,
+; then CODE/AUXCODE/RODATA/RWCODE/DATA at $0400 with BSS reserved after them
+; and ZEROPAGE reserved at `zp_start`. The default output of the sfotty
+; target.
+;
+; Parameters:
+; - `start`: the program's entry point (the reset vector) - required.
+; - `zp_start`: where ZEROPAGE is reserved (default 0).
+; - `output`: the output segment (default "OUTPUT").
+;
+; Example:
+; ```
+; .import "sfotty/sys"
+;
+; .code
+; .export start:
+;	lda #0
+;	sta EXIT
+; ```
+; (with no output call, `.export start:` is enough - the default output
+; applies this macro; a program calls `output_sp65 start` itself to say more.)
+
+.export .macro output_sp65 start = .null, zp_start = 0, output = "OUTPUT"
+	.if start = .null
+		.error "output_sp65: `start` is required - the program's entry point (`.export start:`)"
+	.endif
+
+	define_segments
+
+	zp_addr := .integer(zp_start)
+
+	.push .segment()
+	.segment output
+
+		.byte "SFOTTY", 0, 0, 0, 0
+		.addr 0      ; NMI (unused)
+		.addr start  ; reset: the entry point
+		.addr 0      ; IRQ (unused)
+
+	.org $0400
+		.emit "CODE"
+		.emit "AUXCODE"
+		.emit "RODATA"
+		.emit "RWCODE"
+		.emit "DATA"
+		.emplace "BSS"
+		.assert * <= $FFFA, "output_sp65: the program overflows RAM (past $FFF9)"
+
+	.org zp_addr
+		.emplace "ZEROPAGE"
+
+	.segment .pop()
+.endmacro

@@ -1,24 +1,28 @@
 // Assemble the sample programs in `src/samples/` with spasm into the shipped
-// `samples/*.65` binaries. Run with `pnpm --filter @sfotty-pie/cli build:samples`
-// (spasm must be built first).
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
-import { assemble, type Host } from "@sfotty-pie/spasm";
+// `samples/*.sp65` executables. Run with
+// `pnpm --filter @sfotty-pie/cli build:samples` (spasm must be built first).
+import { mkdir, writeFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import { assemble } from "@sfotty-pie/spasm";
+import { createFileHost } from "@sfotty-pie/spasm/file-host";
 
 const sourceDir = resolve(import.meta.dirname, "samples");
 const outputDir = resolve(import.meta.dirname, "../samples");
 
-// Node-like resolution: ids are absolute paths; relative specifiers resolve
-// against the importing file's directory.
-const host: Host = {
-	resolve: (specifier, fromId) => resolve(dirname(fromId), specifier),
-	read: (id) => readFile(id, "utf8"),
-};
+// The sfotty target: `sfotty/sys` for the machine's addresses, and the
+// default output (`sfotty/output/sp65`) for the executable shape - the
+// samples call no output macro, they `.export start:`.
+const options = { target: "sfotty" } as const;
+const host = createFileHost(options);
 
 await mkdir(outputDir, { recursive: true });
 
 for (const name of ["hello", "echo", "cat", "guess"]) {
-	const result = await assemble(resolve(sourceDir, `${name}.s`), host);
+	const result = await assemble(
+		resolve(sourceDir, `${name}.spasm`),
+		host,
+		options,
+	);
 
 	for (const diagnostic of result.diagnostics) {
 		process.stderr.write(
@@ -30,6 +34,8 @@ for (const name of ["hello", "echo", "cat", "guess"]) {
 		continue;
 	}
 
-	await writeFile(resolve(outputDir, `${name}.65`), result.output);
-	process.stdout.write(`samples/${name}.65 - ${result.output.length} bytes\n`);
+	await writeFile(resolve(outputDir, `${name}.sp65`), result.output);
+	process.stdout.write(
+		`samples/${name}.sp65 - ${result.output.length} bytes\n`,
+	);
 }

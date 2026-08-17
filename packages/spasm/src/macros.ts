@@ -1003,6 +1003,8 @@ function recordParamUses(
 				case "addr-data":
 				case "dbgtrace":
 				case "dbgassert":
+				case "reference":
+				case "ignore":
 					for (const [expression] of content.list) walkExpr(expression);
 					break;
 				case "org":
@@ -1330,6 +1332,8 @@ function substituteContent(
 			break;
 		case "dbgtrace":
 		case "dbgassert":
+		case "reference":
+		case "ignore":
 			// Stamped like `.error`: a body directive's record and diagnostics
 			// attribute to the macro's file.
 			content.keywordToken.origin = content.keywordToken.origin ?? origin;
@@ -1940,6 +1944,8 @@ function validateBody(
 				case "addr-data":
 				case "dbgtrace":
 				case "dbgassert":
+				case "reference":
+				case "ignore":
 					for (const [e] of content.list) check(e);
 					break;
 				case "org":
@@ -2178,7 +2184,7 @@ function walkAnonymous(
 }
 
 /** Every expression directly in `content` (an `if-block`'s arms excepted). */
-function visitContentExpressions(
+export function visitContentExpressions(
 	content: StatementContent,
 	visit: (expr: Expression) => void,
 ): void {
@@ -2188,6 +2194,8 @@ function visitContentExpressions(
 		case "addr-data":
 		case "dbgtrace":
 		case "dbgassert":
+		case "reference":
+		case "ignore":
 			for (const [expression] of content.list)
 				visitExpression(expression, visit);
 			break;
@@ -2267,7 +2275,7 @@ export function expressionContainsSplice(expr: Expression): boolean {
 	return found;
 }
 
-function visitExpression(
+export function visitExpression(
 	expr: Expression,
 	visit: (expr: Expression) => void,
 ): void {
@@ -2302,6 +2310,17 @@ function visitExpression(
 		case "call-expression":
 			visitExpression(expr.callee, visit);
 			for (const argument of expr.args) visitExpression(argument, visit);
+			break;
+		case "builtin-call":
+			for (const argument of expr.args) visitExpression(argument, visit);
+			break;
+		case "operand-literal":
+			if (
+				expr.operand.type !== "accumulator-operand" &&
+				expr.operand.type !== "register-operand"
+			) {
+				visitExpression(expr.operand.expression, visit);
+			}
 			break;
 		case "dict-literal":
 			for (const entry of expr.entries) visitExpression(entry.value, visit);

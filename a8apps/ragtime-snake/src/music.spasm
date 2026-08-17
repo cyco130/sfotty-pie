@@ -31,11 +31,13 @@
 .macro end_of_song
 	.byte $62
 .endmacro
+.ignore end_of_song
 
 ; keep sounding, do not strike
 .macro hold
 	.byte $63
 .endmacro
+.ignore hold
 
 ; 1-127
 .macro duration units

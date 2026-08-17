@@ -10,7 +10,9 @@ function asm(src: string): {
 	const result = assemble(src, "t");
 	return {
 		bytes: [...result.output],
-		messages: result.diagnostics.map((d) => d.message),
+		messages: result.diagnostics
+			.filter((d) => d.type === "error")
+			.map((d) => d.message),
 		debug: result.debugInfo,
 	};
 }

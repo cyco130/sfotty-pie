@@ -17,14 +17,28 @@ function memHost(files: Record<string, string>): Host {
 function asm(src: string): {
 	bytes: number[];
 	symbols: Map<string, import("./value.ts").Value>;
+	/** Error messages (lint warnings have their own tests). */
 	messages: string[];
+	warnings: string[];
 } {
 	const result = assemble(src, "t");
 	return {
 		bytes: [...result.output],
 		symbols: result.symbols,
-		messages: result.diagnostics.map((d) => d.message),
+		messages: result.diagnostics
+			.filter((d) => d.type === "error")
+			.map((d) => d.message),
+		warnings: result.diagnostics
+			.filter((d) => d.type === "warning")
+			.map((d) => d.message),
 	};
+}
+
+/** A project result's error messages (lint warnings have their own tests). */
+function errors(result: { diagnostics: { type: string; message: string }[] }) {
+	return result.diagnostics
+		.filter((d) => d.type === "error")
+		.map((d) => d.message);
 }
 
 // A place's location: labels are address values now; lower for pins.
@@ -491,7 +505,7 @@ describe("modules", () => {
 			consts: ".export FOO = $42\n",
 		});
 		const r = await assemble("main", host);
-		expect(r.diagnostics.map((d) => d.message)).toEqual([]);
+		expect(errors(r)).toEqual([]);
 		expect([...r.output]).toEqual([0x42]);
 	});
 
@@ -501,9 +515,7 @@ describe("modules", () => {
 			consts: "FOO = $42\n", // not exported
 		});
 		const r = await assemble("main", host);
-		expect(r.diagnostics.map((d) => d.message)).toContain(
-			'Undefined symbol "FOO"',
-		);
+		expect(errors(r)).toContain('Undefined symbol "FOO"');
 	});
 
 	test("an exported macro is the entry-point channel (no globals)", async () => {
@@ -512,7 +524,7 @@ describe("modules", () => {
 			fmt: ".export .macro xex entry\n\t.addr entry\n.endmacro\n",
 		});
 		const r = await assemble("main", host);
-		expect(r.diagnostics.map((d) => d.message)).toEqual([]);
+		expect(errors(r)).toEqual([]);
 		// The expanded .word emits start's address; start ($0002) follows it.
 		expect([...r.output]).toEqual([0x02, 0x00, 0xea]);
 	});
@@ -523,9 +535,7 @@ describe("modules", () => {
 			fmt: ".macro hidden\n\t.byte 1\n.endmacro\n",
 		});
 		const r = await assemble("main", host);
-		expect(r.diagnostics.map((d) => d.message)).toContain(
-			'Unknown mnemonic "hidden"',
-		);
+		expect(errors(r)).toContain('Unknown mnemonic "hidden"');
 	});
 
 	test("a macro body's free names bind where the macro is defined", async () => {
@@ -536,7 +546,7 @@ describe("modules", () => {
 			lib: "secret = 1\n.export .macro put\n\t.byte secret\n.endmacro\n",
 		});
 		const r = await assemble("main", host);
-		expect(r.diagnostics.map((d) => d.message)).toEqual([]);
+		expect(errors(r)).toEqual([]);
 		expect([...r.output]).toEqual([0x01, 0x02]);
 	});
 
@@ -546,7 +556,7 @@ describe("modules", () => {
 			lib: ".macro helper\n\t.byte 9\n.endmacro\n.export .macro outer\n\thelper\n.endmacro\n",
 		});
 		const r = await assemble("main", host);
-		expect(r.diagnostics.map((d) => d.message)).toEqual([]);
+		expect(errors(r)).toEqual([]);
 		expect([...r.output]).toEqual([0x09]);
 	});
 
@@ -556,27 +566,27 @@ describe("modules", () => {
 			lib: ".macro helper\n\t.byte 9\n.endmacro\n.export .macro outer flag\n\t.if flag\n\t\thelper\n\t.endif\n.endmacro\n",
 		});
 		const r = await assemble("main", host);
-		expect(r.diagnostics.map((d) => d.message)).toEqual([]);
+		expect(errors(r)).toEqual([]);
 		expect([...r.output]).toEqual([0x09]);
 	});
 
 	test("a module shared by a diamond loads once", async () => {
 		const host = memHost({
-			a: '.import "b"\n.import "c"\n',
-			b: '.import "d"\n',
-			c: '.import "d"\n',
-			d: ".byte $11\n",
+			a: '.import "b"\n.import "c"\n\tjsr d_entry\n\tjsr d_entry\n',
+			b: '.import "d"\n.export d_entry\n',
+			c: '.import "d"\n.export d_entry\n',
+			d: ".export d_entry:\n.byte $11\n",
 		});
 		const r = await assemble("a", host);
-		expect(r.diagnostics.map((d) => d.message)).toEqual([]);
-		expect([...r.output]).toEqual([0x11]); // d's byte once, not twice
+		expect(errors(r)).toEqual([]);
+		// d's byte once, not twice - and, once referenced, laid out at all
+		// (d collects first: dependency order).
+		expect([...r.output]).toEqual([0x11, 0x20, 0x00, 0x00, 0x20, 0x00, 0x00]);
 	});
 
 	test("an unreadable module is reported", async () => {
 		const r = await assemble("main", memHost({ main: '.import "nope"\n' }));
-		expect(r.diagnostics.map((d) => d.message)).toContain(
-			'Cannot read module "nope"',
-		);
+		expect(errors(r)).toContain('Cannot read module "nope"');
 	});
 
 	test("an import cycle is reported, not looped", async () => {
@@ -633,7 +643,7 @@ end:
 	test("two-file hello assembles across modules", async () => {
 		const host = memHost({ "hello.s": HELLO, "./lib.s": LIB });
 		const r = await assemble("hello.s", host);
-		expect(r.diagnostics.map((d) => d.message)).toEqual([]);
+		expect(errors(r)).toEqual([]);
 		// prettier-ignore
 		expect([...r.output]).toEqual([
 			0x53, 0x46, 0x4f, 0x54, 0x54, 0x59, 0x00, 0x00, 0x00, 0x00, // "SFOTTY" + padding
@@ -1103,7 +1113,7 @@ describe("namespaces (dict-valued symbols)", () => {
 			lib: ".export N = { V: 9 }\n",
 		});
 		const r = await assemble("main", host);
-		expect(r.diagnostics.map((d) => d.message)).toEqual([]);
+		expect(errors(r)).toEqual([]);
 		expect([...r.output]).toEqual([9]);
 	});
 
@@ -1116,7 +1126,7 @@ describe("namespaces (dict-valued symbols)", () => {
 			lib: ".export Config = { HEIGHT: 24, W: { X1: 40 } }\n",
 		});
 		const r = await assemble("main", host);
-		expect(r.diagnostics.map((d) => d.message)).toEqual([]);
+		expect(errors(r)).toEqual([]);
 		expect([...r.output]).toEqual([24, 40]);
 	});
 
@@ -1126,9 +1136,7 @@ describe("namespaces (dict-valued symbols)", () => {
 			lib: ".export Config = { HEIGHT: 24 }\n",
 		});
 		const r = await assemble("main", host);
-		expect(r.diagnostics.map((d) => d.message)).toContain(
-			'Dictionary "lib::Config" has no entry "NOPE"',
-		);
+		expect(errors(r)).toContain('Dictionary "lib::Config" has no entry "NOPE"');
 	});
 
 	test("namespace references in macro bodies are hygienic", async () => {
@@ -1139,7 +1147,7 @@ describe("namespaces (dict-valued symbols)", () => {
 			lib: "N = { V: 1 }\n.export .macro put\n\t.byte N::V\n.endmacro\n",
 		});
 		const r = await assemble("main", host);
-		expect(r.diagnostics.map((d) => d.message)).toEqual([]);
+		expect(errors(r)).toEqual([]);
 		expect([...r.output]).toEqual([1, 2]);
 	});
 
@@ -1162,7 +1170,7 @@ describe("namespaced imports", () => {
 				".export .macro put v\n\t.byte v\n.endmacro\n",
 		});
 		const r = await assemble("main", host);
-		expect(r.diagnostics.map((d) => d.message)).toEqual([]);
+		expect(errors(r)).toEqual([]);
 		expect([...r.output]).toEqual([5, 7, 3]);
 	});
 
@@ -1172,9 +1180,7 @@ describe("namespaced imports", () => {
 			lib: "SECRET = 1\n.export FOO = 7\n",
 		});
 		const r = await assemble("main", host);
-		expect(r.diagnostics.map((d) => d.message)).toContain(
-			'Undefined symbol "lib::SECRET"',
-		);
+		expect(errors(r)).toContain('Undefined symbol "lib::SECRET"');
 	});
 
 	test("a non-exported macro is unknown through a binding", async () => {
@@ -1183,9 +1189,7 @@ describe("namespaced imports", () => {
 			lib: ".macro hidden\n\t.byte 1\n.endmacro\n",
 		});
 		const r = await assemble("main", host);
-		expect(r.diagnostics.map((d) => d.message)).toContain(
-			'Unknown macro "lib::hidden"',
-		);
+		expect(errors(r)).toContain('Unknown macro "lib::hidden"');
 	});
 
 	test("a macro call hops through re-exported bindings", async () => {
@@ -1195,7 +1199,7 @@ describe("namespaced imports", () => {
 			cio: ".export .macro open ch\n\t.byte ch\n.endmacro\n",
 		});
 		const r = await assemble("main", host);
-		expect(r.diagnostics.map((d) => d.message)).toEqual([]);
+		expect(errors(r)).toEqual([]);
 		expect([...r.output]).toEqual([5]);
 	});
 
@@ -1206,7 +1210,7 @@ describe("namespaced imports", () => {
 			cio: ".export .macro open ch\n\t.byte ch\n.endmacro\n",
 		});
 		const r = await assemble("main", host);
-		expect(r.diagnostics.map((d) => d.message)).toEqual([]);
+		expect(errors(r)).toEqual([]);
 		expect([...r.output]).toEqual([7]);
 	});
 
@@ -1218,7 +1222,7 @@ describe("namespaced imports", () => {
 			cio: ".export .macro open ch\n\t.byte ch\n.endmacro\n",
 		});
 		const r = await assemble("main", host);
-		expect(r.diagnostics.map((d) => d.message)).toEqual([]);
+		expect(errors(r)).toEqual([]);
 		expect([...r.output]).toEqual([9]);
 	});
 
@@ -1229,9 +1233,7 @@ describe("namespaced imports", () => {
 			cio: ".export .macro open ch\n\t.byte ch\n.endmacro\n",
 		});
 		const r = await assemble("main", host);
-		expect(r.diagnostics.map((d) => d.message)).toContain(
-			'Unknown macro "atari::cio::open"',
-		);
+		expect(errors(r)).toContain('Unknown macro "atari::cio::open"');
 	});
 
 	test("names don't splat-leak from a namespaced import", async () => {
@@ -1240,9 +1242,7 @@ describe("namespaced imports", () => {
 			lib: ".export FOO = 7\n",
 		});
 		const r = await assemble("main", host);
-		expect(r.diagnostics.map((d) => d.message)).toContain(
-			'Undefined symbol "FOO"',
-		);
+		expect(errors(r)).toContain('Undefined symbol "FOO"');
 	});
 
 	test("the binding name is define-once", async () => {
@@ -1251,9 +1251,7 @@ describe("namespaced imports", () => {
 			lib: ".export FOO = 7\n",
 		});
 		const r = await assemble("main", host);
-		expect(r.diagnostics.map((d) => d.message)).toContain(
-			'Symbol "lib" is already defined',
-		);
+		expect(errors(r)).toContain('Symbol "lib" is already defined');
 	});
 
 	test("a body's namespaced references resolve in the defining module", async () => {
@@ -1265,7 +1263,7 @@ describe("namespaced imports", () => {
 			libb: ".export VAL = 4\n.export .macro inner\n\t.byte 9\n.endmacro\n",
 		});
 		const r = await assemble("main", host);
-		expect(r.diagnostics.map((d) => d.message)).toEqual([]);
+		expect(errors(r)).toEqual([]);
 		expect([...r.output]).toEqual([9, 4]);
 	});
 });
@@ -1331,7 +1329,7 @@ describe("placement attributes", () => {
 			lib: ".export BUF := $0600, size: 3\n",
 		});
 		const r = await assemble("main", host);
-		expect(r.diagnostics.map((d) => d.message)).toEqual([]);
+		expect(errors(r)).toEqual([]);
 		expect([...r.output]).toEqual([0x00, 0x00]);
 	});
 
@@ -1428,7 +1426,7 @@ describe("address spaces", () => {
 			read: (id) => (id === main ? src : host.read(id)),
 		};
 		const r = await assemble(main, wrapped);
-		expect(r.diagnostics.map((d) => d.message)).toEqual([]);
+		expect(errors(r)).toEqual([]);
 		// Out of branch range -> beq :+ / jmp shared.
 		expect([...r.output]).toEqual([0, 0xf0, 0x03, 0x4c, 0x00, 0x20]);
 	});
@@ -1590,7 +1588,7 @@ describe("expression macros (function-valued symbols)", () => {
 			lib: "SCALE = 4\n.export TIMES(v) = SCALE * v\n",
 		});
 		const r = await assemble("main", host);
-		expect(r.diagnostics.map((d) => d.message)).toEqual([]);
+		expect(errors(r)).toEqual([]);
 		expect([...r.output]).toEqual([12, 100]);
 	});
 
@@ -1600,7 +1598,7 @@ describe("expression macros (function-valued symbols)", () => {
 			lib: "SCALE = 4\n.export TIMES(v) = SCALE * v\n",
 		});
 		const r = await assemble("main", host);
-		expect(r.diagnostics.map((d) => d.message)).toEqual([]);
+		expect(errors(r)).toEqual([]);
 		expect([...r.output]).toEqual([20]);
 	});
 
@@ -1732,6 +1730,7 @@ describe("diagnostic codes", () => {
 		expect(r.diagnostics.map((d) => d.code)).toEqual([
 			Codes.UndefinedSymbol,
 			Codes.AlreadyDefined,
+			Codes.UnusedSymbol, // the lint: FOO is never used
 		]);
 	});
 
@@ -2129,7 +2128,7 @@ describe("export name forms", () => {
 			lib: ".export FOO\nFOO = 7\n.export entry\nentry:\n\tnop\n",
 		});
 		const r = await assemble("main", host);
-		expect(r.diagnostics.map((d) => d.message)).toEqual([]);
+		expect(errors(r)).toEqual([]);
 		// lib collects first: entry/nop at 0; then main's byte and a zp lda.
 		expect([...r.output]).toEqual([0xea, 7, 0xa5, 0x00]);
 	});
@@ -2151,9 +2150,7 @@ describe("export name forms", () => {
 			lib: ".export FOO = 7\n.export FOO\n",
 		});
 		const r = await assemble("main", host);
-		expect(r.diagnostics.map((d) => d.message)).toEqual([
-			'Symbol "FOO" is already exported',
-		]);
+		expect(errors(r)).toEqual(['Symbol "FOO" is already exported']);
 	});
 
 	test(".export label: defines and exports in place", async () => {
@@ -2162,7 +2159,7 @@ describe("export name forms", () => {
 			lib: "\t.byte 9\n.export start:\n\tnop\n",
 		});
 		const r = await assemble("main", host);
-		expect(r.diagnostics.map((d) => d.message)).toEqual([]);
+		expect(errors(r)).toEqual([]);
 		// lib collects first: byte at 0, start = 1 (the nop); then main's word.
 		expect([...r.output]).toEqual([9, 0xea, 0x01, 0x00]);
 	});
@@ -2191,7 +2188,7 @@ describe("definition spans", () => {
 	test("labels and constants record their defining token", () => {
 		const src = "\t.org $0600\nSIZE = 3\nstart:\n\tlda #SIZE\n";
 		const result = assemble(src, "t");
-		expect(result.diagnostics).toEqual([]);
+		expect(errors(result)).toEqual([]);
 
 		const size = result.definitions.get("t" + SEP + "SIZE")!;
 		expect([size.start, size.end]).toEqual(span(src, "SIZE"));
@@ -2206,7 +2203,7 @@ describe("definition spans", () => {
 	test("a dictionary defines entries under NUL-joined names, at key tokens", () => {
 		const src = "N = { OPEN: 0, CLOSE: 2 }\n\t.byte N::CLOSE\n";
 		const result = assemble(src, "t");
-		expect(result.diagnostics).toEqual([]);
+		expect(errors(result)).toEqual([]);
 
 		const n = result.definitions.get("t" + SEP + "N")!;
 		expect(n.kind).toBe("namespace");
@@ -2224,7 +2221,7 @@ describe("definition spans", () => {
 	test("expression macros appear in definitions but not in symbols", () => {
 		const src = "DOUBLE(v) = 2 * v\n\t.byte DOUBLE(3)\n";
 		const result = assemble(src, "t");
-		expect(result.diagnostics).toEqual([]);
+		expect(errors(result)).toEqual([]);
 
 		expect(result.symbols.has("DOUBLE")).toBe(false);
 		const double = result.definitions.get("t" + SEP + "DOUBLE")!;
@@ -2239,7 +2236,7 @@ describe("definition spans", () => {
 			lib,
 		});
 		const result = await assemble("main", host);
-		expect(result.diagnostics).toEqual([]);
+		expect(errors(result)).toEqual([]);
 
 		const size = result.definitions.get("lib" + SEP + "SIZE")!;
 		expect(size.file).toBe("lib");
@@ -2253,7 +2250,7 @@ describe("definition spans", () => {
 			lib,
 		});
 		const result = await assemble("main", host);
-		expect(result.diagnostics).toEqual([]);
+		expect(errors(result)).toEqual([]);
 
 		const entry = [...result.definitions].find(([key]) =>
 			key.slice(key.indexOf(SEP) + 1).startsWith("MAGIC"),
@@ -2296,7 +2293,7 @@ describe("reference recording", () => {
 	test("operand and forward-label references record their spans", () => {
 		const src = "SIZE = 3\nstart:\n\tlda #SIZE\n\tbne done\ndone:\n\trts\n";
 		const result = assemble(src, "t");
-		expect(result.diagnostics).toEqual([]);
+		expect(errors(result)).toEqual([]);
 
 		expect(refAt(result, "t", src, "SIZE", src.indexOf("#"))).toBe(
 			"t" + SEP + "SIZE",
@@ -2307,7 +2304,7 @@ describe("reference recording", () => {
 	test("local labels record under their qualified names", () => {
 		const src = "start:\n@loop:\n\tbne @loop\n\trts\n";
 		const result = assemble(src, "t");
-		expect(result.diagnostics).toEqual([]);
+		expect(errors(result)).toEqual([]);
 
 		expect(refAt(result, "t", src, "@loop", src.indexOf("bne"))).toBe(
 			"t" + SEP + "start@loop",
@@ -2318,7 +2315,7 @@ describe("reference recording", () => {
 		const main = '.import "lib"\n\t.byte SIZE\n';
 		const host = memHost({ main, lib: ".export SIZE = 7\n" });
 		const result = await assemble("main", host);
-		expect(result.diagnostics).toEqual([]);
+		expect(errors(result)).toEqual([]);
 
 		expect(refAt(result, "main", main, "SIZE")).toBe("lib" + SEP + "SIZE");
 	});
@@ -2327,7 +2324,7 @@ describe("reference recording", () => {
 		const main = 'lib = .import "lib"\n\t.byte lib::FOO\n';
 		const host = memHost({ main, lib: ".export FOO = 7\n" });
 		const result = await assemble("main", host);
-		expect(result.diagnostics).toEqual([]);
+		expect(errors(result)).toEqual([]);
 
 		// Cursor over `FOO` finds the export; over `lib`, the binding.
 		expect(refAt(result, "main", main, "FOO")).toBe("lib" + SEP + "FOO");
@@ -2377,7 +2374,7 @@ describe("dict-entry and import navigation", () => {
 		const src =
 			"N = { Command: { OPEN: 3, CLOSE: 12 } }\n\t.byte N::Command::OPEN\n";
 		const result = assemble(src, "t");
-		expect(result.diagnostics).toEqual([]);
+		expect(errors(result)).toEqual([]);
 
 		const use = src.indexOf(".byte");
 		expect(refAt(result, "t", src, "Command", use)).toBe(
@@ -2404,7 +2401,7 @@ describe("dict-entry and import navigation", () => {
 		const main = 'cio = .import "lib"\n\t.byte cio::Command::OPEN\n';
 		const host = memHost({ main, lib });
 		const result = await assemble("main", host);
-		expect(result.diagnostics).toEqual([]);
+		expect(errors(result)).toEqual([]);
 
 		expect(refAt(result, "main", main, "OPEN")).toBe(
 			"lib" + SEP + "Command" + SEP + "OPEN",
@@ -2428,7 +2425,7 @@ describe("dict-entry and import navigation", () => {
 			lib2: ".export BAR = 2\n",
 		});
 		const result = await assemble("main", host);
-		expect(result.diagnostics).toEqual([]);
+		expect(errors(result)).toEqual([]);
 
 		expect(refAt(result, "main", main, '"lib"')).toBe("lib");
 		expect(refAt(result, "main", main, '"lib2"')).toBe("lib2");
@@ -2465,7 +2462,7 @@ describe("macro navigation", () => {
 			'.import "lib"\nfoo := $80\nbar := $81\n\tmva foo, bar\n\trts\n';
 		const host = memHost({ main, lib });
 		const result = await assemble("main", host);
-		expect(result.diagnostics).toEqual([]);
+		expect(errors(result)).toEqual([]);
 
 		const macroSym = "lib" + SEP + SEP + "mva";
 		expect(refAt(result, "main", main, "mva")).toBe(macroSym);
@@ -2501,7 +2498,7 @@ describe("macro navigation", () => {
 			'l = .import "lib"\nfoo := $80\nbar := $81\n\tl::mva foo, bar\n\trts\n';
 		const host = memHost({ main, lib });
 		const result = await assemble("main", host);
-		expect(result.diagnostics).toEqual([]);
+		expect(errors(result)).toEqual([]);
 
 		const call = main.indexOf("l::");
 		expect(refAt(result, "main", main, "l", call)).toBe("main" + SEP + "l");
@@ -2519,7 +2516,7 @@ describe("macro navigation", () => {
 		const main = '.import "lib"\n\trts\n';
 		const host = memHost({ main, lib: helperLib });
 		const result = await assemble("main", host);
-		expect(result.diagnostics).toEqual([]);
+		expect(errors(result)).toEqual([]);
 
 		expect(
 			refAt(result, "lib", helperLib, "sta_hi", helperLib.indexOf("mwa")),
@@ -2531,7 +2528,7 @@ describe("macro navigation", () => {
 		const main = '.import "outer"\n\trts\n';
 		const host = memHost({ main, outer, lib });
 		const result = await assemble("main", host);
-		expect(result.diagnostics).toEqual([]);
+		expect(errors(result)).toEqual([]);
 
 		const call = outer.indexOf("l::mva");
 		expect(refAt(result, "outer", outer, "l", call)).toBe("outer" + SEP + "l");
@@ -2549,7 +2546,7 @@ describe("module scopes", () => {
 			lib2: ".export BAR = 2\n",
 		});
 		const result = await assemble("main", host);
-		expect(result.diagnostics).toEqual([]);
+		expect(errors(result)).toEqual([]);
 
 		const main = result.moduleScopes.get("main")!;
 		expect(main.splats).toEqual(["lib"]);
@@ -2744,7 +2741,7 @@ describe("export references", () => {
 		const lib = "FOO = 7\n.export FOO\n";
 		const host = memHost({ main: '.import "lib"\n\t.byte FOO\n', lib });
 		const result = await assemble("main", host);
-		expect(result.diagnostics).toEqual([]);
+		expect(errors(result)).toEqual([]);
 
 		const exportRef = result.references
 			.get("lib")
@@ -2759,7 +2756,7 @@ describe("expression-macro params", () => {
 	test("params are parameter symbols; body uses record references", () => {
 		const src = "SCALE(v, unused) = 2 * v\n\t.byte SCALE(3, 0)\n";
 		const result = assemble(src, "t");
-		expect(result.diagnostics).toEqual([]);
+		expect(errors(result)).toEqual([]);
 
 		const v = result.definitions.get("t" + SEP + "SCALE" + SEP + "v")!;
 		expect(v.kind).toBe("parameter");
@@ -2791,7 +2788,7 @@ describe("uncalled-macro params", () => {
 			".export .macro emit_boot target, unused\n\tjmp target\n.endmacro\n";
 		const host = memHost({ main: '.import "lib"\n\tnop\n', lib });
 		const result = await assemble("main", host);
-		expect(result.diagnostics).toEqual([]);
+		expect(errors(result)).toEqual([]);
 
 		const use = lib.indexOf("target", lib.indexOf("jmp"));
 		const ref = result.references
@@ -2829,7 +2826,7 @@ describe("segment stack (.segment(), .push, .pop)", () => {
 		const src =
 			'HERE = .segment()\n.rodata\nTHERE = .segment()\n\tnop\n.emit "RODATA"\n';
 		const result = assemble(src, "t");
-		expect(result.diagnostics).toEqual([]);
+		expect(errors(result)).toEqual([]);
 		expect(result.symbols.get("HERE")).toBe("OUTPUT");
 		expect(result.symbols.get("THERE")).toBe("RODATA");
 	});
@@ -2854,7 +2851,7 @@ describe("segment stack (.segment(), .push, .pop)", () => {
 			"",
 		].join("\n");
 		const result = await assemble("main", memHost({ main, lib }));
-		expect(result.diagnostics).toEqual([]);
+		expect(errors(result)).toEqual([]);
 		expect([...result.output]).toEqual([1, 2, 7]);
 	});
 
@@ -2936,7 +2933,7 @@ describe("operand values", () => {
 			"",
 		].join("\n");
 		const result = assemble(src, "t");
-		expect(result.diagnostics).toEqual([]);
+		expect(errors(result)).toEqual([]);
 		expect(loc(result.symbols.get("SAME"))).toBe(1n);
 		expect(loc(result.symbols.get("OTHER"))).toBe(0n);
 		expect(loc(result.symbols.get("SHAPE"))).toBe(0n);
@@ -2952,7 +2949,7 @@ describe("operand values", () => {
 			"",
 		].join("\n");
 		const result = assemble(src, "t");
-		expect(result.diagnostics).toEqual([]);
+		expect(errors(result)).toEqual([]);
 		expect(loc(result.symbols.get("NUM_STR"))).toBe(0n);
 		expect(loc(result.symbols.get("PLAIN_OP"))).toBe(0n);
 		expect(loc(result.symbols.get("NE"))).toBe(1n);
@@ -2960,7 +2957,7 @@ describe("operand values", () => {
 
 	test("string equality works", () => {
 		const result = assemble('OK = .segment() = "OUTPUT"\n\tnop\n', "t");
-		expect(result.diagnostics).toEqual([]);
+		expect(errors(result)).toEqual([]);
 		expect(loc(result.symbols.get("OK"))).toBe(1n);
 	});
 
@@ -2977,7 +2974,7 @@ describe("operand values", () => {
 			"",
 		].join("\n");
 		const result = assemble(src, "t");
-		expect(result.diagnostics).toEqual([]);
+		expect(errors(result)).toEqual([]);
 		// A bare string argument splices as a plain expression: simple, a
 		// string, not an operand.
 		const get = (name: string) =>
@@ -2995,7 +2992,7 @@ describe("operand values", () => {
 			"",
 		].join("\n");
 		const result = assemble(src, "t");
-		expect(result.diagnostics).toEqual([]);
+		expect(errors(result)).toEqual([]);
 		expect(loc(result.symbols.get("V"))).toBe(42n);
 
 		expect(asm("R = .operand_value(.x_operand())\n\tnop\n").messages).toContain(
@@ -3062,7 +3059,7 @@ describe("operand values", () => {
 			"\n",
 		);
 		const result = await assemble("main", memHost({ main, lib }));
-		expect(result.diagnostics).toEqual([]);
+		expect(errors(result)).toEqual([]);
 		// #0 channel: ldx #0; lda #7; sta $0342 (absolute, no ,x).
 		// #$10 channel: ldx #$10; lda #7; sta $0342,x.
 		expect([...result.output]).toEqual([
@@ -3084,7 +3081,7 @@ describe("null", () => {
 			"",
 		].join("\n");
 		const result = assemble(src, "t");
-		expect(result.diagnostics).toEqual([]);
+		expect(errors(result)).toEqual([]);
 		expect(loc(result.symbols.get("IS"))).toBe(1n);
 		expect(loc(result.symbols.get("ISNT"))).toBe(0n);
 		expect(loc(result.symbols.get("EQ"))).toBe(1n);
@@ -3104,7 +3101,7 @@ describe("null", () => {
 	test(".is_null defers on unresolved arguments", () => {
 		const src = "CHECK = .is_null(LATER)\nLATER = .null\n\tnop\n";
 		const result = assemble(src, "t");
-		expect(result.diagnostics).toEqual([]);
+		expect(errors(result)).toEqual([]);
 		expect(loc(result.symbols.get("CHECK"))).toBe(1n);
 	});
 });
@@ -3119,7 +3116,7 @@ describe("default arguments", () => {
 			"",
 		].join("\n");
 		const result = assemble(src, "t");
-		expect(result.diagnostics).toEqual([]);
+		expect(errors(result)).toEqual([]);
 		expect(loc(result.symbols.get("R1"))).toBe(6n);
 		expect(loc(result.symbols.get("R2"))).toBe(30n);
 	});
@@ -3133,7 +3130,7 @@ describe("default arguments", () => {
 			"",
 		].join("\n");
 		const result = assemble(src, "t");
-		expect(result.diagnostics).toEqual([]);
+		expect(errors(result)).toEqual([]);
 		expect(loc(result.symbols.get("RES"))).toBe(101n);
 	});
 
@@ -3166,7 +3163,7 @@ describe("default arguments", () => {
 			"",
 		].join("\n");
 		const result = await assemble("main", memHost({ main, lib }));
-		expect(result.diagnostics).toEqual([]);
+		expect(errors(result)).toEqual([]);
 		// load: lda $20 (zp, lib's LIB_BASE); ldx #1.
 		// load $30: lda $30; ldx #1.
 		expect([...result.output]).toEqual([
@@ -3222,7 +3219,7 @@ describe("default arguments", () => {
 			"",
 		].join("\n");
 		const result = await assemble("main", memHost({ main, lib }));
-		expect(result.diagnostics).toEqual([]);
+		expect(errors(result)).toEqual([]);
 		expect([...result.output]).toEqual([1, 2, 7, 8]);
 	});
 });
@@ -3250,7 +3247,7 @@ describe("keyword arguments", () => {
 			"",
 		].join("\n");
 		const result = await assemble("main", memHost({ main, lib }));
-		expect(result.diagnostics).toEqual([]);
+		expect(errors(result)).toEqual([]);
 		expect([...result.output]).toEqual([1, 9, 2, 5, 6, 3]);
 	});
 
@@ -3258,7 +3255,7 @@ describe("keyword arguments", () => {
 		const bad = async (line: string) => {
 			const main = `.import "lib"\n${line}\n`;
 			const r = await assemble("main", memHost({ main, lib }));
-			return r.diagnostics.map((d) => d.message);
+			return errors(r);
 		};
 		expect(await bad("\temit 1, nope: 2")).toContain(
 			'Macro "emit" has no parameter "nope"',
@@ -3309,7 +3306,7 @@ describe("re-exports", () => {
 			read: ".export read:\n\tlda #2\n\trts\n",
 		});
 		const r = await assemble("main", host);
-		expect(r.diagnostics).toEqual([]);
+		expect(errors(r)).toEqual([]);
 		// jsr open ($0605: lda/rts of main then modules... just check the two
 		// jsr targets resolve to distinct in-range addresses.
 		const jsr1 = r.output[1]! | (r.output[2]! << 8);
@@ -3326,7 +3323,7 @@ describe("re-exports", () => {
 			leaf: ".export VALUE = $42\n",
 		});
 		const r = await assemble("main", host);
-		expect(r.diagnostics).toEqual([]);
+		expect(errors(r)).toEqual([]);
 		expect([...r.output]).toEqual([0x42]);
 	});
 
@@ -3337,7 +3334,7 @@ describe("re-exports", () => {
 			leaf: ".export VALUE = 7\n",
 		});
 		const r = await assemble("main", host);
-		expect(r.diagnostics).toEqual([]);
+		expect(errors(r)).toEqual([]);
 		expect([...r.output]).toEqual([7]);
 	});
 
@@ -3347,9 +3344,11 @@ describe("re-exports", () => {
 			lib: ".export oops\n",
 		});
 		const r = await assemble("main", host);
-		expect(r.diagnostics.map((d) => [d.code, d.file])).toEqual([
-			[Codes.ExportNeverDefined, "lib"],
-		]);
+		expect(
+			r.diagnostics
+				.filter((d) => d.type === "error")
+				.map((d) => [d.code, d.file]),
+		).toEqual([[Codes.ExportNeverDefined, "lib"]]);
 	});
 
 	test("a re-export of an origin-undefined name errors at the origin only", async () => {
@@ -3359,9 +3358,11 @@ describe("re-exports", () => {
 			leaf: ".export ghost\n",
 		});
 		const r = await assemble("main", host);
-		expect(r.diagnostics.map((d) => [d.code, d.file])).toEqual([
-			[Codes.ExportNeverDefined, "leaf"],
-		]);
+		expect(
+			r.diagnostics
+				.filter((d) => d.type === "error")
+				.map((d) => [d.code, d.file]),
+		).toEqual([[Codes.ExportNeverDefined, "leaf"]]);
 	});
 
 	test("a namespace binding re-exports as a namespace", async () => {
@@ -3371,7 +3372,7 @@ describe("re-exports", () => {
 			cio: ".export OPEN = 3\n.export CLOSE = 12\n",
 		});
 		const r = await assemble("main", host);
-		expect(r.diagnostics).toEqual([]);
+		expect(errors(r)).toEqual([]);
 		expect([...r.output]).toEqual([3]);
 	});
 
@@ -3382,7 +3383,7 @@ describe("re-exports", () => {
 			cio: ".export CLOSE = 12\n",
 		});
 		const r = await assemble("main", host);
-		expect(r.diagnostics).toEqual([]);
+		expect(errors(r)).toEqual([]);
 		expect([...r.output]).toEqual([12]);
 	});
 
@@ -3394,7 +3395,7 @@ describe("re-exports", () => {
 			cio: ".export .scope Command\nOPEN = $03\n.endscope\n",
 		});
 		const r = await assemble("main", host);
-		expect(r.diagnostics).toEqual([]);
+		expect(errors(r)).toEqual([]);
 		expect([...r.output]).toEqual([0x03]);
 	});
 
@@ -3405,9 +3406,7 @@ describe("re-exports", () => {
 			cio: ".export OPEN = 3\n",
 		});
 		const r = await assemble("main", host);
-		expect(r.diagnostics.map((d) => d.message)).toEqual([
-			'Undefined symbol "ns::cio"',
-		]);
+		expect(errors(r)).toEqual(['Undefined symbol "ns::cio"']);
 	});
 
 	test("a binding hop only reaches the bound module's exports", async () => {
@@ -3417,9 +3416,7 @@ describe("re-exports", () => {
 			cio: ".export OPEN = 3\nSECRET = 9\n",
 		});
 		const r = await assemble("main", host);
-		expect(r.diagnostics.map((d) => d.message)).toEqual([
-			'Undefined symbol "ns::cio::SECRET"',
-		]);
+		expect(errors(r)).toEqual(['Undefined symbol "ns::cio::SECRET"']);
 	});
 });
 
@@ -3502,7 +3499,7 @@ describe(".error anchored to a plain symbol", () => {
 	test("a computed anchor keeps the reference-site attribution", () => {
 		const src = 'V = 20\n.error "bad", V + 1\n';
 		const r = assemble(src, "t");
-		expect(r.diagnostics).toHaveLength(1);
+		expect(r.diagnostics.filter((d) => d.type === "error")).toHaveLength(1);
 		expect(r.diagnostics[0]!.start).toBe(src.indexOf("V + 1"));
 	});
 
@@ -3749,7 +3746,7 @@ describe("targets", () => {
 			'.byte .target::name = "generic" ? 1 : 0\n.byte .target::cpu = "nmos" ? 1 : 0\n.byte .target::encoding = "utf8" ? 1 : 0\n',
 			"t",
 		);
-		expect(generic.diagnostics).toEqual([]);
+		expect(errors(generic)).toEqual([]);
 		expect([...generic.output]).toEqual([1, 1, 1]);
 
 		const result = assemble(
@@ -3757,20 +3754,20 @@ describe("targets", () => {
 			"t",
 			atari,
 		);
-		expect(result.diagnostics).toEqual([]);
+		expect(errors(result)).toEqual([]);
 		expect([...result.output]).toEqual([1, 1]);
 	});
 
 	test("unknown .target:: key is rejected", () => {
 		const r = assemble(".byte .target::sid\n", "t");
-		expect(r.diagnostics.map((d) => d.message)).toEqual([
+		expect(errors(r)).toEqual([
 			'Unknown target key "sid" - "name", "cpu", or "encoding"',
 		]);
 	});
 
 	test("the target encoding drives .encode and .length defaults", () => {
 		const r = assemble('.byte .encode("A~B~"), .length("{155}")\n', "t", atari);
-		expect(r.diagnostics).toEqual([]);
+		expect(errors(r)).toEqual([]);
 		expect([...r.output]).toEqual([0x41, 0xc2, 1]);
 	});
 
@@ -3778,7 +3775,7 @@ describe("targets", () => {
 		const utf8 = assemble('.byte "A\\n"\n', "t");
 		expect([...utf8.output]).toEqual([0x41, 0x0a]);
 		const result = assemble('.byte "A\\n~B~"\n', "t", atari);
-		expect(result.diagnostics).toEqual([]);
+		expect(errors(result)).toEqual([]);
 		expect([...result.output]).toEqual([0x41, 0x9b, 0xc2]);
 	});
 
@@ -3790,18 +3787,18 @@ describe("targets", () => {
 			"t",
 			atari,
 		);
-		expect(r.diagnostics).toEqual([]);
+		expect(errors(r)).toEqual([]);
 		expect([...r.output]).toEqual([0, 65]);
 	});
 
 	test("character literals use the target encoding", () => {
 		const r = assemble(".byte '{155}', '\\n'\n", "t", atari);
-		expect(r.diagnostics).toEqual([]);
+		expect(errors(r)).toEqual([]);
 		expect([...r.output]).toEqual([155, 0x9b]);
 		// A lone tilde encodes to zero bytes - and is an unclosed marker.
-		expect(
-			assemble(".byte '~'\n", "t", atari).diagnostics.map((d) => d.message),
-		).toEqual(['"~" opens inverse video and is never closed']);
+		expect(errors(assemble(".byte '~'\n", "t", atari))).toEqual([
+			'"~" opens inverse video and is never closed',
+		]);
 	});
 
 	test("the encoding override beats the target's", () => {
@@ -3809,15 +3806,13 @@ describe("targets", () => {
 			target: "atari",
 			encoding: "utf8",
 		});
-		expect(r.diagnostics).toEqual([]);
+		expect(errors(r)).toEqual([]);
 		expect([...r.output]).toEqual([0x41, 0x0a]);
 	});
 
 	test("string data errors surface from the codec", () => {
 		const r = assemble('.byte "A`B"\n', "t", atari);
-		expect(r.diagnostics.map((d) => d.message)).toEqual([
-			'"`" has no ATASCII character',
-		]);
+		expect(errors(r)).toEqual(['"`" has no ATASCII character']);
 	});
 });
 
@@ -4169,7 +4164,7 @@ describe(".for", () => {
 			'.org $0600\n.for v : { 7 }\n.dbgtrace "v=", v\n.byte v\n.endfor\n',
 			"t",
 		);
-		expect(r.diagnostics).toEqual([]);
+		expect(errors(r)).toEqual([]);
 		expect(r.debugInfo.records[0]!.items).toEqual(["v=", 7]);
 	});
 
@@ -4377,7 +4372,7 @@ describe(".scope", () => {
 			lib: ".export .scope Command\nOPEN = $03\nCLOSE = $0c\n.endscope\n",
 		});
 		const r = await assemble("main", host);
-		expect(r.diagnostics).toEqual([]);
+		expect(errors(r)).toEqual([]);
 		expect([...r.output]).toEqual([0x03, 0x0c]);
 	});
 
@@ -4387,7 +4382,7 @@ describe(".scope", () => {
 			lib: ".export .scope Command\nOPEN = $03\n.endscope\n",
 		});
 		const r = await assemble("main", host);
-		expect(r.diagnostics).toEqual([]);
+		expect(errors(r)).toEqual([]);
 		expect([...r.output]).toEqual([0x03]);
 	});
 
@@ -4517,7 +4512,7 @@ describe(".scope macros", () => {
 				".macro open ch\n.byte ch, OPEN\n.endmacro\n.endscope\n",
 		});
 		const r = await assemble("main", host);
-		expect(r.diagnostics.map((d) => d.message)).toEqual([]);
+		expect(errors(r)).toEqual([]);
 		expect([...r.output]).toEqual([5, 3, 3]);
 	});
 
@@ -4527,7 +4522,7 @@ describe(".scope macros", () => {
 			lib: ".export .scope Command\n.macro open ch\n.byte ch\n.endmacro\n.endscope\n",
 		});
 		const r = await assemble("main", host);
-		expect(r.diagnostics.map((d) => d.message)).toEqual([]);
+		expect(errors(r)).toEqual([]);
 		expect([...r.output]).toEqual([9]);
 	});
 
@@ -4537,9 +4532,7 @@ describe(".scope macros", () => {
 			lib: ".scope Command\n.macro open ch\n.byte ch\n.endmacro\n.endscope\n",
 		});
 		const r = await assemble("main", host);
-		expect(r.diagnostics.map((d) => d.message)).toContain(
-			'Unknown macro "lib::Command::open"',
-		);
+		expect(errors(r)).toContain('Unknown macro "lib::Command::open"');
 	});
 
 	test(".macro in a scope under control flow is rejected", () => {
@@ -4678,7 +4671,7 @@ describe("addresses from labels", () => {
 
 	test("a label traces as its location", () => {
 		const r = assemble('.org $0600\nhere:\n.dbgtrace "at", here\n\tnop\n', "t");
-		expect(r.diagnostics).toEqual([]);
+		expect(errors(r)).toEqual([]);
 		expect(r.debugInfo.records[0]!.items).toEqual(["at", 0x600]);
 	});
 });
@@ -5111,9 +5104,7 @@ describe(".error expression form", () => {
 				".byte low(5)\n",
 			"t",
 		);
-		expect(result.diagnostics.map((d) => d.message)).toEqual([
-			"low: immediate expected",
-		]);
+		expect(errors(result)).toEqual(["low: immediate expected"]);
 		expect(result.diagnostics[0]!.notes?.map((n) => n.message)).toEqual([
 			'While applying "low"',
 		]);
@@ -5141,9 +5132,7 @@ describe(".error expression form", () => {
 			'F(v) = .is_integer(v) ? v : .error("F: integer expected", v)\n' +
 			'.byte F("nope")\n';
 		const result = assemble(src, "t");
-		expect(result.diagnostics.map((d) => d.message)).toEqual([
-			"F: integer expected",
-		]);
+		expect(errors(result)).toEqual(["F: integer expected"]);
 		const d = result.diagnostics[0]!;
 		// The span is the argument `"nope"` at the application site.
 		expect(src.slice(d.start, d.end)).toBe('"nope"');
@@ -5180,7 +5169,7 @@ describe("expansion narration for splice-dependent body errors", () => {
 			"mwa (1234), $6000\n" +
 			"mwa (5678), $6002\n";
 		const result = assemble(src, "t");
-		expect(result.diagnostics.map((d) => d.message)).toEqual([
+		expect(errors(result)).toEqual([
 			"`lda` has no indirect addressing mode",
 			"`lda` has no indirect addressing mode",
 		]);
@@ -5200,9 +5189,7 @@ describe("expansion narration for splice-dependent body errors", () => {
 			".macro bad\n\tlda (5)\n.endmacro\nbad\nbad\n",
 			"t",
 		);
-		expect(result.diagnostics.map((d) => d.message)).toEqual([
-			"`lda` has no indirect addressing mode",
-		]);
+		expect(errors(result)).toEqual(["`lda` has no indirect addressing mode"]);
 		expect(result.diagnostics[0]!.notes ?? []).toEqual([]);
 	});
 
@@ -5212,9 +5199,7 @@ describe("expansion narration for splice-dependent body errors", () => {
 			lib: ".export .macro use v\n\t.byte v * 2\n.endmacro\n",
 		});
 		const r = await assemble("main", host);
-		expect(r.diagnostics.map((d) => d.message)).toEqual([
-			"Expected an integer, got a string",
-		]);
+		expect(errors(r)).toEqual(["Expected an integer, got a string"]);
 		expect(r.diagnostics[0]!.notes?.map((n) => n.message)).toEqual([
 			"While expanding `use`",
 		]);
@@ -5319,7 +5304,7 @@ describe("settable symbols: .var / .set", () => {
 			lib: ".export .var n = 1\n.export .macro bump\n\t.set n = n + 1\n.endmacro\n",
 		});
 		const r = await assemble("main", host);
-		expect(r.diagnostics.map((d) => d.message)).toEqual([]);
+		expect(errors(r)).toEqual([]);
 		// The library's text precedes the importer's, so its final value (1)
 		// is what the importer first sees; sets from either side chain.
 		expect([...r.output]).toEqual([1, 6, 7, 7]);
@@ -5355,7 +5340,7 @@ describe("settable symbols: .var / .set", () => {
 				".export total() = n\n",
 		});
 		const r = await assemble("main", host);
-		expect(r.diagnostics.map((d) => d.message)).toEqual([]);
+		expect(errors(r)).toEqual([]);
 		// total() reads n where it is applied - after two counts.
 		expect([...r.output]).toEqual([2]);
 		expect(
@@ -5367,7 +5352,9 @@ describe("settable symbols: .var / .set", () => {
 						lib: ".var n = 0\n",
 					}),
 				)
-			).diagnostics.map((d) => d.message),
+			).diagnostics
+				.filter((d) => d.type === "error")
+				.map((d) => d.message),
 		).toEqual(['Undefined symbol "n" - `.set` updates a `.var` defined above']);
 	});
 
@@ -5493,5 +5480,324 @@ describe("segment addrsize", () => {
 		expect(
 			(symbols.get("ptr") as import("./value.ts").AddressValue).addrsize,
 		).toBe(null);
+	});
+});
+
+describe("reference-driven layout (modules as groups)", () => {
+	const warnings = (r: { diagnostics: { type: string; message: string }[] }) =>
+		r.diagnostics.filter((d) => d.type === "warning").map((d) => d.message);
+
+	test("a module's root is always laid out; a group of it only if live content references a label of it", async () => {
+		const lib =
+			".export SIZE = 2\n.group\n.export table:\n.byte 1, 2\n.endgroup\n";
+		const used = await assemble(
+			"main",
+			memHost({ main: '.import "lib"\n.addr table\n', lib }),
+		);
+		expect(errors(used)).toEqual([]);
+		// lib collects first: its bytes precede main's word.
+		expect([...used.output]).toEqual([1, 2, 0x00, 0x00]);
+		// A constant of the module doesn't pull the group (it isn't layout).
+		const unused = await assemble(
+			"main",
+			memHost({ main: '.import "lib"\n.byte SIZE\n', lib }),
+		);
+		expect(errors(unused)).toEqual([]);
+		expect([...unused.output]).toEqual([2]);
+		// Root content is laid out by import alone, and that import is "used".
+		const root = await assemble(
+			"main",
+			memHost({ main: '.import "lib"\n.byte 9\n', lib: "init:\n.byte 1\n" }),
+		);
+		expect([...root.output]).toEqual([1, 9]);
+		expect(warnings(root).filter((w) => w.includes("import"))).toEqual([]);
+	});
+
+	test("layout dependency: a constant derived from a label pulls the label's module", async () => {
+		const r = await assemble(
+			"main",
+			memHost({
+				main: '.import "lib"\n.addr entry_plus\n',
+				lib: ".export entry_plus = entry + 1\nentry:\n.byte 9\n",
+			}),
+		);
+		expect(errors(r)).toEqual([]);
+		expect([...r.output]).toEqual([9, 0x01, 0x00]);
+	});
+
+	test("expression macros and statement macros pull at their use", async () => {
+		const r = await assemble(
+			"main",
+			memHost({
+				main: '.import "lib"\n.byte at()\nuse\n',
+				lib: ".export at() = <data\n.export .macro use\n\t.addr data\n.endmacro\ndata:\n.byte 5\n",
+			}),
+		);
+		expect(errors(r)).toEqual([]);
+		expect([...r.output]).toEqual([5, 0, 0x00, 0x00]);
+	});
+
+	test("liveness chains: a live module's references pull the next", async () => {
+		const r = await assemble(
+			"main",
+			memHost({
+				main: '.import "a"\n\tjsr a_fn\n',
+				a: '.import "b"\n.export a_fn:\n\tjmp b_fn\n',
+				b: ".export b_fn:\n\trts\n",
+			}),
+		);
+		expect(errors(r)).toEqual([]);
+		// b, then a, then main - dependency order.
+		expect([...r.output]).toEqual([0x60, 0x4c, 0x00, 0x00, 0x20, 0x01, 0x00]);
+	});
+
+	test(".reference pulls without emitting; a dead module's label used from live content is not an error", async () => {
+		const r = await assemble(
+			"main",
+			memHost({
+				main: '.import "boot"\n.reference boot_start\n.byte 1\n',
+				boot: ".export boot_start:\n.byte $AA\n",
+			}),
+		);
+		expect(errors(r)).toEqual([]);
+		expect(warnings(r)).toEqual([]);
+		expect([...r.output]).toEqual([0xaa, 1]);
+		expect(asm(".reference 5\n").messages).toEqual([
+			"`.reference` takes symbol names",
+		]);
+	});
+
+	test("the not-laid-out warning is silent for empty-root modules (macros/constants only)", async () => {
+		const r = await assemble(
+			"main",
+			memHost({
+				main: '.import "lib"\n\tnop\ngo\n',
+				lib: ".export .macro go\n\tjmp go_impl\n.endmacro\n.export K = 1\n.export go_impl:\n\trts\n",
+			}),
+		);
+		expect(errors(r)).toEqual([]);
+		// go_impl is referenced through the expansion - lib is live; no warning either way.
+		expect(warnings(r).filter((w) => w.includes("Nothing referenced"))).toEqual(
+			[],
+		);
+		const silent = await assemble(
+			"main",
+			memHost({
+				main: '.import "lib"\n.byte K\n',
+				lib: ".export K = 1\n.macro m\n\tnop\n.endmacro\n",
+			}),
+		);
+		expect(
+			warnings(silent).filter((w) => w.includes("Nothing referenced")),
+		).toEqual([]);
+	});
+
+	test("discarded content is dead: its references pull nothing", async () => {
+		const r = await assemble(
+			"main",
+			memHost({
+				main: '.import "lib"\n.segment "X"\n.addr t\n.segment "OUTPUT"\n.discard "X"\n.byte 1\n',
+				lib: ".group\n.export t:\n.byte 9\n.endgroup\n",
+			}),
+		);
+		expect([...r.output]).toEqual([1]);
+	});
+});
+
+describe("lints: unused symbols, imports, and .ignore", () => {
+	test("unused symbols, labels, and macros warn; exports and uses silence", () => {
+		const { warnings } = asm(
+			"A_ = 1\nB_ = 2\n.byte B_\nl_:\n.macro m\n\tnop\n.endmacro\n.export E_ = 3\n",
+		);
+		expect(warnings).toEqual([
+			'Symbol "A_" is never used - `.ignore A_` silences this',
+			'Label "l_" is never used - `.ignore l_` silences this',
+			'Macro "m" is never used - `.ignore m` silences this',
+		]);
+	});
+
+	test(".ignore silences; ignoring a used or unknown name warns", () => {
+		expect(asm("A_ = 1\n.ignore A_\n").warnings).toEqual([]);
+		expect(asm("A_ = 1\n.byte A_\n.ignore A_\n").warnings).toEqual([
+			'"A_" is used - the `.ignore` is unnecessary',
+		]);
+		expect(asm(".ignore nope\n").warnings).toEqual([
+			"`.ignore nope` names nothing defined in this module",
+		]);
+	});
+
+	test("a macro-body definition warns once, only if unused in every expansion", () => {
+		const { warnings } = asm(
+			".macro pick v\n\tk = v\n\t.if v\n\t.byte k\n\t.endif\n.endmacro\npick 0\npick 1\n",
+		);
+		expect(warnings).toEqual([]);
+		const never = asm(".macro dead\n\tk = 1\n.endmacro\ndead\ndead\n");
+		expect(never.warnings).toEqual([
+			'Symbol "k" is never used - `.ignore k` silences this',
+		]);
+	});
+
+	test("unused imports warn; any use of a symbol or macro of the module silences", async () => {
+		const host = memHost({
+			main: '.import "syms"\n.import "macs"\nlib = .import "syms"\n.byte 1\n',
+			syms: ".export K = 1\n",
+			macs: ".export .macro m\n\tnop\n.endmacro\n",
+		});
+		const r = await assemble("main", host);
+		expect(
+			r.diagnostics.filter((d) => d.type === "warning").map((d) => d.message),
+		).toEqual([
+			"Nothing from this import is used",
+			"Nothing from this import is used",
+			'Import "lib" is never used - `.ignore lib` silences this',
+		]);
+		const used = await assemble(
+			"main",
+			memHost({
+				main: '.import "syms"\n.import "macs"\nlib = .import "syms"\n.byte K, lib::K\nm\n.ignore lib\n',
+				syms: ".export K = 1\n",
+				macs: ".export .macro m\n\tnop\n.endmacro\n",
+			}),
+		);
+		expect(
+			used.diagnostics
+				.filter((d) => d.type === "warning")
+				.map((d) => d.message),
+		).toEqual([]);
+	});
+});
+
+describe("lints: mentions in unexpanded bodies and untaken arms count", () => {
+	test("a helper used only inside a never-expanded macro is not unused", () => {
+		const { warnings } = asm(
+			"lo(v) = <v\n.macro put v\n\t.byte lo(v)\n.endmacro\n.byte 1\n",
+		);
+		// `put` itself is never used - that warns; `lo` is mentioned by it.
+		expect(warnings).toEqual([
+			'Macro "put" is never used - `.ignore put` silences this',
+		]);
+	});
+
+	test("an untaken .if arm's mentions count", () => {
+		const { warnings } = asm("K = 1\n.if 0\n.byte K\n.endif\n.byte 2\n");
+		expect(warnings).toEqual([]);
+	});
+
+	test("an import used only from a macro body is used", async () => {
+		const r = await assemble(
+			"main",
+			memHost({
+				main: '.import "lib"\n.macro m\n\t.byte K\n.endmacro\n.byte 1\n.ignore m\n',
+				lib: ".export K = 1\n",
+			}),
+		);
+		expect(
+			r.diagnostics.filter((d) => d.type === "warning").map((d) => d.message),
+		).toEqual([]);
+	});
+});
+
+describe(".group / .endgroup", () => {
+	test("a group's content is laid out only if something references it", () => {
+		const src =
+			".org $600\n\tjsr used\n" +
+			".group\nused:\n\trts\n.endgroup\n" +
+			".group\nunused:\n\t.byte $EE, $EE\n.endgroup\n" +
+			"\tnop\n";
+		const { bytes, messages, symbols } = asm(src);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([0x20, 0x03, 0x06, 0x60, 0xea]);
+		// The dead group's label is defined but valueless.
+		expect(symbols.get("unused")).toBeUndefined();
+	});
+
+	test("nesting: an inner reference pulls the ancestors' own content; siblings stay out", () => {
+		const src =
+			".org $600\n\tjsr inner\n" +
+			".group\nouter_data:\n\t.byte 1\n" +
+			"\t.group\ninner:\n\t\trts\n\t.endgroup\n" +
+			"\t.group\nsibling:\n\t\t.byte 2\n\t.endgroup\n" +
+			".endgroup\n";
+		const { bytes, messages } = asm(src);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([0x20, 0x04, 0x06, 0x01, 0x60]);
+	});
+
+	test("groups in a macro body are per expansion", () => {
+		const src =
+			".macro routine .out name\n.group\nname:\n\trts\n.endgroup\n.endmacro\n" +
+			"routine a_\nroutine b_\n\tjsr b_\n";
+		const { bytes, messages } = asm(src);
+		expect(messages).toEqual([]);
+		// Only b_ is laid out (before the jsr, in collect order).
+		expect(bytes).toEqual([0x60, 0x20, 0x00, 0x00]);
+	});
+
+	test("balance: unclosed, stray, and block-crossing groups are errors", () => {
+		expect(asm(".group\n\tnop\n").messages).toEqual([
+			"`.group` without a matching `.endgroup`",
+		]);
+		expect(asm(".endgroup\n").messages).toEqual([
+			"`.endgroup` without a matching `.group`",
+		]);
+		expect(asm(".if 1\n.group\n.endif\n.endgroup\n").messages).toEqual([
+			"`.group` opened inside an `.if` arm must `.endgroup` inside it",
+			"`.endgroup` without a matching `.group`",
+		]);
+	});
+
+	test("a module's root is laid out alongside a referenced group of it", async () => {
+		const r = await assemble(
+			"main",
+			memHost({
+				main: '.import "lib"\n\tjsr helper\n',
+				lib: "init:\n\t.byte 7\n.group\n.export helper:\n\trts\n.endgroup\n.group\nother:\n\t.byte 9\n.endgroup\n",
+			}),
+		);
+		expect(errors(r)).toEqual([]);
+		// lib's root (init) comes with helper's group; `other` stays out.
+		expect([...r.output]).toEqual([7, 0x60, 0x20, 0x01, 0x00]);
+		expect(
+			r.diagnostics.filter((d) => d.type === "warning").map((d) => d.message),
+		).toEqual([
+			'Label "other" is never used - `.ignore other` silences this',
+			'Label "init" is never used - `.ignore init` silences this',
+		]);
+	});
+});
+
+describe(".library", () => {
+	test("root content is an error; groups, constants, macros, declarations are fine", () => {
+		const ok = asm(
+			'.library\nK = 1\n.var v = 0\n.macro m\n\tnop\n.endmacro\n.define_segment "X"\n' +
+				'.group\nroutine:\n\trts\n.endgroup\n.ignore K, v, m, routine\n.discard "X"\n',
+		);
+		expect(ok.messages).toEqual([]);
+		const bad = asm(".library\n\tnop\nl_:\n.byte 1\n.res 2\n.reference l_\n");
+		expect(bad.messages).toEqual([
+			"A `.library` module lays out nothing at its root - wrap this in a `.group`",
+			"A `.library` module lays out nothing at its root - wrap this in a `.group`",
+			"A `.library` module lays out nothing at its root - wrap this in a `.group`",
+			"A `.library` module lays out nothing at its root - wrap this in a `.group`",
+			"A `.library` module lays out nothing at its root - wrap this in a `.group`",
+		]);
+		expect(asm(".if 1\n.library\n.endif\n").messages).toEqual([
+			"`.library` goes at the module's top level",
+		]);
+	});
+
+	test("a library may not import a module with root content", async () => {
+		const r = await assemble(
+			"main",
+			memHost({
+				main: '.import "lib"\n\tjsr fn\n',
+				lib: '.library\n.import "helpers"\n.import "data"\n.group\n.export fn:\n\tjsr helper\n\tjmp table\n.endgroup\n',
+				helpers: ".group\n.export helper:\n\trts\n.endgroup\n",
+				data: ".export table:\n.byte 1\n",
+			}),
+		);
+		expect(errors(r)).toEqual([
+			"A `.library` module cannot import a module with root content (importing it lays that content out)",
+		]);
 	});
 });

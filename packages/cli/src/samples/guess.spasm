@@ -6,6 +6,7 @@ output_sfotty_exe start
 	low: .res 1
 	high: .res 1
 	max: .res 1
+	.ignore max ; reserved, unused
 	tmp: .res 1
 	tmp2: .res 1
 	tmp3: .res 1

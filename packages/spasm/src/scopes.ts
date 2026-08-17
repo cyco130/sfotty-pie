@@ -50,6 +50,9 @@ export class Scopes {
 	#bindings = new Map<string, ReadonlyMap<string, string>>();
 	#references = new Map<string, Reference[]>();
 	#referenceSpans = new Set<string>();
+	/** Called with the qualified key of every resolved reference as it is
+	 * recorded (liveness bookkeeping listens here). */
+	referenceSink: ((targetKey: string) => void) | undefined;
 
 	constructor(modules: readonly LoadedModule[]) {
 		for (const module of modules) {
@@ -177,6 +180,7 @@ export class Scopes {
 	recordReference(moduleId: string, name: string, span: Span): void {
 		const key = this.#scopeKey(moduleId, name);
 		if (key === undefined) return;
+		this.referenceSink?.(key);
 		const spanKey = moduleId + SEP + span[0] + SEP + span[1];
 		if (this.#referenceSpans.has(spanKey)) return;
 		this.#referenceSpans.add(spanKey);
@@ -189,6 +193,21 @@ export class Scopes {
 	/** The recorded references of the last (converged) pass, per file. */
 	references(): Map<string, Reference[]> {
 		return this.#references;
+	}
+
+	/** The qualified keys `moduleId`'s exports denote (re-exports followed) -
+	 * what a reference through an import of the module resolves to. */
+	exportKeys(moduleId: string): Set<string> {
+		const keys = new Set<string>();
+		for (const name of this.#exports.get(moduleId) ?? []) {
+			keys.add(this.#exportKey(moduleId, name));
+		}
+		return keys;
+	}
+
+	/** Whether `moduleId` exports `name` (structural export set). */
+	isExported(moduleId: string, name: string): boolean {
+		return this.#exports.get(moduleId)?.has(name) ?? false;
 	}
 
 	/** Per-module visibility, for the assemble result (`macroExports` is the

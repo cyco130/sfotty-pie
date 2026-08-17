@@ -80,6 +80,16 @@ export interface EvalEnv {
 	 * while leaving it off for plain evaluation (where unresolved just defers).
 	 */
 	strict?: boolean;
+	/**
+	 * With `strict`: whether a name that is *defined* but has no value counts
+	 * as undefined (default true). Content that isn't laid out (a dead
+	 * module) evaluates with this off - its labels are valueless by design,
+	 * and only genuinely unknown names should report there.
+	 */
+	unresolvedIsError?: boolean;
+	/** Whether a name is defined (structurally, any value state), for the
+	 * `unresolvedIsError` distinction. Absent = unknown, treated as not. */
+	isDefined?: (name: string, origin?: string) => boolean;
 	/** Function-application nesting depth, for the recursion cap. */
 	depth?: number;
 	/**
@@ -173,7 +183,12 @@ export function evaluate(expr: Expression, env: EvalEnv): Value | undefined {
 		}
 		case "identifier": {
 			const value = env.resolve(expr.text, expr.origin, [expr.start, expr.end]);
-			if (value === undefined && env.strict) {
+			if (
+				value === undefined &&
+				env.strict &&
+				(env.unresolvedIsError !== false ||
+					!env.isDefined?.(expr.text, expr.origin))
+			) {
 				env.report(
 					Codes.UndefinedSymbol,
 					`Undefined symbol "${expr.text}"`,
@@ -618,6 +633,8 @@ function applyFunction(
 				],
 			}),
 		strict: env.strict,
+		unresolvedIsError: env.unresolvedIsError,
+		isDefined: env.isDefined,
 		depth,
 		// `.segment()`/`.dbgchannel()`/`.target::` read ambient state like
 		// `*`; `.pop` is deliberately NOT forwarded - bodies are pure and
@@ -1531,8 +1548,11 @@ function resolvePath(
 	env: EvalEnv,
 ): Value | undefined {
 	const origin = path.root.origin;
-	const reportUndefined = (display: string) => {
-		if (env.strict) {
+	const reportUndefined = (display: string, written: string) => {
+		if (
+			env.strict &&
+			(env.unresolvedIsError !== false || !env.isDefined?.(written, origin))
+		) {
 			env.report(
 				Codes.UndefinedSymbol,
 				`Undefined symbol "${display}"`,
@@ -1572,7 +1592,7 @@ function resolvePath(
 			index++;
 		}
 		if (value === undefined) {
-			reportUndefined(seen);
+			reportUndefined(seen, written);
 			return undefined;
 		}
 	}
@@ -1610,7 +1630,7 @@ function resolvePath(
 		value = value.entries.get(key);
 		seen += "::" + key;
 		if (value === undefined) {
-			reportUndefined(seen); // present, but not resolved (yet)
+			reportUndefined(seen, written); // present, but not resolved (yet)
 			return undefined;
 		}
 	}

@@ -248,6 +248,7 @@ check_read_address:
 
 	; Read the chunk
 read_chunk:
+	.ignore read_chunk
 	jsr read_byte
 	bcc @no_error
 	rts
@@ -276,6 +277,7 @@ jump_to_initad:
 .macro crash
 	.byte 2
 .endmacro
+.ignore crash
 
 .macro println msg, rodata = "RODATA"
 	ldx #0

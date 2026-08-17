@@ -15,7 +15,9 @@ async function build(source: string, target?: "atari") {
 	writeFileSync(entry, source);
 	const result = await assemble(entry, createFileHost({ target }), { target });
 	return {
-		messages: result.diagnostics.map((d) => d.message),
+		messages: result.diagnostics
+			.filter((d) => d.type === "error")
+			.map((d) => d.message),
 		bytes: [...result.output],
 		debug: result.debugInfo,
 	};
@@ -283,7 +285,7 @@ test("spasm/move: an overlap error emits no code, like a shape error", async () 
 		);
 		return assemble(entry, createFileHost());
 	})();
-	expect(r.diagnostics).toHaveLength(3);
+	expect(r.diagnostics.filter((d) => d.type === "error")).toHaveLength(3);
 	expect([...r.output]).toEqual([
 		0xa9, 0x01, 0x8d, 0x00, 0x07, 0xa9, 0x00, 0x8d, 0x01, 0x07,
 	]);

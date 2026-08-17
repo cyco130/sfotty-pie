@@ -2,6 +2,8 @@
 ; generate-library.ts, do not edit. `spasm = .import "spasm"` then
 ; `spasm::VERSION` etc.; gate with `.assert spasm::MAJOR >= 1, "..."`.
 
+.library
+
 .export VERSION = "0.3.0"
 .export MAJOR = 0
 .export MINOR = 3

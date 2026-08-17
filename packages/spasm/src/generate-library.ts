@@ -17,6 +17,8 @@ const source = `; The spasm version module - generated from package.json by
 ; generate-library.ts, do not edit. \`spasm = .import "spasm"\` then
 ; \`spasm::VERSION\` etc.; gate with \`.assert spasm::MAJOR >= 1, "..."\`.
 
+.library
+
 .export VERSION = "${version}"
 .export MAJOR = ${major}
 .export MINOR = ${minor}
@@ -77,6 +79,8 @@ const opcodesSource = `; The 6502 opcode table as data - generated from the OPCO
 ; \`opcodes\` is the inverse: a 256-entry list where \`opcodes[$A9]\` is
 ; \`{ mnemonic: "lda", mode: "immediate" }\`, and \`.null\` where no documented
 ; opcode exists (undocumented opcodes will fill in later).
+
+.library
 
 ${dicts.join("\n\n")}
 

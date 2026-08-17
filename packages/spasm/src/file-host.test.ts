@@ -25,7 +25,9 @@ const messages = async (
 		createFileHost({ baseDir: root, ...options }),
 	);
 	return {
-		messages: result.diagnostics.map((d) => d.message),
+		messages: result.diagnostics
+			.filter((d) => d.type === "error")
+			.map((d) => d.message),
 		bytes: [...result.output],
 	};
 };

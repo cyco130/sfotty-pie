@@ -25,6 +25,8 @@
 
 ; Long-range bne: branch to `target` when the zero flag is clear.
 
+.library
+
 .export .macro jne target
 	.if .integer(target) - .integer(*) < 130 && .integer(*) - .integer(target) < 127
 		bne target

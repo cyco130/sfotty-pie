@@ -399,6 +399,39 @@ class Parser {
 				};
 			}
 
+			// `.group` / `.endgroup` - a reference-driven layout unit inside the
+			// module: its content is laid out only if something refers to it.
+			// Flat markers (like segment switches), nested by a stack at
+			// collect; a group is not a scope.
+			case "group": {
+				this.#consume();
+				return { type: "group", groupToken: token };
+			}
+			case "endgroup": {
+				this.#consume();
+				return { type: "endgroup", endgroupToken: token };
+			}
+			// `.library` - the module lays out nothing at its root (everything
+			// laid out is in a `.group`) and imports no module that does:
+			// importing it has no layout effect. Root content is an error.
+			case "library": {
+				this.#consume();
+				return { type: "library", libraryToken: token };
+			}
+
+			// `.reference sym, ...` - a reference from here (reference-driven
+			// layout: pulls the symbols' modules in), emitting nothing.
+			// `.ignore sym, ...` - silence the unused-symbol warning for these.
+			case "reference":
+			case "ignore": {
+				this.#consume();
+				return {
+					type: token.type === "reference" ? "reference" : "ignore",
+					keywordToken: token,
+					list: this.#expressionList(),
+				};
+			}
+
 			case "assert": {
 				this.#consume();
 				const condition = this.#expression(1);
@@ -1984,6 +2017,10 @@ export type StatementContent =
 	| Word
 	| Assignment
 	| SetDirective
+	| NameListDirective
+	| GroupMarker
+	| EndGroupMarker
+	| LibraryDirective
 	| DefineSegment
 	| Segment
 	| Emit
@@ -2296,6 +2333,29 @@ export interface Org {
 	type: "org";
 	org: Token<"org">;
 	expression: Expression;
+}
+
+/** `.group` / `.endgroup` markers - see the collect stage. */
+export interface GroupMarker {
+	type: "group";
+	groupToken: Token<"group">;
+}
+export interface EndGroupMarker {
+	type: "endgroup";
+	endgroupToken: Token<"endgroup">;
+}
+/** `.library` - a side-effect-free module: root content is an error. */
+export interface LibraryDirective {
+	type: "library";
+	libraryToken: Token<"library">;
+}
+
+/** `.reference sym, ...` (a reference from here, emitting nothing) and
+ * `.ignore sym, ...` (silence the unused-symbol warning). */
+export interface NameListDirective {
+	type: "reference" | "ignore";
+	keywordToken: Token<"reference" | "ignore">;
+	list: [Expression, Token<",">?][];
 }
 
 export interface Byte {

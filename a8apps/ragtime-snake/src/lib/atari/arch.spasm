@@ -1,0 +1,126 @@
+.export .scope Banks
+	RAM          = $0000 ; ($0000..$FFFF) Conventional RAM
+
+	XE_BANK_0    = $4000 ; ($4000..$7FFF) Extended RAM bank 0
+	XE_BANK_1    = $4001 ; ($4000..$7FFF) Extended RAM bank 1
+	XE_BANK_2    = $4002 ; ($4000..$7FFF) Extended RAM bank 2
+	XE_BANK_3    = $4003 ; ($4000..$7FFF) Extended RAM bank 3
+
+	SELF_TEST    = $5000 ; ($5000..$57FF) Self Test ROM
+
+	CARTRIDGE_B  = $8000 ; ($8000..$9FFF) Right cartridge ROM
+	CARTRIDGE_A  = $A000 ; ($A000..$BFFF) Left cartridge ROM
+	BASIC_ROM    = $AFFF ; ($A000..$BFFF) Internal BASIC ROM
+	GAME_ROM     = $AFFE ; ($A000..$BFFF) Internal GAME ROM
+
+	OS_ROM       = $C000 ; ($C000..$FFFF) OS ROM
+
+	PBI_0        = $D800 ; ($D800..$DFFF) PBI device 0 area
+	PBI_1        = $D801 ; ($D800..$DFFF) PBI device 1 area
+	PBI_2        = $D802 ; ($D800..$DFFF) PBI device 2 area
+	PBI_3        = $D803 ; ($D800..$DFFF) PBI device 3 area
+	PBI_4        = $D804 ; ($D800..$DFFF) PBI device 4 area
+	PBI_5        = $D805 ; ($D800..$DFFF) PBI device 5 area
+	PBI_6        = $D806 ; ($D800..$DFFF) PBI device 6 area
+	PBI_7        = $D807 ; ($D800..$DFFF) PBI device 7 area
+.endscope
+
+.scope BankingRegions
+	CONVENTIONAL_RAM := $0000, size: $10000, addrspace: .null
+	EXTENDED_RAM := $4000, size: $4000, addrspace: .null
+	SELF_TEST_ROM := $5000, size: $0800, addrspace: .null
+	CARTRIDGE_B := $8000, size: $2000, addrspace: .null
+	CARTRIDGE_A := $A000, size: $2000, addrspace: .null
+	OS_ROM := $C000, size: $4000, addrspace: .null
+	MATH_PACK := $D800, size: $0800, addrspace: .null
+.endscope
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+
+.export ZEROPAGE := $0000, size: 256 ; Page zero
+.export STACK := $0100, size: 256 ; Stack page
+
+; Address space for hardware interrupt vectors is deliberately set to .null
+; since they keep their functions regardless of the OS ROM banking state.
+
+.export NMIVEC := $FFFA, size: 2, addrspace: .null ; NMI vector
+.export RESVEC := $FFFC, size: 2, addrspace: .null ; RESET vector
+.export IRQVEC := $FFFE, size: 2, addrspace: .null ; IRQ vector
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+
+.export GTIA := $D000, size: $20 ; GTIA area
+
+.export CONSOL := $D01F, size: 1 ; Console switches and speaker control
+
+; Read-only registers
+
+.export M0PF  := $D000, writable: 0 ; Missile 0 and playfield collision
+.export M1PF  := $D001, writable: 0 ; Missile 1 and playfield collision
+.export M2PF  := $D002, writable: 0 ; Missile 2 and playfield collision
+.export M3PF  := $D003, writable: 0 ; Missile 3 and playfield collision
+
+.export P0PF  := $D004, writable: 0 ; Player 0 and playfield collision
+.export P1PF  := $D005, writable: 0 ; Player 1 and playfield collision
+.export P2PF  := $D006, writable: 0 ; Player 2 and playfield collision
+.export P3PF  := $D007, writable: 0 ; Player 3 and playfield collision
+
+.export M0PL  := $D008, writable: 0 ; Missile 0 and player collision
+.export M1PL  := $D009, writable: 0 ; Missile 1 and player collision
+.export M2PL  := $D00A, writable: 0 ; Missile 2 and player collision
+.export M3PL  := $D00B, writable: 0 ; Missile 3 and player collision
+
+.export P0PL  := $D00C, writable: 0 ; Player 0 and player collision
+.export P1PL  := $D00D, writable: 0 ; Player 1 and player collision
+.export P2PL  := $D00E, writable: 0 ; Player 2 and player collision
+.export P3PL  := $D00F, writable: 0 ; Player 3 and player collision
+
+.export TRIG0 := $D010, writable: 0 ; Joystick trigger 0
+.export TRIG1 := $D011, writable: 0 ; Joystick trigger 1
+.export TRIG2 := $D012, writable: 0 ; Joystick trigger 2 / Cartridge sense
+.export TRIG3 := $D013, writable: 0 ; Joystick trigger 3 / XEGS Keyboard sense
+
+.export PAL   := $D014, writable: 0 ; PAL/NTSC indicator
+
+; Write-only registers
+
+.export HPOSP0  := $D000, readable: 0 ; Player 0 horizontal position
+.export HPOSP1  := $D001, readable: 0 ; Player 1 horizontal position
+.export HPOSP2  := $D002, readable: 0 ; Player 2 horizontal position
+.export HPOSP3  := $D003, readable: 0 ; Player 3 horizontal position
+
+.export HPOSM0  := $D004, readable: 0 ; Missile 0 horizontal position
+.export HPOSM1  := $D005, readable: 0 ; Missile 1 horizontal position
+.export HPOSM2  := $D006, readable: 0 ; Missile 2 horizontal position
+.export HPOSM3  := $D007, readable: 0 ; Missile 3 horizontal position
+
+.export SIZEP0  := $D008, readable: 0 ; Player 0 size
+.export SIZEP1  := $D009, readable: 0 ; Player 1 size
+.export SIZEP2  := $D00A, readable: 0 ; Player 2 size
+.export SIZEP3  := $D00B, readable: 0 ; Player 3 size
+
+.export SIZEM   := $D00C, readable: 0 ; Missile sizes
+
+.export GRAFP0  := $D00D, readable: 0 ; Player 0 graphics
+.export GRAFP1  := $D00E, readable: 0 ; Player 1 graphics
+.export GRAFP2  := $D00F, readable: 0 ; Player 2 graphics
+.export GRAFP3  := $D010, readable: 0 ; Player 3 graphics
+
+.export GRAFM   := $D011, readable: 0 ; Missile graphics
+
+.export COLPM0  := $D012, readable: 0 ; Player/missile 0 color/luminance
+.export COLPM1  := $D013, readable: 0 ; Player/missile 1 color/luminance
+.export COLPM2  := $D014, readable: 0 ; Player/missile 2 color/luminance
+.export COLPM3  := $D015, readable: 0 ; Player/missile 3 color/luminance
+
+.export COLPF0  := $D016, readable: 0 ; Playfield 0 color/luminance
+.export COLPF1  := $D017, readable: 0 ; Playfield 1 color/luminance
+.export COLPF2  := $D018, readable: 0 ; Playfield 2 color/luminance
+.export COLPF3  := $D019, readable: 0 ; Playfield 3 color/luminance
+
+.export COLBK   := $D01A, readable: 0 ; Background color/luminance
+
+.export PRIOR   := $D01B, readable: 0 ; Priority select
+.export VDELAY  := $D01C, readable: 0 ; Vertical delay
+.export GRACTL  := $D01D, readable: 0 ; Graphic control
+.export HITCLR  := $D01E, readable: 0 ; Collision clear

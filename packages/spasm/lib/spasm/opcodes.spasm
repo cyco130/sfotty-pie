@@ -14,6 +14,8 @@
 ; `{ mnemonic: "lda", mode: "immediate" }`, and `.null` where no documented
 ; opcode exists (undocumented opcodes will fill in later).
 
+.library
+
 .export adc = {
 	x_indexed_indirect: $61,
 	zeropage: $65,

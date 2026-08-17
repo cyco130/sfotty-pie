@@ -24,6 +24,8 @@ COLDSV := $E477
 	has_dos:               .byte 0 ; 0: no DOS, 1: DOS with 128-byte sectors, 2: DOS with 256-byte sectors
 	dos_file_first_sector: .word 0 ; First sector of the DOS image
 	sector_link_offset:    .byte 0 ; Offset of the next sector link in a sector (125 or 253)
+	; Patched into the image by build.ts through the symbol table.
+	.ignore boot_drive, link_mask, has_dos, dos_file_first_sector, sector_link_offset
 
 .code
 	boot_continuation:
@@ -133,6 +135,7 @@ COLDSV := $E477
 	no_dos_message:
 		.byte "No DOS", $9B
 	no_cart_message:
+		.ignore no_cart_message
 		.byte "No cart or BASIC", $9B
 		.byte "Insert DOS disk or cartridge", $9B
 		.byte "Then press any key to reboot", $9B

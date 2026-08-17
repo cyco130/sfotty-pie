@@ -93,6 +93,15 @@ function content(c: StatementContent): string {
 		}
 		case "set":
 			return `.set ${c.identifier.text} = ${expr(c.expression)}`;
+		case "reference":
+		case "ignore":
+			return `.${c.type} ${list(c.list)}`;
+		case "group":
+			return ".group";
+		case "endgroup":
+			return ".endgroup";
+		case "library":
+			return ".library";
 		case "assignment":
 			return `${c.varToken ? ".var " : ""}${c.identifier.text}${
 				c.params ? `(${c.params.map((p) => p.nameToken.text).join(", ")})` : ""

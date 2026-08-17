@@ -142,6 +142,20 @@ export const Codes = {
 	OperandAsData: "SP3035",
 	NullAsData: "SP3036",
 	SegmentOutOfZeroPage: "SP3038",
+	NameListNeedsSymbol: "SP3039",
+	ModuleNotLaidOut: "SP3040", // burned: root content is always laid out
+	GroupNotClosed: "SP3041",
+	GroupNotOpen: "SP3042",
+	GroupCrossesBlock: "SP3043",
+	LibraryRootContent: "SP3044",
+	LibraryImportsSideEffects: "SP3045",
+	LibraryPlacement: "SP3046",
+
+	// 6xxx - lints (warnings)
+	UnusedSymbol: "SP6001",
+	UnusedImport: "SP6002",
+	IgnoreOfUsed: "SP6003",
+	IgnoreOfUnknown: "SP6004",
 
 	// 4xxx - macros
 	MacroAlreadyDefined: "SP4001",

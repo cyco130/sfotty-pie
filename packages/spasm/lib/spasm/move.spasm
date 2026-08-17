@@ -8,6 +8,8 @@
 ; mva $600,x, $700,y
 ; ```
 
+.library
+
 .export .macro mva src, dst
 	lda src
 	sta dst

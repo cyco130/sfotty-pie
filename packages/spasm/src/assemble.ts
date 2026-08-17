@@ -28,6 +28,9 @@ import {
 	directNames,
 	expandModules,
 	expressionContainsSplice,
+	macroKey,
+	visitContentExpressions,
+	visitExpression,
 	resolveAnonymousLabels,
 	scopeIfArms,
 	scopeLocalLabels,
@@ -393,6 +396,10 @@ function assembleModules(
 	let sizes = new Map<string, bigint>(); // segment sizes from the previous render
 	// declared segment attributes from the previous collect
 	let segmentAttributes = new Map<string, SegmentAttributes>();
+	// Reference-driven layout: every module's root content is laid out
+	// (importing it is the ask); `.group`s inside come alive as live content
+	// references their labels (sticky across passes).
+	const liveness = new Liveness(modules.map((m) => m.id));
 	// the previous pass's segment names and discards, for `.segment(name)`
 	let previousSegments: PreviousSegments = {
 		names: new Set(),
@@ -430,6 +437,7 @@ function assembleModules(
 	// annotation below.
 	let finalSegments = new Map<string, Segment>();
 	let finalDiscards = new Map<string, SegmentSite>();
+	let finalCollected: CollectResult | undefined;
 
 	for (let pass = 0; pass < cap; pass++) {
 		const snapshot = scopes.snapshot();
@@ -480,10 +488,26 @@ function assembleModules(
 			previousSegments,
 			debugRecords,
 			target,
+			liveness,
 		);
 		const { segments, firstSeen, discards } = collected;
+		// A `.library` module may not import a module with root content - that
+		// import would be a layout side effect of importing the library.
+		for (const module of modules) {
+			if (!collected.libraries.has(module.id)) continue;
+			for (const record of module.imports) {
+				if (!collected.rootsWithContent.has(record.id)) continue;
+				report(
+					Codes.LibraryImportsSideEffects,
+					"A `.library` module cannot import a module with root content (importing it lays that content out)",
+					record.span,
+					module.id,
+				);
+			}
+		}
 		finalSegments = segments;
 		finalDiscards = discards;
+		finalCollected = collected;
 
 		// Segment sanitation: every defined segment must be consumed - placed
 		// with `.emit`/`.emplace` somewhere, or deliberately dropped with
@@ -638,7 +662,11 @@ function assembleModules(
 		// segment placed under an `.if` bounds check may be byte- and
 		// symbol-invisible while its size is still one pass from reaching
 		// collect's `*`.
+		// Liveness: close over this pass's live references; new live modules
+		// mean another pass (their content joins layout next time).
+		const cameAlive = liveness.propagate();
 		if (
+			!cameAlive &&
 			!scopes.changedSince(snapshot) &&
 			bytesEqual(output, previous) &&
 			mapsEqual(bases, previousBases) &&
@@ -795,6 +823,30 @@ function assembleModules(
 				})
 			: `${kind}${code === undefined ? "" : " " + code}: ${text}`;
 	};
+	// Lints, on the converged pass: modules imported but not laid out, unused
+	// symbols/macros/imports, and `.ignore`s that don't earn their keep. All
+	// warnings.
+	if (finalCollected) {
+		lint(
+			modules,
+			scopes,
+			macroNav,
+			liveness,
+			finalCollected,
+			loaded,
+			(code, message, span, file, notes) =>
+				diagnostics.push({
+					type: "warning",
+					code,
+					start: span[0],
+					end: span[1],
+					message,
+					file,
+					notes,
+				}),
+		);
+	}
+
 	const all = [...priorDiagnostics, ...diagnostics];
 	for (const message of all) {
 		const render = (color: boolean) =>
@@ -876,8 +928,92 @@ interface SegmentSite {
 	moduleId: string;
 }
 
+/**
+ * Reference-driven layout: a `.group`'s content is laid out only if the
+ * group is *live* - reached from live content through references (every
+ * module's root is live: importing a module is the ask for its root
+ * content). A live group's ancestors are live. Liveness is sticky within a
+ * build (monotone, like shrink-only sizing), so it converges. "Referenced"
+ * means layout dependency: a reference to a symbol pulls the groups of
+ * every positional label reachable through the symbols' definition
+ * dependencies (`sym = label + 1` pulls `label`'s group when `sym` is used;
+ * a plain constant pulls nothing).
+ */
+class Liveness {
+	/** Live units (module ids and group ids), sticky across passes. */
+	readonly live: Set<string>;
+	/** Positional label key -> the unit (module or group) whose content it
+	 * labels. */
+	readonly labelUnits = new Map<string, string>();
+	/** Group id -> its parent unit (an enclosing group, or the module). */
+	readonly parents = new Map<string, string>();
+	/** Stable ids for `.group` statements across passes (per-expansion
+	 * copies of a macro-body group are distinct statements, hence distinct
+	 * groups). */
+	readonly groupIds = new WeakMap<object, string>();
+	#nextGroup = 0;
+
+	groupId(marker: object, moduleId: string, parent: string): string {
+		let id = this.groupIds.get(marker);
+		if (id === undefined) {
+			id = `${moduleId}#${this.#nextGroup++}`;
+			this.groupIds.set(marker, id);
+			this.parents.set(id, parent);
+		}
+		return id;
+	}
+	/** Symbol key -> keys its definition touched (accumulated). */
+	readonly dependencies = new Map<string, Set<string>>();
+	/** Keys referenced from live content this pass. */
+	touched = new Set<string>();
+
+	constructor(roots: readonly string[]) {
+		this.live = new Set(roots);
+	}
+
+	addDependency(from: string, to: string): void {
+		let set = this.dependencies.get(from);
+		if (!set) {
+			set = new Set();
+			this.dependencies.set(from, set);
+		}
+		set.add(to);
+	}
+
+	/** Close over this pass's touched keys; returns whether new modules came
+	 * alive (another pass is then needed). */
+	propagate(): boolean {
+		let changed = false;
+		const seen = new Set<string>();
+		const queue = [...this.touched];
+		while (queue.length) {
+			const key = queue.pop()!;
+			if (seen.has(key)) continue;
+			seen.add(key);
+			// The label's unit comes alive, and its ancestors with it.
+			let unit = this.labelUnits.get(key);
+			while (unit !== undefined && !this.live.has(unit)) {
+				this.live.add(unit);
+				changed = true;
+				unit = this.parents.get(unit);
+			}
+			for (const dependency of this.dependencies.get(key) ?? []) {
+				queue.push(dependency);
+			}
+		}
+		this.touched = new Set();
+		return changed;
+	}
+}
+
 interface CollectResult {
 	segments: Map<string, Segment>;
+	/** Modules whose root has content (bytes, labels, placements). */
+	rootsWithContent: Set<string>;
+	/** Modules declared `.library`. */
+	libraries: Set<string>;
+	/** `.ignore`d names per module, with the ignore's site. */
+	ignored: Map<string, Map<string, SegmentSite>>;
 	/** Each segment's first `.define_segment`/`.segment` site, for diagnostics. */
 	firstSeen: Map<string, SegmentSite>;
 	/** Each `.discard`ed segment's (first) discard site. */
@@ -915,6 +1051,7 @@ function collect(
 	previous: PreviousSegments,
 	debugRecords: PendingDebugRecord[],
 	target: ResolvedTarget,
+	liveness: Liveness,
 ): CollectResult {
 	const segments = new Map<string, Segment>();
 	const firstSeen = new Map<string, SegmentSite>();
@@ -927,13 +1064,43 @@ function collect(
 		}
 		return segment;
 	};
+	// A dead module (see `Liveness`) collects into scratch segments that are
+	// never rendered: its definitions, macros, and variables happen (they're
+	// the static universe), its bytes, labels, and placements don't reach
+	// layout. Its labels are defined *unresolved* so references to them
+	// still resolve to a symbol - which is what lets a live reference pull
+	// the module in on the next pass.
+	// Modules whose root has content - importing one is using it (the
+	// unused-import lint skips them).
+	const rootsWithContent = new Set<string>();
+	const libraries = new Set<string>();
+	// Segments discarded by an unconditional top-level `.discard` anywhere:
+	// content collected into them is dead from the first pass (a
+	// conditional discard is known one pass late, like segment feedback).
+	const staticDiscards = new Set<string>();
+	for (const module of modules) {
+		for (const statement of module.statements) {
+			if (statement.content?.type === "discard") {
+				staticDiscards.add(
+					decodeStringLiteral(statement.content.nameToken.text, () => {}),
+				);
+			}
+		}
+	}
+	// `.ignore` names per module (name -> the ignore's site).
+	const ignored = new Map<string, Map<string, SegmentSite>>();
 
 	getSegment("OUTPUT");
 	// Running location per segment (shared across modules) - the pc source for
 	// branch offsets; starts at the segment's base from the previous render.
 	const locations = new Map<string, bigint>();
+	// A dead module's content isn't laid out, so it mustn't advance the real
+	// segments' running locations either: it gets its own counters (its `*`
+	// still moves within its own text, for what that's worth).
+	const deadLocations = new Map<string, bigint>();
+	let locationsOf = (): Map<string, bigint> => locations;
 	const locationOf = (name: string) =>
-		locations.get(name) ?? bases.get(name) ?? 0n;
+		locationsOf().get(name) ?? bases.get(name) ?? 0n;
 	// The attributes `*` carries in a segment: this pass's declarations once
 	// reached, else the previous pass's, else the defaults (applied by `*`).
 	const attributesOf = (segment: Segment): SegmentAttributes => ({
@@ -966,7 +1133,103 @@ function collect(
 
 	for (const module of modules) {
 		const moduleId = module.id;
-		let current = getSegment("OUTPUT"); // reset per module
+		// The unit stack: the module (root), then open `.group`s innermost
+		// last. Content belongs to the innermost unit; it is laid out iff that
+		// unit is live (a live group's ancestors are live by construction).
+		const units: string[] = [moduleId];
+		const openers: { span: readonly [number, number]; file: string }[] = [];
+		const unit = (): string => units[units.length - 1]!;
+		const live = (): boolean => liveness.live.has(unit());
+		const scratch = new Map<string, Segment>();
+		const scratchSegment = (name: string): Segment => {
+			let segment = scratch.get(name);
+			if (!segment) {
+				segment = new Segment(name);
+				scratch.set(name, segment);
+			}
+			return segment;
+		};
+		const segmentFor = (name: string): Segment =>
+			live() ? getSegment(name) : scratchSegment(name);
+		locationsOf = () => (live() ? locations : deadLocations);
+		let currentName = "OUTPUT"; // reset per module
+		// Where content goes *right now*: the real segment if the unit is
+		// live, scratch otherwise.
+		const current = (): Segment => segmentFor(currentName);
+		// Whether the module's root has content (bytes, labels, placements):
+		// importing such a module *is* using it, for the unused-import lint.
+		let rootContent = false;
+		// `.library`: the module promises an empty root - root content is an
+		// error, reported where it stands.
+		const libraryToken = module.statements
+			.map((statement) => statement.content)
+			.find((content) => content?.type === "library");
+		let blockDepth = 0; // inside an `.if` arm / `.for` / `.scope` body
+		const rootContentAt = (
+			span: readonly [number, number],
+			file: string,
+		): void => {
+			if (units.length !== 1) return;
+			rootContent = true;
+			if (libraryToken?.type === "library") {
+				const token = libraryToken.libraryToken;
+				report(
+					Codes.LibraryRootContent,
+					"A `.library` module lays out nothing at its root - wrap this in a `.group`",
+					span,
+					file,
+					{
+						notes: [
+							noteAt(
+								"Declared a library here",
+								[token.start, token.end],
+								moduleId,
+							),
+						],
+					},
+				);
+			}
+		};
+		// A `.group` opened inside an `.if` arm / `.for` / `.repeat` / `.scope`
+		// body must close inside it: collect the body, then unwind (and
+		// report) any group it left open.
+		const collectBody = (
+			statements: readonly Statement[],
+			scope: ForScope | undefined,
+			what: string,
+		): void => {
+			const depth = units.length;
+			blockDepth++;
+			for (const statement of statements) collectStatement(statement, scope);
+			blockDepth--;
+			while (units.length > depth) {
+				const opener = openers.pop()!;
+				units.pop();
+				report(
+					Codes.GroupCrossesBlock,
+					`\`.group\` opened inside ${what} must \`.endgroup\` inside it`,
+					opener.span,
+					opener.file,
+				);
+			}
+		};
+		// Reference bookkeeping for liveness: a symbol touched while defining
+		// another becomes that symbol's dependency; one touched by live
+		// content is a live reference. (Definitions record edges only - a
+		// constant that merely mentions a label pulls nothing until used.)
+		const defining: { key: string | undefined } = { key: undefined };
+		// Content in a discarded segment is dead too - its references pull
+		// nothing (`.reference` is the honest force-include).
+		const collectingLive = (): boolean =>
+			live() &&
+			!staticDiscards.has(currentName) &&
+			!discards.has(currentName) &&
+			!previous.discards.has(currentName);
+		scopes.referenceSink = (targetKey) => {
+			if (defining.key !== undefined)
+				liveness.addDependency(defining.key, targetKey);
+			else if (collectingLive()) liveness.touched.add(targetKey);
+		};
 
 		// The module's `.push`/`.pop` value stack. Collect runs every pass, so
 		// the stack resets and replays per pass; entries keep their push sites
@@ -981,11 +1244,15 @@ function collect(
 		// directives and the `.dbgchannel()` expression.
 		let debugChannel = "";
 		const hooks: StackHooks = {
-			currentSegment: () => current.name,
-			currentAttributes: () => attributesOf(current),
+			currentSegment: () => currentName,
+			currentAttributes: () => attributesOf(current()),
 			segmentInfo,
 			variables,
 			defineVariable: (key, value) => variables.set(key, value),
+			defining,
+			get strict() {
+				return live();
+			},
 			currentDebugChannel: () => debugChannel,
 			popValue: () => {
 				const entry = valueStack.pop();
@@ -993,21 +1260,43 @@ function collect(
 			},
 		};
 
+		// A positional label item. Its *content* is this module's, whichever
+		// module the name binds to, so referencing it pulls this module. In a
+		// dead module the label is defined unresolved: reachable by name,
+		// valueless until the module is laid out.
+		const pushLabel = (
+			labelModule: string,
+			name: string,
+			span: readonly [number, number],
+			aliasGroup?: number,
+		): void => {
+			liveness.labelUnits.set(labelModule + SEP + name, unit());
+			rootContentAt(span, labelModule);
+			if (!live()) {
+				scopes.defineLocal(labelModule, name, undefined, "label", span);
+			}
+			current().items.push({
+				kind: "label",
+				moduleId: labelModule,
+				name,
+				symbolKind: "label",
+				span,
+				aliasGroup,
+			});
+		};
+
 		const collectStatement = (statement: Statement, scope?: ForScope): void => {
 			for (const label of statement.labels) {
-				current.items.push({
-					kind: "label",
-					// A macro-stamped label (a param-named definition threaded through
-					// an outer expansion) belongs to the module it binds to.
-					moduleId: label.identifier.origin ?? moduleId,
+				pushLabel(
+					// A macro-stamped label (a param-named definition threaded
+					// through an outer expansion) belongs to the module it binds to.
+					label.identifier.origin ?? moduleId,
 					// Inside a `.for` iteration, body-local labels take their
 					// iteration-hygiene rename.
-					name:
-						scope?.renames.get(label.identifier.text) ?? label.identifier.text,
-					symbolKind: "label",
-					span: [label.identifier.start, label.identifier.end],
-					aliasGroup: statement.labels[0]!.identifier.start,
-				});
+					scope?.renames.get(label.identifier.text) ?? label.identifier.text,
+					[label.identifier.start, label.identifier.end],
+					statement.labels[0]!.identifier.start,
+				);
 			}
 
 			const content = statement.content;
@@ -1040,8 +1329,8 @@ function collect(
 				case "define-segment": {
 					const file = content.nameToken.origin ?? moduleId;
 					const name = segmentName(content.nameToken, report, file);
-					const segment = getSegment(name);
-					if (!firstSeen.has(name)) {
+					const segment = segmentFor(name);
+					if (live() && !firstSeen.has(name)) {
 						firstSeen.set(name, {
 							span: [content.nameToken.start, content.nameToken.end],
 							moduleId: file,
@@ -1062,7 +1351,7 @@ function collect(
 						moduleEnv(
 							moduleId,
 							scopes,
-							locationOf(current.name),
+							locationOf(currentName),
 							report,
 							target,
 							hooks,
@@ -1128,7 +1417,7 @@ function collect(
 						moduleEnv(
 							moduleId,
 							scopes,
-							locationOf(current.name),
+							locationOf(currentName),
 							report,
 							target,
 							hooks,
@@ -1151,11 +1440,11 @@ function collect(
 					}
 					// A textual segment switch ends any label's auto-size run in
 					// the segment being left, even if that segment continues later.
-					if (value !== current.name) {
-						current.items.push({ kind: "boundary" });
+					if (value !== currentName) {
+						current().items.push({ kind: "boundary" });
 					}
-					current = getSegment(value);
-					if (!firstSeen.has(value)) {
+					currentName = value;
+					if (live() && !firstSeen.has(value)) {
 						firstSeen.set(value, { span, moduleId: file });
 					}
 					break;
@@ -1166,7 +1455,7 @@ function collect(
 						moduleEnv(
 							moduleId,
 							scopes,
-							locationOf(current.name),
+							locationOf(currentName),
 							report,
 							target,
 							hooks,
@@ -1186,8 +1475,8 @@ function collect(
 				case "segment-shorthand": {
 					// `.code` -> "CODE", `.rodata` -> "RODATA", etc.
 					const name = content.keyword.text.slice(1).toUpperCase();
-					current = getSegment(name);
-					if (!firstSeen.has(name)) {
+					currentName = name;
+					if (live() && !firstSeen.has(name)) {
 						firstSeen.set(name, {
 							span: [content.keyword.start, content.keyword.end],
 							moduleId,
@@ -1198,6 +1487,7 @@ function collect(
 				case "discard": {
 					const file = content.nameToken.origin ?? moduleId;
 					const name = segmentName(content.nameToken, report, file);
+					if (!live()) break; // dead content decides nothing about layout
 					const span: readonly [number, number] = [
 						content.nameToken.start,
 						content.nameToken.end,
@@ -1224,7 +1514,7 @@ function collect(
 				case "emplace": {
 					const file = content.nameToken.origin ?? moduleId;
 					const placed = segmentName(content.nameToken, report, file);
-					current.items.push({
+					current().items.push({
 						kind: content.type,
 						segment: placed,
 						// A macro-stamped name attributes render-time segment
@@ -1234,13 +1524,17 @@ function collect(
 						span: [content.nameToken.start, content.nameToken.end],
 						trail: statement.expansionTrail,
 					});
+					rootContentAt(
+						[content.nameToken.start, content.nameToken.end],
+						content.nameToken.origin ?? moduleId,
+					);
 					// Advance the running location by the placed segment's
 					// previous-pass size, so `*` after a placement (an `.if`
 					// bounds check, say) is meaningful - one pass of lag the
 					// fixpoint absorbs, like `resSizes`.
-					locations.set(
-						current.name,
-						locationOf(current.name) + (sizes.get(placed) ?? 0n),
+					locationsOf().set(
+						currentName,
+						locationOf(currentName) + (sizes.get(placed) ?? 0n),
 					);
 					break;
 				}
@@ -1251,13 +1545,11 @@ function collect(
 						// but it *references* the symbol, so record it: rename and
 						// find-references must cover the export statement too.
 						if (content.definesLabel) {
-							current.items.push({
-								kind: "label",
-								moduleId: content.nameToken.origin ?? moduleId,
-								name: content.nameToken.text,
-								symbolKind: "label",
-								span: [content.nameToken.start, content.nameToken.end],
-							});
+							pushLabel(
+								content.nameToken.origin ?? moduleId,
+								content.nameToken.text,
+								[content.nameToken.start, content.nameToken.end],
+							);
 						} else {
 							scopes.recordReference(
 								content.nameToken.origin ?? moduleId,
@@ -1270,7 +1562,7 @@ function collect(
 							content.content,
 							moduleId,
 							scopes,
-							locationOf(current.name),
+							locationOf(currentName),
 							report,
 							target,
 							hooks,
@@ -1309,7 +1601,7 @@ function collect(
 						content,
 						moduleId,
 						scopes,
-						locationOf(current.name),
+						locationOf(currentName),
 						report,
 						target,
 						hooks,
@@ -1359,7 +1651,7 @@ function collect(
 							moduleEnv(
 								moduleId,
 								scopes,
-								locationOf(current.name),
+								locationOf(currentName),
 								report,
 								target,
 								hooks,
@@ -1371,7 +1663,10 @@ function collect(
 						[],
 						containsSplice(content),
 					);
+					const outerDefining = defining.key;
+					defining.key = key; // the set's references are the var's deps
 					const value = evaluate(content.expression, env);
+					defining.key = outerDefining;
 					variables.set(key, value);
 					scopes.assign(key, value);
 					break;
@@ -1387,7 +1682,7 @@ function collect(
 						content,
 						moduleId,
 						scopes,
-						locationOf(current.name),
+						locationOf(currentName),
 						report,
 						target,
 						// `.segment()`/`.dbgchannel()` read fine in a condition;
@@ -1399,13 +1694,12 @@ function collect(
 							segmentInfo: hooks.segmentInfo,
 							currentDebugChannel: hooks.currentDebugChannel,
 							variables: hooks.variables,
+							strict: hooks.strict,
 						},
 						scope,
 						statement.expansionTrail,
 					);
-					for (const armStatement of arm?.body ?? []) {
-						collectStatement(armStatement, scope);
-					}
+					collectBody(arm?.body ?? [], scope, "an `.if` arm");
 					break;
 				}
 				case "dbgtrace":
@@ -1414,20 +1708,25 @@ function collect(
 					// against this pass's env and record the run address. The
 					// records array was reset for this pass, so only the
 					// converged pass's fold survives.
-					const location = locationOf(current.name);
-					debugRecords.push(
-						collectDebugRecord(
-							content,
-							statement,
-							scopedEnv(
-								moduleEnv(moduleId, scopes, location, report, target, hooks),
-								scope,
-							),
-							location,
-							moduleId,
-							debugChannel,
-						),
+					const location = locationOf(currentName);
+					rootContentAt(
+						[content.keywordToken.start, content.keywordToken.end],
+						content.keywordToken.origin ?? moduleId,
 					);
+					if (live())
+						debugRecords.push(
+							collectDebugRecord(
+								content,
+								statement,
+								scopedEnv(
+									moduleEnv(moduleId, scopes, location, report, target, hooks),
+									scope,
+								),
+								location,
+								moduleId,
+								debugChannel,
+							),
+						);
 					break;
 				}
 				case "dbgchannel": {
@@ -1435,7 +1734,7 @@ function collect(
 						moduleEnv(
 							moduleId,
 							scopes,
-							locationOf(current.name),
+							locationOf(currentName),
 							report,
 							target,
 							hooks,
@@ -1465,7 +1764,7 @@ function collect(
 						moduleEnv(
 							moduleId,
 							scopes,
-							locationOf(current.name),
+							locationOf(currentName),
 							report,
 							target,
 							hooks,
@@ -1497,9 +1796,7 @@ function collect(
 							renames,
 							path,
 						};
-						for (const bodyStatement of content.body) {
-							collectStatement(bodyStatement, iteration);
-						}
+						collectBody(content.body, iteration, "a `.for`/`.repeat` body");
 					}
 					break;
 				}
@@ -1508,7 +1805,7 @@ function collect(
 						moduleEnv(
 							moduleId,
 							scopes,
-							locationOf(current.name),
+							locationOf(currentName),
 							report,
 							target,
 							hooks,
@@ -1541,9 +1838,7 @@ function collect(
 						const bindings = new Map(scope?.bindings ?? []);
 						bindings.set(content.nameToken.text, element);
 						const iteration: ForScope = { bindings, renames, path };
-						for (const bodyStatement of content.body) {
-							collectStatement(bodyStatement, iteration);
-						}
+						collectBody(content.body, iteration, "a `.for`/`.repeat` body");
 					}
 					break;
 				}
@@ -1552,7 +1847,7 @@ function collect(
 						moduleEnv(
 							moduleId,
 							scopes,
-							locationOf(current.name),
+							locationOf(currentName),
 							report,
 							target,
 							hooks,
@@ -1591,6 +1886,111 @@ function collect(
 					);
 					break;
 				}
+				case "library":
+					if (units.length !== 1 || blockDepth !== 0) {
+						report(
+							Codes.LibraryPlacement,
+							"`.library` goes at the module's top level",
+							[content.libraryToken.start, content.libraryToken.end],
+							content.libraryToken.origin ?? moduleId,
+						);
+					}
+					break;
+				case "group": {
+					// A new unit, child of the current one; ids are stable
+					// across passes (keyed by the statement).
+					units.push(liveness.groupId(content, moduleId, unit()));
+					openers.push({
+						span: [content.groupToken.start, content.groupToken.end],
+						file: content.groupToken.origin ?? moduleId,
+					});
+					break;
+				}
+				case "endgroup": {
+					if (units.length === 1) {
+						report(
+							Codes.GroupNotOpen,
+							"`.endgroup` without a matching `.group`",
+							[content.endgroupToken.start, content.endgroupToken.end],
+							content.endgroupToken.origin ?? moduleId,
+						);
+						break;
+					}
+					units.pop();
+					openers.pop();
+					break;
+				}
+				case "reference":
+				case "ignore": {
+					// `.reference sym, ...`: evaluate each name so the resolution
+					// is recorded like any use (that is the reference; in live
+					// content it pulls the symbols' modules) - the value is
+					// discarded. `.ignore sym, ...`: names whose unused-symbol
+					// warning is silenced; collected raw, judged after
+					// convergence.
+					const file = content.keywordToken.origin ?? moduleId;
+					const env = scopedEnv(
+						moduleEnv(
+							moduleId,
+							scopes,
+							locationOf(currentName),
+							report,
+							target,
+							hooks,
+						),
+						scope,
+					);
+					if (content.type === "reference") {
+						// A root reference is a side effect too.
+						rootContentAt(
+							[content.keywordToken.start, content.keywordToken.end],
+							content.keywordToken.origin ?? moduleId,
+						);
+					}
+					for (const [expression] of content.list) {
+						let inner = expression;
+						while (inner.type === "grouped-expression")
+							inner = inner.expression;
+						if (
+							inner.type !== "identifier" &&
+							inner.type !== "member-expression"
+						) {
+							report(
+								Codes.NameListNeedsSymbol,
+								`\`.${content.type}\` takes symbol names`,
+								getExpressionLocation(expression),
+								getExpressionOrigin(expression) ?? file,
+							);
+							continue;
+						}
+						if (content.type === "reference") {
+							evaluate(expression, env);
+							continue;
+						}
+						// `.ignore`: bare names only (own symbols, macros, import
+						// bindings); resolved after convergence.
+						if (inner.type !== "identifier") {
+							report(
+								Codes.NameListNeedsSymbol,
+								"`.ignore` takes bare names",
+								getExpressionLocation(expression),
+								getExpressionOrigin(expression) ?? file,
+							);
+							continue;
+						}
+						const owner = inner.origin ?? moduleId;
+						let set = ignored.get(owner);
+						if (!set) {
+							set = new Map();
+							ignored.set(owner, set);
+						}
+						set.set(scope?.renames.get(inner.text) ?? inner.text, {
+							span: [inner.start, inner.end],
+							moduleId: owner,
+						});
+					}
+					break;
+				}
 				case "assert-directive": {
 					// `.if`'s condition semantics, `.error`'s reporting: a zero
 					// result reports the (optional) message with the same
@@ -1599,7 +1999,7 @@ function collect(
 						moduleEnv(
 							moduleId,
 							scopes,
-							locationOf(current.name),
+							locationOf(currentName),
 							report,
 							target,
 							hooks,
@@ -1651,14 +2051,20 @@ function collect(
 					break;
 				}
 				default:
-					locations.set(
-						current.name,
+					if (content.type !== "org") {
+						rootContentAt(
+							contentKeywordSpan(content),
+							contentKeywordOrigin(content) ?? moduleId,
+						);
+					}
+					locationsOf().set(
+						currentName,
 						collectContent(
 							content,
 							moduleId,
 							scopes,
-							locationOf(current.name),
-							current,
+							locationOf(currentName),
+							current(),
 							resSizes,
 							report,
 							target,
@@ -1678,9 +2084,7 @@ function collect(
 		// render) - until every member resolves, the dict stays undefined,
 		// which the fixpoint absorbs like any other lagging value.
 		function collectScopeBlock(block: ScopeBlock, scope?: ForScope): void {
-			for (const bodyStatement of block.body) {
-				collectStatement(bodyStatement, scope);
-			}
+			collectBody(block.body, scope, "a `.scope`");
 			const nameToken = block.nameToken;
 			if (!nameToken) return;
 			const name = nameToken.text;
@@ -1717,6 +2121,16 @@ function collect(
 		}
 
 		for (const statement of module.statements) collectStatement(statement);
+		if (rootContent) rootsWithContent.add(moduleId);
+		if (libraryToken) libraries.add(moduleId);
+		for (const opener of openers) {
+			report(
+				Codes.GroupNotClosed,
+				"`.group` without a matching `.endgroup`",
+				opener.span,
+				opener.file,
+			);
+		}
 
 		// Ending the module with unpopped values is an error, at each push.
 		for (const entry of valueStack) {
@@ -1729,6 +2143,7 @@ function collect(
 		}
 	}
 
+	scopes.referenceSink = undefined;
 	const segmentAttributes = new Map<string, SegmentAttributes>();
 	for (const segment of segments.values()) {
 		if (Object.keys(segment.attributes).length > 0) {
@@ -1742,6 +2157,9 @@ function collect(
 		segmentAttributes,
 		segmentInfo,
 		attributeSites: attributeDeclaredAt,
+		rootsWithContent,
+		libraries,
+		ignored,
 	};
 }
 
@@ -2024,6 +2442,13 @@ interface StackHooks {
 	variables?: ReadonlyMap<string, Value | undefined>;
 	/** `.var`'s write into the variable table (collect only). */
 	defineVariable?: (key: string, value: Value | undefined) => void;
+	/** The qualified key of the symbol currently being defined, so the
+	 * references its evaluation makes become dependencies (liveness). */
+	defining?: { key: string | undefined };
+	/** Whether a defined-but-valueless name reports as undefined (default
+	 * true). Dead modules collect with this off: their labels are valueless
+	 * by design; genuinely unknown names still report. */
+	strict?: boolean;
 }
 
 function moduleEnv(
@@ -2061,6 +2486,16 @@ function moduleEnv(
 		report: (code, message, span, file, options) =>
 			report(code, message, span, file ?? moduleId, options),
 		strict: true,
+		// Dead modules: only genuinely unknown names report; their own
+		// valueless labels are by design.
+		unresolvedIsError: hooks?.strict ?? true,
+		isDefined: (name, origin) => {
+			const module = origin ?? moduleId;
+			return (
+				scopes.isDefined(module, name) ||
+				scopes.resolutionTarget(module, name) !== undefined
+			);
+		},
 		target,
 		currentSegment: hooks?.currentSegment,
 		segmentInfo: hooks?.segmentInfo,
@@ -2146,6 +2581,43 @@ function defineDictEntries(
 }
 
 function defineAssignment(
+	assignment: Assignment,
+	moduleId: string,
+	scopes: Scopes,
+	location: bigint,
+	report: Reporter,
+	target: ResolvedTarget,
+	hooks?: StackHooks,
+	scope?: ForScope,
+	trail?: readonly ExpansionSite[],
+): void {
+	// While the definition evaluates, the references it makes are the
+	// symbol's dependencies (liveness), not live references.
+	const definitionModule = assignment.identifier.origin ?? moduleId;
+	const text =
+		scope?.renames.get(assignment.identifier.text) ??
+		assignment.identifier.text;
+	const defining = hooks?.defining;
+	const outer = defining?.key;
+	if (defining) defining.key = definitionModule + SEP + text;
+	try {
+		defineAssignmentInner(
+			assignment,
+			moduleId,
+			scopes,
+			location,
+			report,
+			target,
+			hooks,
+			scope,
+			trail,
+		);
+	} finally {
+		if (defining) defining.key = outer;
+	}
+}
+
+function defineAssignmentInner(
 	assignment: Assignment,
 	moduleId: string,
 	scopes: Scopes,
@@ -2402,6 +2874,40 @@ function checkAttributes(
 
 function isSegmentAttributeKey(key: string): key is SegmentAttributeKey {
 	return (SEGMENT_ATTRIBUTES as readonly string[]).includes(key);
+}
+
+/** The keyword/mnemonic span of a layout-content statement, for reports. */
+function contentKeywordSpan(content: StatementContent): [number, number] {
+	switch (content.type) {
+		case "instruction":
+			return [content.mnemonic.start, content.mnemonic.end];
+		case "byte":
+			return [content.byteToken.start, content.byteToken.end];
+		case "word":
+			return [content.wordToken.start, content.wordToken.end];
+		case "addr-data":
+			return [content.keywordToken.start, content.keywordToken.end];
+		case "res":
+			return [content.resToken.start, content.resToken.end];
+		default:
+			return [0, 0];
+	}
+}
+function contentKeywordOrigin(content: StatementContent): string | undefined {
+	switch (content.type) {
+		case "instruction":
+			return content.mnemonic.origin;
+		case "byte":
+			return content.byteToken.origin;
+		case "word":
+			return content.wordToken.origin;
+		case "addr-data":
+			return content.keywordToken.origin;
+		case "res":
+			return content.resToken.origin;
+		default:
+			return undefined;
+	}
 }
 
 /** Validate an attribute tail's keys against an allowed set: unknown keys
@@ -2904,5 +3410,290 @@ function emitScalar(
 			);
 		const word = Number(value & 0xffffn);
 		output.push(word & 0xff, (word >> 8) & 0xff);
+	}
+}
+
+/**
+ * The post-convergence lints (warnings): a dead module whose root content
+ * was not laid out; symbols and macros defined but never referenced (exports
+ * count as used - they're API; `.ignore name` silences); imports nothing in
+ * the importer touches (any reference into the module's exports, symbol or
+ * macro, counts); and `.ignore`s naming a used or unknown symbol.
+ */
+function lint(
+	modules: readonly LoadedModule[],
+	scopes: Scopes,
+	macroNav: MacroNav,
+	liveness: Liveness,
+	collected: CollectResult,
+	loaded: readonly LoadedModule[],
+	warn: (
+		code: string,
+		message: string,
+		span: readonly [number, number],
+		file: string,
+		notes?: MessageNote[],
+	) => void,
+): void {
+	const sources = new Map(loaded.map((m) => [m.id, m.sourceFile]));
+	const spelled = (file: string, span: readonly [number, number]): string =>
+		sources.get(file)?.source.slice(span[0], span[1]) ?? "";
+
+	// Every referenced key (symbols and macros), from anywhere - evaluated
+	// references (the converged pass's), plus *textual* ones the evaluation
+	// never saw: inside never-expanded macro bodies and untaken `.if` arms.
+	// A mention is a use for this lint's purpose (the pre-expansion source
+	// is walked; names resolve structurally, hygiene renames don't apply).
+	const referenced = new Set<string>();
+	for (const list of scopes.references().values()) {
+		for (const reference of list) referenced.add(reference.symbol);
+	}
+	for (const list of macroNav.references.values()) {
+		for (const reference of list) referenced.add(reference.symbol);
+	}
+	const macroNames = new Map<string, string[]>(); // name -> definition keys
+	for (const key of macroNav.definitions.keys()) {
+		const name = key.slice(key.lastIndexOf(SEP) + 1);
+		const list = macroNames.get(name);
+		if (list) list.push(key);
+		else macroNames.set(name, [key]);
+	}
+	// Textual mentions per module too, for the unused-import lint.
+	const mentioned = new Map<string, Set<string>>();
+	const mark = (module: string, key: string): void => {
+		referenced.add(key);
+		let set = mentioned.get(module);
+		if (!set) {
+			set = new Set();
+			mentioned.set(module, set);
+		}
+		set.add(key);
+	};
+	const mentionExpression = (module: string, expr: Expression): void => {
+		visitExpression(expr, (sub) => {
+			if (sub.type === "identifier") {
+				const key = scopes.resolutionTarget(module, sub.text);
+				if (key !== undefined) mark(module, key);
+			} else if (sub.type === "member-expression") {
+				// A path: resolve it whole (`lib::X` marks the binding's target).
+				const parts: string[] = [];
+				let object: Expression = sub;
+				while (object.type === "member-expression") {
+					parts.unshift(object.member.text);
+					object = object.object;
+				}
+				if (object.type === "identifier") {
+					const key = scopes.resolutionTarget(
+						module,
+						[object.text, ...parts].join(SEP),
+					);
+					if (key !== undefined) mark(module, key);
+				}
+			}
+		});
+	};
+	const mentionStatements = (
+		module: string,
+		statements: readonly Statement[],
+	): void => {
+		for (const statement of statements) {
+			const content = statement.content;
+			if (!content) continue;
+			switch (content.type) {
+				case "macro":
+					mentionStatements(module, content.body);
+					break;
+				case "if-block":
+					for (const arm of content.arms) {
+						if (arm.condition) mentionExpression(module, arm.condition);
+						mentionStatements(module, arm.body);
+					}
+					break;
+				case "for-block":
+				case "repeat-block":
+				case "scope-block":
+					mentionStatements(module, content.body);
+					break;
+				case "export":
+					if (content.content) {
+						mentionStatements(module, [
+							{ ...statement, content: content.content },
+						]);
+					}
+					break;
+				case "ignore":
+					break; // the silencer is not a use
+				case "set":
+					mentionExpression(module, content.identifier);
+					mentionExpression(module, content.expression);
+					break;
+				case "instruction": {
+					// A macro call by name (any definition of that name counts -
+					// re-exports make the exact one hard to pin, and this only
+					// ever silences).
+					for (const key of macroNames.get(content.mnemonic.text) ?? []) {
+						mark(module, key);
+					}
+					visitContentExpressions(content, (e) => mentionExpression(module, e));
+					break;
+				}
+				default:
+					visitContentExpressions(content, (e) => mentionExpression(module, e));
+			}
+		}
+	};
+	for (const module of loaded) mentionStatements(module.id, module.statements);
+	const isIgnored = (module: string, name: string): boolean =>
+		collected.ignored.get(module)?.has(name) ?? false;
+	const usedIgnores = new Set<string>(); // module SEP name
+
+	// Unused symbols and macros. Hygiene gives per-expansion copies of a
+	// body definition distinct keys at one site: warn only if *every* copy
+	// is unused, once, at the site.
+	const sites = new Map<
+		string,
+		{
+			file: string;
+			span: readonly [number, number];
+			used: boolean;
+			name: string;
+			module: string;
+			kind: string;
+		}
+	>();
+	const bindings = new Map<string, Set<string>>();
+	for (const module of modules) {
+		bindings.set(
+			module.id,
+			new Set(
+				module.imports.flatMap((r) => (r.binding === null ? [] : [r.binding])),
+			),
+		);
+	}
+	const consider = (
+		key: string,
+		definition: Definition,
+		macro: boolean,
+	): void => {
+		if (definition.kind === "parameter" || definition.kind === "module") return;
+		const module = key.slice(0, key.indexOf(SEP));
+		const name = macro
+			? key.slice(module.length + 2)
+			: key.slice(module.length + 1);
+		if (!macro && name.includes(SEP)) return; // a dictionary entry
+		if (!macro && bindings.get(module)?.has(name)) return; // the import lint's
+		if (name.startsWith(":")) return; // an anonymous label
+		const exported = macro
+			? (macroNav.exports.get(module)?.has(name) ?? false)
+			: scopes.isExported(module, name);
+		const siteKey =
+			definition.file + SEP + definition.start + SEP + definition.end;
+		const used = referenced.has(key) || exported;
+		if (isIgnored(module, name)) {
+			if (used) usedIgnores.add(module + SEP + name);
+			return;
+		}
+		const site = sites.get(siteKey);
+		if (site) site.used ||= used;
+		else {
+			sites.set(siteKey, {
+				file: definition.file,
+				span: [definition.start, definition.end],
+				used,
+				name,
+				module,
+				kind: macro ? "macro" : definition.kind,
+			});
+		}
+	};
+	for (const [key, definition] of scopes.definitions())
+		consider(key, definition, false);
+	for (const [key, definition] of macroNav.definitions)
+		consider(key, definition, true);
+	for (const site of sites.values()) {
+		if (site.used) continue;
+		const display = spelled(site.file, site.span) || site.name;
+		warn(
+			Codes.UnusedSymbol,
+			`${site.kind === "macro" ? "Macro" : site.kind === "label" ? "Label" : "Symbol"} "${display}" is never used - \`.ignore ${display}\` silences this`,
+			site.span,
+			site.file,
+		);
+	}
+
+	// Unused imports: nothing in the importer resolved into the module's
+	// exports (symbols or macros).
+	for (const module of modules) {
+		const own = new Set<string>(mentioned.get(module.id));
+		for (const reference of scopes.references().get(module.id) ?? [])
+			own.add(reference.symbol);
+		for (const reference of macroNav.references.get(module.id) ?? [])
+			own.add(reference.symbol);
+		for (const record of module.imports) {
+			if (record.reexport) continue; // exists to re-export
+			// A module with root content is used by being imported.
+			if (collected.rootsWithContent.has(record.id)) continue;
+			if (record.binding !== null && isIgnored(module.id, record.binding)) {
+				usedIgnores.add(module.id + SEP + record.binding); // (an ignore of a binding is never "of a used" - it earns its keep by existing)
+				continue;
+			}
+			let used = false;
+			for (const key of scopes.exportKeys(record.id)) {
+				if (own.has(key)) {
+					used = true;
+					break;
+				}
+			}
+			if (!used) {
+				for (const name of macroNav.exports.get(record.id) ?? []) {
+					if (own.has(macroKey(record.id, name))) {
+						used = true;
+						break;
+					}
+				}
+			}
+			if (used) continue;
+			warn(
+				Codes.UnusedImport,
+				record.binding !== null
+					? `Import "${record.binding}" is never used - \`.ignore ${record.binding}\` silences this`
+					: "Nothing from this import is used",
+				record.span,
+				module.id,
+			);
+		}
+	}
+
+	// `.ignore`s that name a used symbol, or nothing at all.
+	for (const [module, names] of collected.ignored) {
+		for (const [name, site] of names) {
+			if (usedIgnores.has(module + SEP + name)) {
+				const bindingIgnore = modules
+					.find((m) => m.id === module)
+					?.imports.some((r) => r.binding === name);
+				if (bindingIgnore) continue;
+				warn(
+					Codes.IgnoreOfUsed,
+					`"${name}" is used - the \`.ignore\` is unnecessary`,
+					site.span,
+					site.moduleId,
+				);
+				continue;
+			}
+			const known =
+				scopes.isDefined(module, name) ||
+				macroNav.definitions.has(macroKey(module, name)) ||
+				modules
+					.find((m) => m.id === module)
+					?.imports.some((r) => r.binding === name);
+			if (!known) {
+				warn(
+					Codes.IgnoreOfUnknown,
+					`\`.ignore ${name}\` names nothing defined in this module`,
+					site.span,
+					site.moduleId,
+				);
+			}
+		}
 	}
 }

@@ -19,6 +19,9 @@ For the JavaScript API and the CLI, see the [readme](./readme.md); for the assem
 - [Segments and output layout](#segments-and-output-layout)
 - [Conditional assembly](#conditional-assembly)
 - [Modules](#modules)
+  - [Import specifiers and the standard library](#import-specifiers-and-the-standard-library)
+  - [Reference-driven layout: groups](#reference-driven-layout-groups)
+  - [Lints](#lints)
 - [Macros](#macros)
 - [Expression macros](#expression-macros)
 - [Dictionaries](#dictionaries)
@@ -436,6 +439,35 @@ The standard `spasm/` modules:
 - `spasm/branch` - the relaxing long branches (`jne`/`jeq`/`jcc`/`jcs`/`jmi`/`jpl`/`jvc`/`jvs`), the known-flag jumps (`kne`... - a branch you assert is always taken, asserted under `-g`), and the compare aliases (`bge`/`blt`/`bgt`/`ble`/`bnz`/`bze` and their `j` forms).
 - `spasm/opcodes` - the opcode table as data: one dictionary per mnemonic keyed by addressing mode (`lda::immediate` is `$A9`; keys are `immediate`, `zeropage`, `absolute`, `zeropage_x_indexed`, `absolute_x_indexed`, `zeropage_y_indexed`, `absolute_y_indexed`, `indirect`, `x_indexed_indirect`, `indirect_y_indexed`, `relative`, `accumulator`, `implied` - the `is_..._operand` names where the shape decides, split by width where it doesn't), and the inverse `opcodes` list (`opcodes[$A9]` is `{ mnemonic: "lda", mode: "immediate" }`, `.null` for the undocumented ones). Handy for self-modifying code (`lda #lda::immediate` / `sta patch`) and for tables that describe code.
 
+### Reference-driven layout: groups
+
+A module's _root_ content - everything outside any `.group` - is laid out whenever the module is imported: importing it is the ask. Content wrapped in **`.group` ... `.endgroup`** is laid out only if something _uses_ it - the archive-member model, one block at a time: a library puts each routine in its own group and importers pay only for what they call.
+
+```
+.export .macro memcpy src, dst, len   ; the macro is always available...
+	; set up, then
+	jsr memcpy_impl
+.endmacro
+
+.group                                ; ...the routine only when something calls it
+memcpy_impl:
+	; ...
+	rts
+.endgroup
+```
+
+"Uses" means _layout dependency_: a use, in live content, of a positional label of the group, or of anything whose definition depends on one (`.export sym = label + 1` pulls `label`'s group when `sym` is used; a plain constant, macro, or expression macro pulls nothing by itself - a macro's expansion, or an expression macro's application, pulls whatever _it_ refers to). Any use in live content counts: operands, data, `.res` counts, `.if`/`.assert`/`.dbgassert` conditions. Content in a discarded segment is dead - its references pull nothing.
+
+- Groups nest; a use of an inner group pulls its enclosing groups too (an outer group typically holds what its inner ones share). Siblings are independent. A group inside a macro body is a fresh group per expansion. A group is not a scope - names inside it are the module's, as usual.
+- A group opened inside an `.if` arm, a `.for`/`.repeat` body, or a `.scope` must close inside it; unbalanced markers are errors.
+- **`.reference sym, ...`** is a use from where it stands that emits nothing - the way to pull in a group nothing calls by name (an interrupt handler installed by address, say), and the honest replacement for the old trick of `.word sym` in a discarded segment.
+- Liveness is decided per build and only grows across passes, so a group pulled by a reference that a later pass would not make stays in - never a flip-flop.
+- **`.library`** (top of the module) declares the module side-effect free: importing it lays out nothing. Root content of any kind (code, data, labels, `.res`, placements, debug directives, `.reference`) is then an error - "wrap this in a `.group`" - and so is importing a module that has root content. The standard library's modules are `.library`.
+
+### Lints
+
+After a successful build spasm reports, as **warnings**: symbols, labels, and macros that are defined but never used (exports count as used - they are API; a mention inside a never-expanded macro body or an untaken `.if` arm counts too); imports nothing in the importer touches (any use of a symbol or macro of the module counts, and a module with root content is used by being imported; a namespaced binding never mentioned); and `.ignore`s that name a used symbol or nothing at all. `.ignore name, ...` silences the unused warning for its names (own symbols, macros, import bindings). Warnings don't fail the build.
+
 ## Macros
 
 A macro is a named statement sequence, expanded at each call site before assembly begins:
@@ -646,26 +678,28 @@ If the pass cap is hit without convergence (rare - it requires pathological layo
 
 ## Directive reference
 
-| Directive                                                  | Section                                                   |
-| ---------------------------------------------------------- | --------------------------------------------------------- |
-| `.byte values...`                                          | [Data and fill directives](#data-and-fill-directives)     |
-| `.word values...`                                          | [Data and fill directives](#data-and-fill-directives)     |
-| `.res count`                                               | [Data and fill directives](#data-and-fill-directives)     |
-| `.org address`                                             | [Segments and output layout](#segments-and-output-layout) |
-| `.segment "NAME"`                                          | [Segments and output layout](#segments-and-output-layout) |
-| `.define_segment "NAME"[, addrspace: id]`                  | [Segments and output layout](#segments-and-output-layout) |
-| `.code` `.rodata` `.data` `.bss` `.zeropage`               | [Segments and output layout](#segments-and-output-layout) |
-| `.emit "NAME"`                                             | [Segments and output layout](#segments-and-output-layout) |
-| `.emplace "NAME"`                                          | [Segments and output layout](#segments-and-output-layout) |
-| `.discard "NAME"`                                          | [Segments and output layout](#segments-and-output-layout) |
-| `.var name = expr` / `.set name = expr`                    | [Settable symbols](#settable-symbols)                     |
-| `.if cond` / `.elseif cond` / `.else` / `.endif`           | [Conditional assembly](#conditional-assembly)             |
-| `.error message`                                           | [Conditional assembly](#conditional-assembly)             |
-| `.import "spec"` / `name = .import "spec"`                 | [Modules](#modules)                                       |
-| `.export ...`                                              | [Modules](#modules)                                       |
-| `.macro name params` ... `.endmacro`                       | [Macros](#macros)                                         |
-| `.out` (parameter marker)                                  | [Macros](#macros)                                         |
-| `name := expr, size: n, addrsize: n, ...` (attribute tail) | [Integers and addresses](#integers-and-addresses)         |
+| Directive                                                  | Section                                                            |
+| ---------------------------------------------------------- | ------------------------------------------------------------------ |
+| `.byte values...`                                          | [Data and fill directives](#data-and-fill-directives)              |
+| `.word values...`                                          | [Data and fill directives](#data-and-fill-directives)              |
+| `.res count`                                               | [Data and fill directives](#data-and-fill-directives)              |
+| `.org address`                                             | [Segments and output layout](#segments-and-output-layout)          |
+| `.segment "NAME"`                                          | [Segments and output layout](#segments-and-output-layout)          |
+| `.define_segment "NAME"[, addrspace: id]`                  | [Segments and output layout](#segments-and-output-layout)          |
+| `.code` `.rodata` `.data` `.bss` `.zeropage`               | [Segments and output layout](#segments-and-output-layout)          |
+| `.emit "NAME"`                                             | [Segments and output layout](#segments-and-output-layout)          |
+| `.emplace "NAME"`                                          | [Segments and output layout](#segments-and-output-layout)          |
+| `.discard "NAME"`                                          | [Segments and output layout](#segments-and-output-layout)          |
+| `.group` ... `.endgroup` / `.reference sym, ...`           | [Reference-driven layout: groups](#reference-driven-layout-groups) |
+| `.ignore sym, ...`                                         | [Lints](#lints)                                                    |
+| `.var name = expr` / `.set name = expr`                    | [Settable symbols](#settable-symbols)                              |
+| `.if cond` / `.elseif cond` / `.else` / `.endif`           | [Conditional assembly](#conditional-assembly)                      |
+| `.error message`                                           | [Conditional assembly](#conditional-assembly)                      |
+| `.import "spec"` / `name = .import "spec"`                 | [Modules](#modules)                                                |
+| `.export ...`                                              | [Modules](#modules)                                                |
+| `.macro name params` ... `.endmacro`                       | [Macros](#macros)                                                  |
+| `.out` (parameter marker)                                  | [Macros](#macros)                                                  |
+| `name := expr, size: n, addrsize: n, ...` (attribute tail) | [Integers and addresses](#integers-and-addresses)                  |
 
 ## Not yet implemented
 

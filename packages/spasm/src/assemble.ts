@@ -58,7 +58,7 @@ import {
 	type ExpansionSite,
 	getExpressionAnchorToken,
 } from "./parser.ts";
-import type { SubstitutionSite } from "./lexer.ts";
+import type { SubstitutionSite, Token } from "./lexer.ts";
 import { SourceFile } from "./source-file.ts";
 import {
 	resolveTarget,
@@ -109,7 +109,7 @@ type Reporter = (
 	message: string,
 	span: readonly [number, number],
 	file?: string,
-	options?: { notes?: MessageNote[]; symbol?: string },
+	options?: { notes?: MessageNote[]; symbol?: string; warning?: boolean },
 ) => void;
 
 /** Report the directives a `.for` body may not contain. */
@@ -475,7 +475,7 @@ function assembleModules(
 			if (seen.has(key)) return;
 			seen.add(key);
 			diagnostics.push({
-				type: "error",
+				type: options?.warning ? "warning" : "error",
 				code,
 				start: span[0],
 				end: span[1],
@@ -2099,17 +2099,18 @@ function collect(
 					// Unresolved parts were already strict-reported; like every
 					// diagnostic, the message survives only on the converged pass.
 					if (value === undefined) break;
+					const isWarning = content.errorToken.type === "warning";
 					if (typeof value !== "string") {
 						env.report(
 							Codes.ErrorMessageType,
-							"`.error` requires a string message",
+							`\`.${content.errorToken.type}\` requires a string message`,
 							getExpressionLocation(content.message),
 							file,
 						);
 						break;
 					}
 					reportUserDiagnostic(
-						Codes.UserError,
+						isWarning ? Codes.UserWarning : Codes.UserError,
 						value,
 						[
 							content.errorToken.start,
@@ -2578,6 +2579,7 @@ function reportUserDiagnostic(
 	scopes: Scopes,
 	report: Reporter,
 ): void {
+	const warning = code === Codes.UserWarning || undefined;
 	if (anchor) {
 		const anchorToken = getExpressionAnchorToken(anchor);
 		if (!anchorToken?.substitutedAt?.length) {
@@ -2588,7 +2590,7 @@ function reportUserDiagnostic(
 					message,
 					[definition.start, definition.end],
 					definition.file,
-					{ notes: [noteAt("Reported here", directiveSpan, file)] },
+					{ notes: [noteAt("Reported here", directiveSpan, file)], warning },
 				);
 				return;
 			}
@@ -2604,13 +2606,10 @@ function reportUserDiagnostic(
 						anchorFile,
 					)
 				: [];
-		report(
-			code,
-			message,
-			anchorSpan,
-			anchorFile,
-			notes.length ? { notes } : undefined,
-		);
+		report(code, message, anchorSpan, anchorFile, {
+			notes: notes.length ? notes : undefined,
+			warning,
+		});
 		return;
 	}
 	if (trail?.length) {
@@ -2625,9 +2624,10 @@ function reportUserDiagnostic(
 		});
 		report(code, message, [hops[0]!.start, hops[0]!.end], hops[0]!.file, {
 			notes,
+			warning,
 		});
 	} else {
-		report(code, message, directiveSpan, file);
+		report(code, message, directiveSpan, file, { warning });
 	}
 }
 
@@ -3824,9 +3824,28 @@ function lint(
 		}
 		set.add(key);
 	};
+	// Macro-body locals are hygienic: their keys are per-expansion and the
+	// textual walk can't resolve a body mention to them. Instead, a body's
+	// definitions (labels, assignments) whose name is mentioned anywhere in
+	// the body - untaken arms included - are used, by definition site.
+	const bodyUsedSites = new Set<string>();
+	const bodyStack: {
+		names: Set<string>;
+		definitions: { name: string; siteKey: string }[];
+	}[] = [];
+	const noteBodyDefinition = (module: string, token: Token<"identifier">) => {
+		const top = bodyStack[bodyStack.length - 1];
+		if (!top) return;
+		const file = token.origin ?? module;
+		top.definitions.push({
+			name: token.text,
+			siteKey: file + SEP + token.start + SEP + token.end,
+		});
+	};
 	const mentionExpression = (module: string, expr: Expression): void => {
 		visitExpression(expr, (sub) => {
 			if (sub.type === "identifier") {
+				for (const body of bodyStack) body.names.add(sub.text);
 				const key = scopes.resolutionTarget(module, sub.text);
 				if (key !== undefined) mark(module, key);
 			} else if (sub.type === "member-expression") {
@@ -3852,12 +3871,30 @@ function lint(
 		statements: readonly Statement[],
 	): void => {
 		for (const statement of statements) {
+			for (const label of statement.labels) {
+				noteBodyDefinition(module, label.identifier);
+			}
 			const content = statement.content;
 			if (!content) continue;
+			if (content.type === "assignment") {
+				noteBodyDefinition(module, content.identifier);
+			}
 			switch (content.type) {
-				case "macro":
+				case "macro": {
+					const body: (typeof bodyStack)[number] = {
+						names: new Set(),
+						definitions: [],
+					};
+					bodyStack.push(body);
 					mentionStatements(module, content.body);
+					bodyStack.pop();
+					for (const definition of body.definitions) {
+						if (body.names.has(definition.name)) {
+							bodyUsedSites.add(definition.siteKey);
+						}
+					}
 					break;
+				}
 				case "if-block":
 					for (const arm of content.arms) {
 						if (arm.condition) mentionExpression(module, arm.condition);
@@ -3970,7 +4007,7 @@ function lint(
 			: scopes.isExported(module, name);
 		const siteKey =
 			definition.file + SEP + definition.start + SEP + definition.end;
-		const used = referenced.has(key) || exported;
+		const used = referenced.has(key) || exported || bodyUsedSites.has(siteKey);
 		if (isIgnored(module, name)) {
 			if (used) usedIgnores.add(module + SEP + name);
 			return;

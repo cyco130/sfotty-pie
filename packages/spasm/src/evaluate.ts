@@ -73,7 +73,7 @@ export interface EvalEnv {
 		message: string,
 		span: readonly [number, number],
 		file?: string,
-		options?: { notes?: MessageNote[]; symbol?: string },
+		options?: { notes?: MessageNote[]; symbol?: string; warning?: boolean },
 	): void;
 	/**
 	 * When set, an unresolved symbol is reported as undefined. The assemble loop
@@ -921,11 +921,15 @@ function evaluateBuiltin(
 	// expression macros (`.is_x(v) ? ... : .error("bad argument")`): reports
 	// the message where it stands (narrated to the application site) and
 	// evaluates to unresolved, so nothing downstream pretends to have a value.
-	if (name === "error") {
+	// `.warning(message)` is the same at the warning tier; it evaluates to
+	// `.null` (a warning is not fatal, so the expression still has a value).
+	if (name === "error" || name === "warning") {
+		const warning = name === "warning" || undefined;
+		const result = warning ? NULL : undefined;
 		if (expr.args.length < 1 || expr.args.length > 2) {
 			env.report(
 				Codes.BuiltinArity,
-				`\`.error\` takes a message and an optional anchor, got ${expr.args.length} argument(s)`,
+				`\`.${name}\` takes a message and an optional anchor, got ${expr.args.length} argument(s)`,
 				span,
 				origin,
 			);
@@ -936,7 +940,7 @@ function evaluateBuiltin(
 		if (typeof message !== "string") {
 			env.report(
 				Codes.ErrorMessageType,
-				`\`.error\` takes a string message, not ${aKind(message)}`,
+				`\`.${name}\` takes a string message, not ${aKind(message)}`,
 				getExpressionLocation(expr.args[0]!),
 				origin,
 			);
@@ -950,20 +954,35 @@ function evaluateBuiltin(
 		const anchor = expr.args[1];
 		if (anchor) {
 			const site = anchorSite(anchor, env);
-			env.report(Codes.UserError, message, site.span, site.file, {
-				notes: [
-					{
-						message: "Reported here",
-						start: span[0],
-						end: span[1],
-						file: origin ?? env.moduleId,
-					},
-				],
-			});
-			return undefined;
+			env.report(
+				warning ? Codes.UserWarning : Codes.UserError,
+				message,
+				site.span,
+				site.file,
+				{
+					notes: [
+						{
+							message: "Reported here",
+							start: span[0],
+							end: span[1],
+							file: origin ?? env.moduleId,
+						},
+					],
+					warning,
+				},
+			);
+			return result;
 		}
-		env.report(Codes.UserError, message, span, origin);
-		return undefined;
+		env.report(
+			warning ? Codes.UserWarning : Codes.UserError,
+			message,
+			span,
+			origin,
+			{
+				warning,
+			},
+		);
+		return result;
 	}
 
 	// `.address(x, size:, addrsize:, addrspace:)` - the address constructor.

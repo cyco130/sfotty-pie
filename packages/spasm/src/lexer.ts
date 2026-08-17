@@ -128,6 +128,7 @@ export const DOT_KEYWORDS = [
 	"zpaddr",
 	"rtsaddr",
 	"error",
+	"warning",
 	"assert",
 	"var",
 	"set",

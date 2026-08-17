@@ -291,6 +291,7 @@ function expressionCompletions(
 	out.set(".segment", { label: ".segment", kind: KIND.keyword });
 	out.set(".pop", { label: ".pop", kind: KIND.keyword });
 	out.set(".error", { label: ".error", kind: KIND.keyword });
+	out.set(".warning", { label: ".warning", kind: KIND.keyword });
 	out.set(".null", { label: ".null", kind: KIND.keyword });
 	// The debug runtime terms (`.peek`/`.dpeek`/`.dump` arrive via
 	// BUILTIN_NAMES above) and the ambient-channel reader.

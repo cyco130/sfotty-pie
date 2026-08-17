@@ -389,7 +389,8 @@ class Parser {
 			case "if":
 				return this.#ifBlock(token);
 
-			case "error": {
+			case "error":
+			case "warning": {
 				this.#consume();
 				const message = this.#expression(1);
 				let anchor: Expression | null = null;
@@ -1292,6 +1293,7 @@ class Parser {
 			case "sizeof":
 			case "attributes":
 			case "error": // the expression form of the directive
+			case "warning":
 			case "is_dictionary":
 			case "is_function":
 			case "is_operand":
@@ -2271,10 +2273,12 @@ export interface IfBlock {
 }
 
 /** `.error expr[, anchor]` - report the (string) message when collected, on
- * the converged pass only. */
+ * the converged pass only. `.warning expr[, anchor]` is the same at the
+ * warning tier. */
 export interface ErrorDirective {
 	type: "error-directive";
-	errorToken: Token<"error">;
+	/** The keyword: `.error` or `.warning` - the tier of the report. */
+	errorToken: Token<"error" | "warning">;
 	message: Expression;
 	/**
 	 * Optional location anchor: the error attributes to this expression's
@@ -2631,8 +2635,9 @@ export type BuiltinName = (typeof BUILTIN_NAMES)[number];
  */
 export interface BuiltinCall {
 	type: "builtin-call";
-	/** A value builtin, or `.error` - the directive's expression form. */
-	nameToken: Token<BuiltinName | "error">;
+	/** A value builtin, or `.error`/`.warning` - the directives' expression
+	 * forms. */
+	nameToken: Token<BuiltinName | "error" | "warning">;
 	openingBracketToken: Token<"(">;
 	args: Expression[];
 	argNames: (Token<"identifier"> | undefined)[];

@@ -1974,9 +1974,44 @@ describe("conditional assembly (.if/.elseif/.else/.endif)", () => {
 	});
 });
 
+describe("unused-symbol lint and macro-body locals", () => {
+	test("a body local mentioned only in an untaken arm is used", () => {
+		expect(
+			asm(
+				".macro m\n\te := $80\n\t.if 0\n\t\t.addr e\n\t.endif\n.endmacro\nm\n",
+			).warnings,
+		).toEqual([]);
+		expect(
+			asm(".macro m\n\te = 1\n\t.if 0\n\t\t.word e\n\t.endif\n.endmacro\nm\n")
+				.warnings,
+		).toEqual([]);
+	});
+
+	test("a body local mentioned nowhere still warns", () => {
+		expect(asm(".macro m\n\te = 1\n.endmacro\nm\n").warnings).toEqual([
+			'Symbol "e" is never used - `.ignore e` silences this',
+		]);
+	});
+});
+
 describe(".error", () => {
 	test("fires when its arm is taken", () => {
 		expect(asm('.if 1\n.error "boom"\n.endif\n').messages).toEqual(["boom"]);
+	});
+
+	test(".warning is the same report at the warning tier", () => {
+		const r = asm('.if 1\n.warning "hmm"\n.endif\n.warning "always"\n');
+		expect(r.messages).toEqual([]);
+		expect(r.warnings).toEqual(["hmm", "always"]);
+		expect(asm('.if 0\n.warning "hmm"\n.endif\n').warnings).toEqual([]);
+	});
+
+	test(".warning anchors and narrates like .error", () => {
+		const src = '.macro m v\n\t.warning "odd", v\n.endmacro\nm 3\n';
+		const r = assemble(src, "t");
+		const w = r.diagnostics.find((d) => d.code === Codes.UserWarning)!;
+		expect(w.type).toBe("warning");
+		expect(src.slice(w.start, w.end)).toBe("3");
 	});
 
 	test("does not fire in an untaken arm", () => {
@@ -5127,6 +5162,22 @@ describe(".error expression form", () => {
 		]);
 		expect(asm('.byte .error("a", "b", "c")\n').messages).toEqual([
 			"`.error` takes a message and an optional anchor, got 3 argument(s)",
+		]);
+	});
+
+	test(".warning(message) is the warning tier and evaluates to .null", () => {
+		const src =
+			'F(v) = .is_integer(v) ? v : .warning("F: odd", v)\n' +
+			'.byte .is_null(F("nope"))\n.byte .is_null(F(3))\n';
+		const result = assemble(src, "t");
+		expect(errors(result)).toEqual([]);
+		expect([...result.output]).toEqual([1, 0]);
+		const w = result.diagnostics.find((d) => d.code === Codes.UserWarning)!;
+		expect(w.type).toBe("warning");
+		expect(w.message).toBe("F: odd");
+		expect(src.slice(w.start, w.end)).toBe('"nope"');
+		expect(asm(".byte .warning(5)\n").messages).toEqual([
+			"`.warning` takes a string message, not an integer",
 		]);
 	});
 

@@ -385,6 +385,8 @@ To select a _value_ conditionally, use an expression instead of an `.if` (compar
 .endif
 ```
 
+**`.warning message`** is the same directive at the warning tier - for things worth flagging but not fatal, such as a format macro that produced no output. It takes the same optional anchor and reports the same way; it just doesn't fail the build. `.warning(message[, anchor])` is its expression form, anchored like `.error(...)`; it evaluates to `.null` (a warning is not fatal, so the expression keeps a value).
+
 `.error(message)` is the same thing in expression position - for [expression macros](#expression-macros), whose bodies have no statements: `low(v) = .is_immediate_operand(v) ? <.operand_value(v) : .error("low: immediate expected")`. It reports where it stands, with a note pointing at the application that reached it, and evaluates to unresolved (a value nothing downstream will mistake for a result). Only the branch actually taken evaluates, so it costs nothing on the good path. The optional anchor works as in the statement form, with one addition for macro bodies: `.error("...", v)` where `v` is a parameter of the enclosing expression macro attributes the error to the caller's argument (the way a spliced statement-macro argument does), any other symbol to its definition, anything else to the anchor expression - each with a "Reported here" note at the `.error`.
 
 ## Modules
@@ -715,6 +717,7 @@ If the pass cap is hit without convergence (rare - it requires pathological layo
 | `.var name = expr` / `.set name = expr`                    | [Settable symbols](#settable-symbols)                              |
 | `.if cond` / `.elseif cond` / `.else` / `.endif`           | [Conditional assembly](#conditional-assembly)                      |
 | `.error message`                                           | [Conditional assembly](#conditional-assembly)                      |
+| `.warning message`                                         | [Conditional assembly](#conditional-assembly)                      |
 | `.import "spec"` / `name = .import "spec"`                 | [Modules](#modules)                                                |
 | `.export ...`                                              | [Modules](#modules)                                                |
 | `.macro name params` ... `.endmacro`                       | [Macros](#macros)                                                  |

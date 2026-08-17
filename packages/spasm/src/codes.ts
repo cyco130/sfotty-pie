@@ -141,6 +141,7 @@ export const Codes = {
 	ComparisonTypeMismatch: "SP3034",
 	OperandAsData: "SP3035",
 	NullAsData: "SP3036",
+	SegmentOutOfZeroPage: "SP3038",
 
 	// 4xxx - macros
 	MacroAlreadyDefined: "SP4001",

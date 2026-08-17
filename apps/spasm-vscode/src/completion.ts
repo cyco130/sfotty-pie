@@ -1,6 +1,7 @@
 import {
 	ADDRESS_ATTRIBUTES,
 	BUILTIN_NAMES,
+	SEGMENT_ATTRIBUTES,
 	DOT_KEYWORDS,
 	evaluate,
 	OPCODES,
@@ -141,7 +142,7 @@ function attributeCompletions(
 		keys = ADDRESS_ATTRIBUTES;
 		tailStart = LABEL_DEFINITION.exec(linePrefix)![0].length;
 	} else if (DEFINE_SEGMENT.test(linePrefix)) {
-		keys = ["addrspace"];
+		keys = SEGMENT_ATTRIBUTES;
 		tailStart = DEFINE_SEGMENT.exec(linePrefix)![0].length;
 	} else {
 		return undefined;

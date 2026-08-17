@@ -1800,7 +1800,7 @@ export interface SegmentInfo {
 
 /**
  * `.segment(name)`: the segment's attributes as a dictionary -
- * `{ addrspace, readable, writable, load, run }`. `load` (where the bytes
+ * `{ addrspace, readable, writable, addrsize, load, run }`. `load` (where the bytes
  * sit) and `run` (where the code expects to execute) are today one address,
  * `.address(base, size: rendered size)` carrying the segment's inheritable
  * attributes; a discarded segment has `.null` for both; an unplaced one has
@@ -1863,6 +1863,7 @@ function segmentValue(
 			["addrspace", nullable(attributes.addrspace ?? 0n)],
 			["readable", nullable(attributes.readable ?? 1)],
 			["writable", nullable(attributes.writable ?? 1)],
+			["addrsize", nullable(attributes.addrsize ?? 2)],
 			["load", place],
 			["run", place],
 		]),
@@ -1881,12 +1882,17 @@ export const ADDRESS_ATTRIBUTES = [
 	"readable",
 	"writable",
 ] as const;
-/** The attributes a segment may declare (its labels and `*` inherit them):
- * everything but the per-object `size`/`addrsize`. */
+/** The attributes a segment may declare: the inheritable ones (its labels
+ * and `*` take `addrspace`/`readable`/`writable`), plus `addrsize` - today
+ * a placement *constraint* (1 = the segment must render inside zero page,
+ * 2 = anywhere; default 2), not yet inherited by its addresses, which still
+ * size by their actual values (that inheritance arrives with relocatable
+ * segments). Everything but the per-object `size`. */
 export const SEGMENT_ATTRIBUTES = [
 	"addrspace",
 	"readable",
 	"writable",
+	"addrsize",
 ] as const;
 export type SegmentAttributeKey = (typeof SEGMENT_ATTRIBUTES)[number];
 export type SegmentAttributes = Pick<AddressAttributes, SegmentAttributeKey>;

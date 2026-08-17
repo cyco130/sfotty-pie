@@ -1471,7 +1471,7 @@ describe("address spaces", () => {
 		expect(
 			asm('.define_segment "B", size: 1\n.discard "B"\n').messages,
 		).toEqual([
-			'Unknown attribute "size" - "addrspace", "readable", or "writable"',
+			'Unknown attribute "size" - "addrspace", "readable", "writable", or "addrsize"',
 		]);
 		expect(
 			asm('.define_segment "B", addrspace: "x"\n.discard "B"\n').messages,
@@ -5059,6 +5059,7 @@ describe(".segment(name)", () => {
 			"addrspace",
 			"readable",
 			"writable",
+			"addrsize",
 			"load",
 			"run",
 		]);
@@ -5448,5 +5449,49 @@ describe(".operand_value stays untyped", () => {
 		).toEqual([
 			"An address is not an immediate value - `#<`/`#>` take its bytes",
 		]);
+	});
+});
+
+describe("segment addrsize", () => {
+	test("1 or 2, default 2; readable through .segment(name)", () => {
+		const { messages } = asm(
+			'.define_segment "ZP", addrsize: 1\n.define_segment "D"\n' +
+				'.assert .segment("ZP")::addrsize = 1 && .segment("D")::addrsize = 2\n' +
+				'.discard "ZP"\n.discard "D"\n',
+		);
+		expect(messages).toEqual([]);
+		expect(
+			asm('.define_segment "ZP", addrsize: 3\n.discard "ZP"\n').messages,
+		).toEqual([
+			"A segment's `addrsize:` is 1 (must render in zero page) or 2 (anywhere)",
+		]);
+	});
+
+	test("a zero-page segment must render inside page zero", () => {
+		const ok = asm(
+			'.define_segment "ZP", addrsize: 1\n.segment "ZP"\nptr:\n.res 2\n' +
+				'.segment "OUTPUT"\n.org $80\n.emplace "ZP"\n.org $600\n.byte <ptr\n',
+		);
+		expect(ok.messages).toEqual([]);
+		expect(ok.bytes).toEqual([0x80]);
+		const bad = asm(
+			'.define_segment "ZP", addrsize: 1\n.segment "ZP"\nptr:\n.res 2\n' +
+				'.segment "OUTPUT"\n.org $FF\n.emplace "ZP"\n',
+		);
+		expect(bad.messages).toEqual([
+			'Segment "ZP" is declared zero page (`addrsize: 1`) but renders at $00FF-$0100',
+		]);
+	});
+
+	test("addresses in a zero-page segment still size by their value (no inheritance yet)", () => {
+		const { symbols, messages, bytes } = asm(
+			'.define_segment "ZP", addrsize: 1\n.segment "ZP"\nptr:\n.res 2\n' +
+				'.segment "OUTPUT"\n.org $80\n.emplace "ZP"\n.org $600\nlda ptr\n',
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([0xa5, 0x80]); // zero page by range, not by mark
+		expect(
+			(symbols.get("ptr") as import("./value.ts").AddressValue).addrsize,
+		).toBe(null);
 	});
 });

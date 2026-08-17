@@ -9,6 +9,7 @@ export { scanExports, type ScannedExports } from "./scan-exports.ts";
 export { BUILTIN_NAMES } from "./parser.ts";
 export {
 	ADDRESS_ATTRIBUTES,
+	SEGMENT_ATTRIBUTES,
 	evaluate,
 	type EvalEnv,
 	type SegmentInfo,

@@ -582,6 +582,38 @@ function assembleModules(
 					symbol: options?.symbol,
 				}),
 		);
+		// A zero-page segment (`addrsize: 1`) must land wholly inside page
+		// zero: checked against where this render put it. (Its addresses still
+		// size by value today; the constraint is what the attribute means
+		// until relocatable segments make it inheritable.)
+		for (const [name, segment] of segments) {
+			if (segment.attributes.addrsize !== 1) continue;
+			const base = result.bases.get(name);
+			const size = result.sizes.get(name);
+			if (base === undefined || size === undefined) continue;
+			if (base + size <= 0x100n) continue;
+			const placed = placedAt.get(name);
+			const declared = collected.attributeSites.get(name + "\0addrsize");
+			const where = placed ?? declared;
+			report(
+				Codes.SegmentOutOfZeroPage,
+				`Segment "${name}" is declared zero page (\`addrsize: 1\`) but renders at $${base.toString(16).toUpperCase().padStart(4, "0")}-$${(base + size - 1n).toString(16).toUpperCase().padStart(4, "0")}`,
+				where?.span ?? [0, 0],
+				where?.moduleId,
+				{
+					notes:
+						declared && placed
+							? [
+									noteAt(
+										"Declared zero page here",
+										declared.span,
+										declared.moduleId,
+									),
+								]
+							: [],
+				},
+			);
+		}
 		const previous = output;
 		const previousBases = bases;
 		const previousResSizes = resSizes;
@@ -861,6 +893,8 @@ interface CollectResult {
 	/** The `.segment(name)` reader over this pass's segments (complete once
 	 * collect returns; render reuses it for `.res` counts). */
 	segmentInfo: (name: string) => SegmentInfo | undefined;
+	/** Where each segment attribute was (first) declared: segment NUL key. */
+	attributeSites: Map<string, SegmentSite>;
 }
 
 /** What the previous pass knew about segments, for the one-pass-lag reads
@@ -1051,6 +1085,17 @@ function collect(
 							span: getExpressionLocation(attribute.value),
 							moduleId: getExpressionOrigin(attribute.value) ?? file,
 						};
+						// A segment's addrsize is a placement constraint: zero page
+						// (1) or anywhere (2). Far and unmarked don't apply.
+						if (key === "addrsize" && value !== 1 && value !== 2) {
+							report(
+								Codes.AddressCtorType,
+								"A segment's `addrsize:` is 1 (must render in zero page) or 2 (anywhere)",
+								site.span,
+								site.moduleId,
+							);
+							continue;
+						}
 						const declaredKey = name + "\0" + key;
 						const first = attributeDeclaredAt.get(declaredKey);
 						const current_ = segment.attributes[key];
@@ -1690,7 +1735,14 @@ function collect(
 			segmentAttributes.set(segment.name, segment.attributes);
 		}
 	}
-	return { segments, firstSeen, discards, segmentAttributes, segmentInfo };
+	return {
+		segments,
+		firstSeen,
+		discards,
+		segmentAttributes,
+		segmentInfo,
+		attributeSites: attributeDeclaredAt,
+	};
 }
 
 /**

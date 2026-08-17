@@ -379,6 +379,22 @@ function addEnclosingMacroParams(
 		const name = key.slice(prefix.length);
 		out.set(name, { label: name, kind: KIND.variable });
 	}
+
+	// The body's own definitions so far (`k = ...`, `k := ...`, `k:`, `.var
+	// k`): a never-expanded body defines no symbols, so read them off the
+	// text between the `.macro` and the cursor.
+	const bodyStart = before.lastIndexOf(
+		"\n",
+		before.search(/(?:^|\n)[ \t]*(?:\.export[ \t]+)?\.macro\b[^\n]*$/i),
+	);
+	const body = before.slice(bodyStart < 0 ? 0 : bodyStart);
+	const definitionLine =
+		/(?:^|\n)[ \t]*(?:\.var[ \t]+)?(@?[A-Za-z_]\w*)[ \t]*(?::=|=(?!=)|:(?![:=]))/g;
+	for (const match of body.matchAll(definitionLine)) {
+		const name = match[1]!;
+		if (/^(?:a|x|y)$/i.test(name) || out.has(name)) continue;
+		out.set(name, { label: name, kind: KIND.variable, detail: "body local" });
+	}
 }
 
 /** On an expression-macro line (`F(x) = ...`), the params are in scope. */

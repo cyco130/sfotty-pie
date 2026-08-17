@@ -6063,3 +6063,30 @@ describe("load vs run placement: .emit_load / .emplace_run", () => {
 		expect(src).toContain("mwa");
 	});
 });
+
+describe("never-expanded macro bodies: static checks", () => {
+	test("an unknown mnemonic in an unexpanded body is reported", () => {
+		expect(
+			asm(".macro m\n\tmwa #1, $600\n.endmacro\n.ignore m\n").messages,
+		).toEqual(['Unknown mnemonic "mwa"']);
+		expect(asm(".macro m\n\tLDA #1\n.endmacro\n.ignore m\n").messages).toEqual([
+			'Unknown mnemonic "LDA" - mnemonics are lowercase: `lda`',
+		]);
+	});
+
+	test("a nested macro call's shape is checked without expansion", () => {
+		const src = ".macro two a_, b_\n\t.byte a_, b_\n.endmacro\n";
+		expect(
+			asm(src + ".macro m\n\ttwo\n.endmacro\n.ignore m\n").messages,
+		).toEqual(['Macro "two" is missing the argument "a_"']);
+		expect(
+			asm(src + ".macro m\n\ttwo 1, 2, 3\n.endmacro\n.ignore m\n").messages,
+		).toEqual(['Macro "two" takes 2 argument(s)']);
+		expect(
+			asm(src + ".macro m\n\ttwo 1, c_: 2\n.endmacro\n.ignore m\n").messages,
+		).toEqual(['Macro "two" has no parameter "c_"']);
+		expect(
+			asm(src + ".macro m\n\ttwo 1, b_: 2\n.endmacro\n.ignore m\n").messages,
+		).toEqual([]);
+	});
+});

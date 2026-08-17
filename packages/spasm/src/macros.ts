@@ -16,6 +16,7 @@ import {
 	type Statement,
 	type StatementContent,
 } from "./parser.ts";
+import { OPCODES } from "./opcodes.ts";
 import { exportedNames, type Reference } from "./scopes.ts";
 import { SEP, type Definition } from "./symbols.ts";
 
@@ -687,7 +688,10 @@ export function expandModules(
 			validateBody(
 				scoped.macro,
 				scopeVisible,
-				(name) => lookup(module.id, name, scoped.chain) !== undefined,
+				(call) =>
+					call.memberTokens?.length
+						? lookupPath(module.id, call, scoped.chain)
+						: lookup(module.id, call.mnemonic.text, scoped.chain),
 				report,
 				module.id,
 			);
@@ -742,6 +746,24 @@ function callArgs(
 	file: string,
 	definingId: string,
 ): Operand[] | undefined {
+	const provided = matchArguments(call, macro, report, file);
+	if (!provided) return undefined;
+	return fillDefaults(provided, macro, report, definingId);
+}
+
+/**
+ * Match a call's operands to the macro's parameters (positional prefix, then
+ * `name: value` keywords) - arity, unknown/duplicate keywords, missing
+ * arguments, `.out` shape - reporting and returning undefined on the first
+ * problem. Pure checking: also used on never-expanded bodies, where a nested
+ * call's shape is knowable without expanding.
+ */
+function matchArguments(
+	call: Extract<StatementContent, { type: "instruction" }>,
+	macro: Macro,
+	report: Reporter,
+	file: string,
+): (Operand | undefined)[] | undefined {
 	// Split positional prefix from keyword arguments (`aux1: #4`); a
 	// positional after a keyword is ambiguous and rejected.
 	const provided: (Operand | undefined)[] = macro.params.map(() => undefined);
@@ -828,10 +850,18 @@ function callArgs(
 			return undefined;
 		}
 	}
+	return provided;
+}
 
-	// Fill the gaps from defaults, substituted like body text: free names
-	// stamp to the defining module (hygiene), and a default may reference
-	// *earlier* params (filled left to right).
+/** Fill a matched call's gaps from the defaults, substituted like body text:
+ * free names stamp to the defining module (hygiene), and a default may
+ * reference *earlier* params (filled left to right). */
+function fillDefaults(
+	provided: (Operand | undefined)[],
+	macro: Macro,
+	report: Reporter,
+	definingId: string,
+): Operand[] {
 	const filled: Operand[] = [];
 	const subst = new Map<string, Substitution>();
 	for (let i = 0; i < macro.params.length; i++) {
@@ -1880,7 +1910,9 @@ function definedNames(statements: readonly Statement[]): Set<string> {
 function validateBody(
 	macro: Macro,
 	visible: ReadonlySet<string>,
-	isMacro: (name: string) => boolean,
+	findMacro: (
+		call: Extract<StatementContent, { type: "instruction" }>,
+	) => FoundMacro | undefined,
 	report: Reporter,
 	file: string,
 ): void {
@@ -1974,8 +2006,38 @@ function validateBody(
 					check(content.identifier);
 					check(content.expression);
 					break;
-				case "instruction":
-					if (isMacro(content.mnemonic.text)) break;
+				case "instruction": {
+					// A nested macro call: its shape (arity, keywords, missing
+					// arguments) is knowable without expanding; its arguments
+					// aren't checked (a param used as a defining occurrence
+					// would make the argument a fresh name). Not a macro and
+					// not an instruction: unknown, now rather than at some
+					// future expansion.
+					const nested = findMacro(content);
+					if (nested) {
+						matchArguments(content, nested.macro, report, file);
+						break;
+					}
+					// A namespaced call that resolves nowhere is reported by the
+					// expansion-time walk (it names the binding); leave it.
+					if (content.memberTokens?.length) break;
+					const upper = content.mnemonic.text.toUpperCase();
+					const isInstruction =
+						content.mnemonic.text === content.mnemonic.text.toLowerCase() &&
+						OPCODES[upper] !== undefined;
+					if (!isInstruction) {
+						const caseHint =
+							OPCODES[upper] !== undefined
+								? ` - mnemonics are lowercase: \`${content.mnemonic.text.toLowerCase()}\``
+								: "";
+						report(
+							Codes.UnknownMnemonic,
+							`Unknown mnemonic "${content.mnemonic.text}"${caseHint}`,
+							tokenSpan(content.mnemonic),
+							file,
+						);
+						break;
+					}
 					for (const operand of content.operands) {
 						if (
 							operand.type !== "accumulator-operand" &&
@@ -1985,6 +2047,7 @@ function validateBody(
 						}
 					}
 					break;
+				}
 				case "if-block":
 					for (const arm of content.arms) {
 						if (arm.condition) check(arm.condition);

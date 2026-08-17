@@ -1,6 +1,6 @@
 ; Move a byte from src to dst using A.
 ;
-; All addressing modes supported by lda and sta are supported.
+; - All addressing modes supported by lda and sta are supported.
 ;
 ; Examples:
 ; ```
@@ -15,7 +15,7 @@
 
 ; Move a byte from src to dst using X.
 ;
-; All addressing modes supported by ldx and stx are supported.
+; - All addressing modes supported by ldx and stx are supported.
 ;
 ; Examples:
 ; ```
@@ -101,11 +101,11 @@ xptr_gap(ix, other) = (ptr_of(ix) + .cpu::x - ptr_of(other)) & $FF
 ; - All addressing modes supported by lda and sta are supported.
 ; - For (indirect,x) operands, the pointer will be incremented by 1 at exit.
 ; - If either operand is in (indirect),y mode, y will be incremented by 1 at
-; exit.
+;   exit.
 ; - Results are undefined if src and dst overlap whether as pointers or as
-; addresses. The statically visible hazards (dst = src + 1 with the same
-; shape; (indirect,x) pointers sharing a byte) are errors; the rest are
-; checked at run time under -g.
+;   addresses. The statically visible hazards (dst = src + 1 with the same
+;   shape; (indirect,x) pointers sharing a byte) are errors; the rest are
+;   checked at run time under -g.
 ;
 ; Examples:
 ; ```
@@ -136,12 +136,13 @@ xptr_gap(ix, other) = (ptr_of(ix) + .cpu::x - ptr_of(other)) & $FF
 	; for bad shapes, none for a statically known overlap either.
 	sane = src_is_sane && dst_is_sane
 	overlaps = sane && (clobbers(src, dst) || pointers_collide(src, dst))
+
 	.if sane
 		.assert !clobbers(src, dst), "`mwa`: dst overlaps src (dst = src + 1) - the low byte store clobbers the high byte before it is read", dst
 		.assert !pointers_collide(src, dst), "`mwa`: the (indirect,x) pointers overlap - bumping one rewrites the other", dst
 	.endif
-	.if sane && !overlaps
 
+	.if sane && !overlaps
 		; What the static tests can't decide is checked at run time under -g.
 		.if !.is_immediate_operand(src) && !same_index(src, dst)
 			.dbgassert ea(dst) != ea(src) + 1, "mwa: dst overlaps src at run time - src ", ea(src), " dst ", ea(dst)
@@ -207,8 +208,7 @@ xptr_gap(ix, other) = (ptr_of(ix) + .cpu::x - ptr_of(other)) & $FF
 
 ; Move a word from src to dst using X.
 ;
-; - All addressing modes supported by ldx and stx are supported: src may be
-;   immediate, plain, or ,y-indexed; dst plain or ,y-indexed (zero page).
+; - All addressing modes supported by ldx and stx are supported.
 ; - Results are undefined if src and dst overlap; dst = src + 1 with the same
 ;   shape is an error.
 ;
@@ -233,11 +233,12 @@ xptr_gap(ix, other) = (ptr_of(ix) + .cpu::x - ptr_of(other)) & $FF
 
 	sane = src_is_sane && dst_is_sane
 	overlaps = sane && clobbers(src, dst)
+
 	.if sane
 		.assert !clobbers(src, dst), "`mwx`: dst overlaps src (dst = src + 1) - the low byte store clobbers the high byte before it is read", dst
 	.endif
-	.if sane && !overlaps
 
+	.if sane && !overlaps
 		.if !.is_immediate_operand(src) && !same_index(src, dst)
 			.dbgassert ea(dst) != ea(src) + 1, "mwx: dst overlaps src at run time - src ", ea(src), " dst ", ea(dst)
 		.endif
@@ -268,8 +269,7 @@ xptr_gap(ix, other) = (ptr_of(ix) + .cpu::x - ptr_of(other)) & $FF
 
 ; Move a word from src to dst using Y.
 ;
-; - All addressing modes supported by ldy and sty are supported: src may be
-;   immediate, plain, or ,x-indexed; dst plain or ,x-indexed (zero page).
+; - All addressing modes supported by ldy and sty are supported.
 ; - Results are undefined if src and dst overlap; dst = src + 1 with the same
 ;   shape is an error.
 ;
@@ -294,11 +294,12 @@ xptr_gap(ix, other) = (ptr_of(ix) + .cpu::x - ptr_of(other)) & $FF
 
 	sane = src_is_sane && dst_is_sane
 	overlaps = sane && clobbers(src, dst)
+
 	.if sane
 		.assert !clobbers(src, dst), "`mwy`: dst overlaps src (dst = src + 1) - the low byte store clobbers the high byte before it is read", dst
 	.endif
-	.if sane && !overlaps
 
+	.if sane && !overlaps
 		.if !.is_immediate_operand(src) && !same_index(src, dst)
 			.dbgassert ea(dst) != ea(src) + 1, "mwy: dst overlaps src at run time - src ", ea(src), " dst ", ea(dst)
 		.endif

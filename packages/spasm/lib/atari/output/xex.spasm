@@ -6,7 +6,7 @@
 
 .macro define_segments prefix
 	; Initialized zero-page data
-	.define_segment prefix + "LOADEDZP", addrsize: 1
+	.define_segment prefix + "ZPDATA", addrsize: 1
 
 	; Uninitialized zero-page data
 	.define_segment prefix + "ZEROPAGE", addrsize: 1
@@ -48,7 +48,7 @@
 ; ```
 
 .export xex_segment_map(prefix) = {
-	LOADEDZP: prefix + "LOADEDZP",
+	ZPDATA: prefix + "ZPDATA",
 	ZEROPAGE: prefix + "ZEROPAGE",
 	CODE: prefix + "CODE",
 	AUXCODE: prefix + "AUXCODE",
@@ -62,9 +62,9 @@
 .var runad_written = {}
 
 ; Emit XEX blocks for one segment set (`prefix` +
-; LOADEDZP/ZEROPAGE/CODE/AUXCODE/RODATA/RWCODE/DATA/BSS). The
+; ZPDATA/ZEROPAGE/CODE/AUXCODE/RODATA/RWCODE/DATA/BSS). The
 ; absolute load block (CODE..DATA at `load`), a zero-page load block for
-; LOADEDZP, and a vector block for INITAD/RUNAD when asked - each only if it
+; ZPDATA, and a vector block for INITAD/RUNAD when asked - each only if it
 ; has anything in it; a call that produces no block at all causes a warning.
 ; Call it once per stage; the `$FFFF` header goes only on the first block of
 ; each output.
@@ -77,7 +77,7 @@
 ;   each carry one - each runs right after its block loads.
 ; - `load`: the absolute block's load address (default $2000; an integer or
 ;   an address).
-; - `zp_start`: where the zero-page segments go (default $82): LOADEDZP is
+; - `zp_start`: where the zero-page segments go (default $82): ZPDATA is
 ;   loaded there, ZEROPAGE reserved right after it.
 ; - `prefix`: the segment set (`"INIT_"` for a stage whose segments are
 ;   INIT_CODE, INIT_DATA, ...; the empty prefix is the plain set).
@@ -119,7 +119,7 @@
 	; is what makes the sizes known. An empty emit contributes no bytes.
 	has_absolute = end > load_addr
 	has_content = end > body
-	zp_size = .sizeof(.segment(prefix + "LOADEDZP")::run)
+	zp_size = .sizeof(.segment(prefix + "ZPDATA")::run)
 	has_zp = zp_size > 0
 	zp_end := .integer(zp_start) + zp_size - 1
 	has_vectors = start != .null || init != .null
@@ -161,7 +161,7 @@
 		; the OS (and vice versa).
 		.assert * <= $BC20, "output_xex: the program overflows into GR.0's screen memory (past $BC1F)"
 
-		; The zero-page block: LOADEDZP loaded at `zp_start`, ZEROPAGE
+		; The zero-page block: ZPDATA loaded at `zp_start`, ZEROPAGE
 		; reserved right after it.
 		.if has_zp
 			.addr zp_addr
@@ -169,7 +169,7 @@
 		.endif
 
 	.org zp_addr
-		.emit prefix + "LOADEDZP"
+		.emit prefix + "ZPDATA"
 		.emplace prefix + "ZEROPAGE"
 
 		; The vector block.

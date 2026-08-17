@@ -70,17 +70,20 @@
 ; each output.
 ;
 ; Parameters:
-; - `run`: `RUNAD` target (at most one call per output may set it), or `.null`.
+; - `start`: the program's entry point - `RUNAD` (at most one call per
+;   output may set it), or `.null`. First positional, like every output
+;   macro's.
 ; - `init`: `INITAD` target for this block, or `.null`. Several blocks may
 ;   each carry one - each runs right after its block loads.
-; - `load`: the absolute block's load address (default $2000).
+; - `load`: the absolute block's load address (default $2000; an integer or
+;   an address).
 ; - `zp_start`: where the zero-page segments go (default $82): LOADEDZP is
 ;   loaded there, ZEROPAGE reserved right after it.
 ; - `prefix`: the segment set (`"INIT_"` for a stage whose segments are
 ;   INIT_CODE, INIT_DATA, ...; the empty prefix is the plain set).
 ; - `output`: the output segment (default "OUTPUT"), for multi-output builds.
 ;
-; If no call ever sets `run` for an output, the first block gets a leading
+; If no call ever sets `start` for an output, the first block gets a leading
 ; `rts`: SpartaDOS X calls the first block's start of a file without `RUNAD`.
 ; Pass `no_rts: 1` to suppress it.
 ;
@@ -88,18 +91,18 @@
 ; ```
 ; init = .import "./init.spasm", segment_map: xex_segment_map("INIT_")
 ; output_xex init: init::start, prefix: "INIT_"
-; output_xex run: start
+; output_xex start
 ; ```
 
-.export .macro output_xex run = .null, init = .null, load = $2000, \
+.export .macro output_xex start = .null, init = .null, load = $2000, \
 		zp_start = $82, prefix = "", output = "OUTPUT", no_rts = 0
 	; The first block of an output carries the `$FFFF` header - and the
 	; `rts` when no RUNAD is ever given.
 	first_block = !.contains(header_written, output)
 
-	.if run != .null
+	.if start != .null
 		.if .contains(runad_written, output)
-			.error "XEX run address can only be specified once", run
+			.error "XEX run address can only be specified once", start
 		.else
 			.set runad_written = runad_written + { output }
 		.endif
@@ -107,15 +110,19 @@
 
 	define_segments prefix
 
+	; Integers and addresses both work for the placement parameters.
+	load_addr := .integer(load)
+	zp_addr := .integer(zp_start)
+
 	; Which blocks this call has. Sizes are last pass's (unresolved on the
 	; first, so no header yet); the emits themselves are unconditional, which
 	; is what makes the sizes known. An empty emit contributes no bytes.
-	has_absolute = end > load
+	has_absolute = end > load_addr
 	has_content = end > body
 	zp_size = .sizeof(.segment(prefix + "LOADEDZP")::run)
 	has_zp = zp_size > 0
 	zp_end := .integer(zp_start) + zp_size - 1
-	has_vectors = run != .null || init != .null
+	has_vectors = start != .null || init != .null
 
 	.if !has_content && !has_zp && !has_vectors
 		.warning "output_xex: nothing to emit - no code, data, loaded zero page, or vectors for prefix \"" + prefix + "\""
@@ -131,11 +138,11 @@
 
 		; The absolute block: CODE..DATA at `load`, BSS reserved after.
 		.if has_absolute
-			.addr load
+			.addr load_addr
 			.addr end - 1
 		.endif
 
-	.org load
+	.org load_addr
 		.if !no_rts && first_block && !.contains(.final(runad_written), output)
 			; No RUNAD ever: SpartaDOS X calls the first block, so it returns.
 			rts
@@ -153,34 +160,34 @@
 		; The zero-page block: LOADEDZP loaded at `zp_start`, ZEROPAGE
 		; reserved right after it.
 		.if has_zp
-			.addr zp_start
+			.addr zp_addr
 			.addr zp_end
 		.endif
 
-	.org zp_start
+	.org zp_addr
 		.emit prefix + "LOADEDZP"
 		.emplace prefix + "ZEROPAGE"
 
 		; The vector block.
-		output_xex_vectors run: run, init: init
+		output_xex_vectors start, init
 
 	.segment .pop()
 .endmacro
 
 ; Emit a XEX vector block with `RUNAD` ($02E0) and/or `INITAD` ($02E2) set to
-; `run` and `init` respectively.
+; `start` and `init` respectively.
 ;
 ; - Nothing is emitted when both are `.null`.
 ; - A single block that runs from `RUNAD` to `INITAD`+1 is emitted if both are
 ;   set.
 
-.export .macro output_xex_vectors run = .null, init = .null
-	.if run != .null || init != .null
-		.addr run != .null ? RUNAD : INITAD
+.export .macro output_xex_vectors start = .null, init = .null
+	.if start != .null || init != .null
+		.addr start != .null ? RUNAD : INITAD
 		.addr init != .null ? INITAD + 1 : RUNAD + 1
 
-		.if run != .null
-			.addr run
+		.if start != .null
+			.addr start
 		.endif
 
 		.if init != .null

@@ -605,7 +605,7 @@ entry = .import "game.spasm"
 output_xex start: entry::start, load: entry::load
 ```
 
-The entry's **exports are the output macro's arguments**: `.export start:` names the entry point, `.export init:` an INITAD routine, `.export load := $3000` moves the program - any parameter of the format's macro (hover the macro for the list). An export that matches no parameter is an error at the export (a wrapped entry's exports have no other consumer, so a stray one is a typo like `.export strat:`); write the output call yourself to export other things. Nothing exported at all is fine (a run-less xex, a raw image at 0).
+The entry's **exports are the output macro's arguments**: `.export start:` names the entry point, `.export init:` an INITAD routine, `.export load := $3000` moves the program - any parameter of the format's macro (hover the macro for the list). An export that matches no parameter is an error at the export (a wrapped entry's exports have no other consumer, so a stray one is a typo like `.export strat:`); write the output call yourself to export other things. Nothing exported at all is fine (a run-less xex, a raw image at `$200`).
 
 The format is the output file's extension when the target knows it (`-o game.xex`), else the target's default (`xex` for atari, `bin` for generic); `--format bin` picks one explicitly, and is an error when the entry lays itself out (it would have no effect). The CLI also infers the target from an extension that belongs to exactly one target: `-o game.xex` is `-t atari`. A program that lays itself out - calls `output_xex` or `.emit`s directly - is never wrapped; the single-segment case needs nothing either, since the bare default segment _is_ `OUTPUT`.
 

@@ -413,23 +413,26 @@ async function assembleProject(
 		}
 	}
 	const passed: string[] = [];
+	const exportSpans = new Map<string, readonly [number, number]>();
 	for (const site of exportSites(entry)) {
 		if (params && !site.macro && params.includes(site.name)) {
 			if (!passed.includes(site.name)) passed.push(site.name);
+			if (!exportSpans.has(site.name)) exportSpans.set(site.name, site.span);
 		} else if (params && !options?.lenientDefaultOutput) {
 			reportUnmappedExport(loadDiagnostics, entryId, site, macro, params);
 		}
 	}
 	const wrapperId = wrapperIdFor(entryId);
-	const source = wrapperSource(entryId, spec, macro, passed);
+	const { source, argumentSpans } = wrapperSource(entryId, spec, macro, passed);
 	const wrapped = await loadModules(
 		wrapperId,
 		wrappingHost(host, wrapperId, source, entryId),
 		loadDiagnostics,
 	);
-	const result = assembleModules(wrapped, wrapperId, loadDiagnostics, options);
-	reattributeWrapper(result.diagnostics, wrapperId, entryId, macro);
-	return result;
+	return assembleModules(wrapped, wrapperId, loadDiagnostics, {
+		...options,
+		wrapper: { id: wrapperId, entryId, macro, argumentSpans, exportSpans },
+	});
 }
 
 /**
@@ -1018,6 +1021,9 @@ function assembleModules(
 	}
 
 	const all = [...priorDiagnostics, ...diagnostics];
+	// The default output's wrapper is no file: its diagnostics move to the
+	// entry before rendering.
+	if (options?.wrapper) reattributeWrapper(all, options.wrapper);
 	for (const message of all) {
 		message.file = toPath(message.file);
 		for (const note of message.notes ?? []) note.file = toPath(note.file);

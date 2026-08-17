@@ -4,9 +4,9 @@
 
 .macro define_segments
 	.define_segment "ZEROPAGE", addrsize: 1
-	.define_segment "CODE"
-	.define_segment "AUXCODE"
-	.define_segment "RODATA"
+	.define_segment "CODE", writable: 0
+	.define_segment "AUXCODE", writable: 0
+	.define_segment "RODATA", writable: 0
 	.define_segment "RWCODE"
 	.define_segment "DATA"
 	.define_segment "BSS"
@@ -15,15 +15,17 @@
 ; Emit the standard segment set (CODE/AUXCODE/RODATA/RWCODE/DATA, then BSS
 ; reserved after them, ZEROPAGE reserved at `zp_start`) as a headerless
 ; image whose first byte is at `load`. The default output of the generic
-; target; also `.bin` on any target.
+; target; also `.bin` on any target. CODE, AUXCODE, and RODATA are declared
+; read-only (`writable: 0`) - a raw image may well be ROM - so code that
+; modifies itself belongs in RWCODE, and macros can tell.
 ;
 ; Parameters:
 ; - `start`: the program's entry point, or `.null`. A raw image has nowhere
 ;   to record it; it is accepted for the output-macro convention (first
 ;   positional, `start`) and checked to lie inside the image.
-; - `load`: the address of the image's first byte (default 0; an integer or
-;   an address).
-; - `zp_start`: where ZEROPAGE is reserved (default $80).
+; - `load`: the address of the image's first byte (default $200 - clear of
+;   zero page and the stack; an integer or an address).
+; - `zp_start`: where ZEROPAGE is reserved (default 0).
 ; - `output`: the output segment (default "OUTPUT").
 ;
 ; Example:
@@ -32,7 +34,7 @@
 ; output_bin start, load: $C000
 ; ```
 
-.export .macro output_bin start = .null, load = 0, zp_start = $80, output = "OUTPUT"
+.export .macro output_bin start = .null, load = $200, zp_start = 0, output = "OUTPUT"
 	define_segments
 
 	load_addr := .integer(load)
@@ -51,7 +53,7 @@
 		.emplace "BSS"
 
 		.if start != .null
-			.assert .integer(start) >= .integer(load_addr) && .integer(start) < .integer(end), "output_bin: start is outside the image", start
+			.assert start >= load_addr && start < end, "output_bin: start is outside the image", start
 		.endif
 
 	.org zp_addr

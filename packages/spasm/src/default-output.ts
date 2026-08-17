@@ -188,18 +188,23 @@ export function wrapperIdFor(entryId: string): string {
 	return entryId + "\0default-output";
 }
 
+/** The wrapper text, and where each argument sits in it (so a diagnostic
+ * anchored at `entry::name` can move to the entry's export of `name`). */
 export function wrapperSource(
 	entryId: string,
 	spec: string,
 	macro: string,
 	exports: readonly string[],
-): string {
-	const args = exports.map((name) => `${name}: entry::${name}`).join(", ");
-	return (
-		`entry = .import ${quote(entryId)}\n` +
-		`.import ${quote(spec)}\n` +
-		`${macro}${args ? " " + args : ""}\n`
-	);
+): { source: string; argumentSpans: Map<string, readonly [number, number]> } {
+	let source = `entry = .import ${quote(entryId)}\n.import ${quote(spec)}\n${macro}`;
+	const argumentSpans = new Map<string, readonly [number, number]>();
+	exports.forEach((name, i) => {
+		source += i === 0 ? " " : ", ";
+		const start = source.length;
+		source += `${name}: entry::${name}`;
+		argumentSpans.set(name, [start, source.length]);
+	});
+	return { source: source + "\n", argumentSpans };
 }
 
 function quote(text: string): string {
@@ -235,31 +240,50 @@ export function wrappingHost(
 	};
 }
 
+/** What the assembler needs to know about a wrapper it made. */
+export interface WrapperInfo {
+	id: string;
+	entryId: string;
+	macro: string;
+	/** Argument name -> its span in the wrapper source. */
+	argumentSpans: ReadonlyMap<string, readonly [number, number]>;
+	/** Export name -> the span of the entry's export of it. */
+	exportSpans: ReadonlyMap<string, readonly [number, number]>;
+}
+
 /**
- * Re-attribute diagnostics raised inside the wrapper to the entry (its
- * first character), prefixed with where they came from - the wrapper is
- * no file anyone can open.
+ * Re-attribute diagnostics raised inside the wrapper to the entry - the
+ * wrapper is no file anyone can open. One anchored at an argument
+ * (`entry::start`) moves to the entry's export of that name; anything else
+ * to the entry's first character, prefixed with where it came from.
  */
 export function reattributeWrapper(
 	diagnostics: Message[],
-	wrapperId: string,
-	entryId: string,
-	macro: string,
+	wrapper: WrapperInfo,
 ): void {
-	for (const d of diagnostics) {
-		if (d.file === wrapperId) {
-			d.file = entryId;
-			d.start = 0;
-			d.end = 0;
-			d.message = `In the default output (\`${macro}\`): ${d.message}`;
-		}
-		for (const note of d.notes ?? []) {
-			if (note.file === wrapperId) {
-				note.file = entryId;
-				note.start = 0;
-				note.end = 0;
+	const relocate = (span: {
+		start: number;
+		end: number;
+		file?: string;
+	}): boolean => {
+		if (span.file !== wrapper.id) return false;
+		span.file = wrapper.entryId;
+		for (const [name, [start, end]] of wrapper.argumentSpans) {
+			const target = wrapper.exportSpans.get(name);
+			if (target && span.start >= start && span.end <= end) {
+				[span.start, span.end] = target;
+				return true;
 			}
 		}
+		span.start = 0;
+		span.end = 0;
+		return false;
+	};
+	for (const d of diagnostics) {
+		if (d.file === wrapper.id && !relocate(d)) {
+			d.message = `In the default output (\`${wrapper.macro}\`): ${d.message}`;
+		}
+		for (const note of d.notes ?? []) relocate(note);
 	}
 }
 

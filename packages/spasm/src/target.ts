@@ -77,6 +77,9 @@ export interface AssembleOptions {
 	 * on its own has routine exports, not output knobs).
 	 */
 	lenientDefaultOutput?: boolean;
+	/** Internal: the default output's wrapper module, set by the assembler
+	 * for itself when it wraps an entry. */
+	wrapper?: import("./default-output.ts").WrapperInfo;
 }
 
 /** The extension-to-target inference the CLI uses when no target is given:

@@ -628,6 +628,7 @@ A dictionary is an ordinary value. It can be aliased (`Alias = JoystickBits`), p
 - **A duplicate key is an error**, and `::` on something that isn't a dictionary says so.
 - **Keys are ordinary identifiers**, which means the reserved register names `a`, `x`, `y` cannot be keys (write `A4`, not `A`).
 - **A dictionary is not an address** - `:=` rejects it - **and not data**: `.byte N` is an error, `.byte N::V` is what you meant.
+- **Lists as sets**: `.contains(list, value)` tests membership by `=`'s rules; with a settable symbol, `.if !.contains(seen, name)` / `.set seen = seen + { name }` is the "do this once per name" idiom.
 - **`+` merges dictionaries**: `defaults + overrides` is a new dictionary with both key sets, the right side winning on a shared key (JS spread), the left side's key order first. `{}` merges as the empty dictionary. Mixing a dictionary with a list or scalar is an error, like any cross-kind `+`.
 - **A dictionary cannot contain itself.** `N = { A1: N }` is rejected; a path like `N::foo` is exactly how you reach a sibling.
 - `.export Name = { ... }` exports the dictionary, entries included, and a path chains straight through a namespaced import: `lib::Config::HEIGHT`.

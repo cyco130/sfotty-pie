@@ -101,6 +101,7 @@ export const DOT_KEYWORDS = [
 	"length",
 	"encode",
 	"has_key",
+	"contains",
 	"slice",
 	"range",
 	"entries",

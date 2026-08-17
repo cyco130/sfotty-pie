@@ -6149,3 +6149,22 @@ describe("dictionary merge with +", () => {
 		]);
 	});
 });
+
+describe(".contains", () => {
+	test("membership by = semantics; the list-as-set idiom with .var", () => {
+		const { bytes, messages } = asm(
+			'.assert .contains({ 1, "a", .address($600) }, "a")\n' +
+				".assert .contains({ 1, 2 }, 2) && !.contains({ 1, 2 }, 3)\n" +
+				".assert .contains({ .address($600, size: 4) }, .address($600))\n" +
+				'.assert !.contains({}, 1) && !.contains({ 1 }, "1")\n' +
+				".var seen = {}\n" +
+				".macro once name\n\t.if !.contains(seen, name)\n\t\t.byte 1\n\t\t.set seen = seen + { name }\n\t.endif\n.endmacro\n" +
+				'once "a"\nonce "b"\nonce "a"\n',
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([1, 1]);
+		expect(asm(".byte .contains(5, 1)\n").messages).toEqual([
+			"`.contains` takes a list, not an integer",
+		]);
+	});
+});

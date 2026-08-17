@@ -1270,6 +1270,39 @@ function evaluateBuiltin(
 	// access: `.has_key(d, k) ? d[k] : .null` is the optional-access idiom
 	// (the lazy ternary never evaluates the missing branch). A present but
 	// still-unresolved entry answers 1 - the key exists, its value defers.
+	// `.contains(list, value)`: membership by `=` semantics (structural
+	// equality, cross-kind unequal, addresses by place) - the list-as-set
+	// idiom (`.if !.contains(seen, name)` / `.set seen = seen + { name }`).
+	if (name === "contains") {
+		if (expr.args.length !== 2) {
+			env.report(
+				Codes.BuiltinArity,
+				`\`.contains\` takes 2 arguments, got ${expr.args.length}`,
+				span,
+				origin,
+			);
+			return undefined;
+		}
+		const list = evaluate(expr.args[0]!, env);
+		const needle = evaluate(expr.args[1]!, env);
+		if (list === undefined || needle === undefined) return undefined;
+		const entries = listEntries(list);
+		if (entries === undefined) {
+			env.report(
+				Codes.NotAList,
+				`\`.contains\` takes a list, not ${aKind(list)}`,
+				getExpressionLocation(expr.args[0]!),
+				origin,
+			);
+			return undefined;
+		}
+		for (const entry of entries) {
+			if (entry === undefined) return undefined; // settles later
+			if (valuesEqual(entry, needle)) return 1n;
+		}
+		return 0n;
+	}
+
 	if (name === "has_key") {
 		if (expr.args.length !== 2) {
 			env.report(
@@ -1753,6 +1786,15 @@ function calleeName(callee: Expression): string {
 		if (path) return `"${path.display}"`;
 	}
 	return "The expression";
+}
+
+/** The `=` operator's notion of equality: structural, cross-kind unequal,
+ * addresses by (space, base). */
+function valuesEqual(a: Value, b: Value): boolean {
+	if (isAddressValue(a) && isAddressValue(b)) {
+		return a.base === b.base && sameSpace(a, b);
+	}
+	return isEqual(a, b);
 }
 
 function isDict(value: Value | undefined): value is DictValue {

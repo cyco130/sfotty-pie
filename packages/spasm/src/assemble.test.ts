@@ -5996,7 +5996,28 @@ describe("module instancing: .import ..., segment_map:", () => {
 		]);
 	});
 
-	test("the map must be a literal dictionary of string literals; unknown attributes error", async () => {
+	test("the map is evaluated at load: literals and expression macros of earlier imports", async () => {
+		const host = memHost({
+			main:
+				'.import "fmt"\nns = .import "fmt"\n' +
+				'local(p) = { DATA: p + "DATA" }\n' +
+				'ia = .import "lib", segment_map: segs("A_")\n' +
+				'ib = .import "lib", segment_map: ns::segs("B_") + { DATA: "BD" }\n' +
+				'ic = .import "lib", segment_map: segs() + local("C_")\n' +
+				"\t.byte ia::v, ib::v, ic::v\n" +
+				'.emit "A_CODE"\n.emit "A_DATA"\n.emit "B_CODE"\n.emit "BD"\n' +
+				'.emit "CODE"\n.emit "C_DATA"\n',
+			fmt:
+				".library\nhelper(p, n) = p + n\n" +
+				'.export segs(prefix = "") = { CODE: helper(prefix, "CODE"), DATA: helper(prefix, "DATA") }\n',
+			lib: '.code\n.export v = 1\n.byte 2\n.segment "DATA"\n.byte 3\n',
+		});
+		const r = await assemble("main", host);
+		expect(errors(r)).toEqual([]);
+		expect([...r.output]).toEqual([1, 1, 1, 2, 3, 2, 3, 2, 3]);
+	});
+
+	test("the map must be static: a symbol is not, and the reason is named", async () => {
 		const bad = await assemble(
 			"main",
 			memHost({
@@ -6005,8 +6026,27 @@ describe("module instancing: .import ..., segment_map:", () => {
 			}),
 		);
 		expect(errors(bad)).toEqual([
-			"An import's `segment_map:` is module identity, decided at load - it must be a literal dictionary of string literals",
+			'An import\'s `segment_map:` is module identity, decided at load - it must be a dictionary of strings built from literals and expression macros of earlier imports ("K" is not a parameter or literal)',
 		]);
+		// A name nothing defines is an undefined symbol, like anywhere else
+		// (nothing else evaluates the expression); a defined non-macro one
+		// gets the load-time reason.
+		const src = 'lib = .import "lib", segment_map: nope("X")\n';
+		const missing = await assemble("main", memHost({ main: src, lib: "" }));
+		const d = missing.diagnostics[0]!;
+		expect(d.code).toBe(Codes.UndefinedSymbol);
+		expect(d.message).toBe('Undefined symbol "nope"');
+		expect(src.slice(d.start, d.end)).toBe("nope");
+		const plain = await assemble(
+			"main",
+			memHost({
+				main: 'f = 1\nlib = .import "lib", segment_map: f("X")\n',
+				lib: "",
+			}),
+		);
+		expect(errors(plain)[0]).toContain(
+			'("f" is not an expression macro of this module or an earlier import)',
+		);
 		const unknown = await assemble(
 			"main",
 			memHost({ main: 'lib = .import "lib", foo: 1\n', lib: "" }),

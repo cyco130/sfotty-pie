@@ -1,0 +1,191 @@
+; Atari XEX (DOS binary load) output format macros
+
+.library
+
+.import "atari/os"
+
+.macro define_segments prefix
+	; Initialized zero-page data
+	.define_segment prefix + "LOADEDZP", addrsize: 1
+
+	; Uninitialized zero-page data
+	.define_segment prefix + "ZEROPAGE", addrsize: 1
+
+	; Code
+	.define_segment prefix + "CODE"
+
+	; Auxiliary code segment, useful for macros that need to emit code outside
+	; of the current instruction stream for use-site specific trampolines and
+	; the like.
+	.define_segment prefix + "AUXCODE"
+
+	; Read-only data
+	.define_segment prefix + "RODATA"
+
+	; Read-write code, useful for self-modifying code.
+	.define_segment prefix + "RWCODE"
+
+	; Read-write data
+	.define_segment prefix + "DATA"
+
+	; Uninitialized data
+	.define_segment prefix + "BSS"
+.endmacro
+
+; Build a prefixed segment map to be used as the `segment_map` argument
+; of `.import` when creating multi-stage XEX outputs. The `prefix` is prepended
+; to each segment name so `xex_segment_map("INIT_")` produces a map that maps
+; CODE to INIT_CODE, DATA to INIT_DATA, etc.
+;
+; Example:
+; ```
+; .import "atari/output/xex"
+;
+; init = .import "./init.spasm", segment_map: xex_segment_map("INIT_")
+; main = .import "./main.spasm"
+;
+; output_xex init: init::start, prefix: "INIT_"
+; ```
+
+.export xex_segment_map(prefix) = {
+	LOADEDZP: prefix + "LOADEDZP",
+	ZEROPAGE: prefix + "ZEROPAGE",
+	CODE: prefix + "CODE",
+	AUXCODE: prefix + "AUXCODE",
+	RODATA: prefix + "RODATA",
+	RWCODE: prefix + "RWCODE",
+	DATA: prefix + "DATA",
+	BSS: prefix + "BSS"
+}
+
+.var header_written = {}
+.var runad_written = {}
+
+; Emit XEX blocks for one segment set (`prefix` +
+; LOADEDZP/ZEROPAGE/CODE/AUXCODE/RODATA/RWCODE/DATA/BSS). The
+; absolute load block (CODE..DATA at `load`), a zero-page load block for
+; LOADEDZP, and a vector block for INITAD/RUNAD when asked - each only if it
+; has anything in it; a call that produces no block at all causes a warning.
+; Call it once per stage; the `$FFFF` header goes only on the first block of
+; each output.
+;
+; Parameters:
+; - `run`: `RUNAD` target (at most one call per output may set it), or `.null`.
+; - `init`: `INITAD` target for this block, or `.null`. Several blocks may
+;   each carry one - each runs right after its block loads.
+; - `load`: the absolute block's load address (default $2000).
+; - `zp_start`: where the zero-page segments go (default $82): LOADEDZP is
+;   loaded there, ZEROPAGE reserved right after it.
+; - `prefix`: the segment set (`"INIT_"` for a stage whose segments are
+;   INIT_CODE, INIT_DATA, ...; the empty prefix is the plain set).
+; - `output`: the output segment (default "OUTPUT"), for multi-output builds.
+;
+; If no call ever sets `run` for an output, the first block gets a leading
+; `rts`: SpartaDOS X calls the first block's start of a file without `RUNAD`.
+; Pass `no_rts: 1` to suppress it.
+;
+; Example:
+; ```
+; init = .import "./init.spasm", segment_map: xex_segment_map("INIT_")
+; output_xex init: init::start, prefix: "INIT_"
+; output_xex run: start
+; ```
+
+.export .macro output_xex run = .null, init = .null, load = $2000, \
+		zp_start = $82, prefix = "", output = "OUTPUT", no_rts = 0
+	; The first block of an output carries the `$FFFF` header - and the
+	; `rts` when no RUNAD is ever given.
+	first_block = !.contains(header_written, output)
+
+	.if run != .null
+		.if .contains(runad_written, output)
+			.error "XEX run address can only be specified once", run
+		.else
+			.set runad_written = runad_written + { output }
+		.endif
+	.endif
+
+	define_segments prefix
+
+	; Which blocks this call has. Sizes are last pass's (unresolved on the
+	; first, so no header yet); the emits themselves are unconditional, which
+	; is what makes the sizes known. An empty emit contributes no bytes.
+	has_absolute = end > load
+	has_content = end > body
+	zp_size = .sizeof(.segment(prefix + "LOADEDZP")::run)
+	has_zp = zp_size > 0
+	zp_end := .integer(zp_start) + zp_size - 1
+	has_vectors = run != .null || init != .null
+
+	.if !has_content && !has_zp && !has_vectors
+		.warning "output_xex: nothing to emit - no code, data, loaded zero page, or vectors for prefix \"" + prefix + "\""
+	.endif
+
+	.push .segment()
+	.segment output
+
+		.if first_block
+			.word $FFFF
+			.set header_written = header_written + { output }
+		.endif
+
+		; The absolute block: CODE..DATA at `load`, BSS reserved after.
+		.if has_absolute
+			.addr load
+			.addr end - 1
+		.endif
+
+	.org load
+		.if !no_rts && first_block && !.contains(.final(runad_written), output)
+			; No RUNAD ever: SpartaDOS X calls the first block, so it returns.
+			rts
+		.endif
+	body:
+
+		.emit prefix + "CODE"
+		.emit prefix + "AUXCODE"
+		.emit prefix + "RODATA"
+		.emit prefix + "RWCODE"
+		.emit prefix + "DATA"
+	end:
+		.emplace prefix + "BSS"
+
+		; The zero-page block: LOADEDZP loaded at `zp_start`, ZEROPAGE
+		; reserved right after it.
+		.if has_zp
+			.addr zp_start
+			.addr zp_end
+		.endif
+
+	.org zp_start
+		.emit prefix + "LOADEDZP"
+		.emplace prefix + "ZEROPAGE"
+
+		; The vector block.
+		output_xex_vectors run: run, init: init
+
+	.segment .pop()
+.endmacro
+
+; Emit a XEX vector block with `RUNAD` ($02E0) and/or `INITAD` ($02E2) set to
+; `run` and `init` respectively.
+;
+; - Nothing is emitted when both are `.null`.
+; - A single block that runs from `RUNAD` to `INITAD`+1 is emitted if both are
+;   set.
+
+.export .macro output_xex_vectors run = .null, init = .null
+	.if run != .null || init != .null
+		.addr run != .null ? RUNAD : INITAD
+		.addr init != .null ? INITAD + 1 : RUNAD + 1
+
+		.if run != .null
+			.addr run
+		.endif
+
+		.if init != .null
+			.addr init
+		.endif
+	.endif
+.endmacro
+

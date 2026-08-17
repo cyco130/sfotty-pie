@@ -1,0 +1,5 @@
+{
+	// Editor context for the Atari standard library: these modules import
+	// each other by bare name (`atari/os`), which only the atari target sees.
+	"target": "atari",
+}

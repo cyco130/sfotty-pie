@@ -1,0 +1,8 @@
+; Atari OS equates
+
+.library
+
+.export SAVMSC  := $58, size: 2 ; Screen output address (value of memory scan counter)
+
+.export RUNAD  := $02E0, size: 2 ; DOS executable run address
+.export INITAD := $02E2, size: 2 ; DOS executable initialization address

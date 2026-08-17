@@ -42,7 +42,12 @@ export const TARGETS: Record<TargetName, ResolvedTarget> = {
 		cpu: "nmos",
 		encoding: "atari",
 		libraries: ["atari", "spasm"],
-		formats: { xex: "atari/output/xex", bin: "spasm/output/bin" },
+		formats: {
+			xex: "atari/output/xex",
+			car: "atari/output/car",
+			rom: "atari/output/rom",
+			bin: "spasm/output/bin",
+		},
 		defaultFormat: "xex",
 	},
 	// The Sfotty Pie CLI's hypothetical machine (`@sfotty-pie/cli`): flat

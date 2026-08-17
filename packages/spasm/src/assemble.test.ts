@@ -3998,6 +3998,74 @@ describe("concatenation", () => {
 	});
 });
 
+describe(".fill", () => {
+	test("writes the byte value; the count and value evaluate at the spot", () => {
+		const r = asm(
+			".byte 1\n.fill 3, $ff\n.fill 4 - *, -1\n.fill 2, .integer(*) + $10\n.byte 2\n",
+		);
+		expect(r.messages).toEqual([]);
+		expect(r.bytes).toEqual([1, 0xff, 0xff, 0xff, 0x14, 0x14, 2]);
+		expect(asm(".fill 1, 256\n").messages).toEqual([
+			"`.fill` takes a byte value (-128..255)",
+		]);
+		expect(asm('.fill 1, "x"\n').messages).toEqual([
+			"`.fill` takes a byte value (-128..255)",
+		]);
+		expect(asm(".byte 1, 2\n.fill 1 - *, 0\n").messages).toEqual([
+			"`.fill` count is negative - content overflows the fill boundary",
+		]);
+	});
+
+	test("is data: not allowed in an emplaced segment, unlike .res", () => {
+		expect(
+			asm('.emplace "BSS"\n.segment "BSS"\n.res 2\n.fill 2, $ff\n').messages,
+		).toEqual([
+			'Emplaced segment "BSS" contains `.fill` - only `.res` is allowed (its bytes reach no file)',
+		]);
+	});
+});
+
+describe(".sum, .crc32, and .segment(name)::bytes", () => {
+	test(".sum adds integers; .crc32 is IEEE CRC-32 of bytes or a string", () => {
+		const r = asm(
+			's = .sum({ 1, 2, 300 })\nc = .crc32({ 1, 2, 3 })\nt = .crc32("123456789")\n' +
+				".byte s & $ff, s >> 8, c & $ff, (c >> 8) & $ff, (c >> 16) & $ff, c >> 24, t & $ff, t >> 24\n",
+		);
+		expect(r.messages).toEqual([]);
+		// crc32([1,2,3]) = $55BC801D, crc32("123456789") = $CBF43926
+		expect(r.bytes).toEqual([
+			303 & 0xff,
+			1,
+			0x1d,
+			0x80,
+			0xbc,
+			0x55,
+			0x26,
+			0xcb,
+		]);
+		expect(asm('.byte .sum({ 1, "x" })\n').messages).toEqual([
+			"`.sum` takes a list of integers - an entry is a string",
+		]);
+		expect(asm(".byte .crc32({ 256 })\n").messages).toEqual([
+			"`.crc32` takes a list of bytes ($00-$FF) - an entry is $100",
+		]);
+		expect(asm(".byte .crc32(5)\n").messages).toEqual([
+			"`.crc32` takes a list of integers or a string, not an integer",
+		]);
+	});
+
+	test("::bytes is a segment's rendered bytes, one pass late; .null when it has none", () => {
+		const r = asm(
+			'.segment "ROM"\n.byte 1, 2, 3\n.res 2\n.segment "OUTPUT"\n' +
+				'.byte .sum(.segment("ROM")::bytes), .length(.segment("ROM")::bytes)\n' +
+				'.byte .is_null(.segment("NOWHERE")::bytes)\n' +
+				'.emit "ROM"\n.emplace "NOWHERE"\n.segment "NOWHERE"\n.res 4\n',
+		);
+		expect(r.messages).toEqual([]);
+		expect(r.bytes).toEqual([6, 5, 1, 1, 2, 3, 0, 0]);
+	});
+});
+
 describe(".range and .entries", () => {
 	test(".range is inclusive; start > end is empty", () => {
 		const { bytes, messages } = asm(
@@ -5093,6 +5161,7 @@ describe(".segment(name)", () => {
 			"addrsize",
 			"load",
 			"run",
+			"bytes",
 		]);
 	});
 

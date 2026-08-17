@@ -75,3 +75,191 @@
 	.endif
 .endmacro
 
+
+; Block copies and clears of a size known at assembly, from and to plain
+; addresses - what a format's init routine does with the segments an output
+; stored in ROM (`.segment("DATA")::load` -> `::run`, `.sizeof(...)`), or
+; zeroes on start. Three shapes, chosen by `unroll` and where the code runs:
+;
+; - `unroll: 1`: loops over X with every full page's load/store pair unrolled
+;   inside (up to 20 pages per loop - a `bne` back to the top spans no more),
+;   the partial last page on its own. Fastest; 6 bytes per page.
+; - `unroll: 0` (default), one page or less: one indexed loop.
+; - `unroll: 0`, more than a page: a page loop that advances the operands -
+;   through zero-page pointers the caller lends as `ptr:` (`copy_block`
+;   needs 4 bytes, two pointers; `zero_block` 2), else by self-modifying the
+;   absolute addresses when the code's own segment is writable
+;   (`.attributes(*)::writable`). Code in ROM without `ptr:` is an error -
+;   say `unroll: 1` or lend the pointers.
+;
+; Registers: A, X, and (pointer shape) Y are clobbered; nothing else. Both
+; re-initialize whatever they modify, so a routine that runs them again on
+; a warm start (an Atari cartridge's init does) is fine.
+
+.macro block_ptr ptr, address
+	lda #<address
+	sta ptr
+	lda #>address
+	sta ptr + 1
+.endmacro
+
+; Copy `size` bytes from `src` to `dst`.
+.export .macro copy_block src, dst, size, unroll = 0, ptr = .null
+	pages = size / 256
+	rest = size % 256
+	; Addresses either way (a literal `$2000` or a label both work).
+	src_a := .integer(src)
+	dst_a := .integer(dst)
+	.if size > 0
+		.if unroll
+			.if pages > 0
+				ldx #0
+				.for chunk : .range(0, (pages - 1) / 20)
+					first = chunk * 20
+					last = first + 20 > pages ? pages : first + 20
+				:	.for page : .range(first + 1, last) ; `.range` is inclusive
+						lda src_a + (page - 1) * 256,x
+						sta dst_a + (page - 1) * 256,x
+					.endfor
+					inx
+					bne :-
+				.endfor
+			.endif
+			.if rest > 0
+				ldx #0
+			:	lda src_a + pages * 256,x
+				sta dst_a + pages * 256,x
+				inx
+				cpx #rest
+				bne :-
+			.endif
+		.elseif pages = 0
+			ldx #0
+		:	lda src_a,x
+			sta dst_a,x
+			inx
+			cpx #rest
+			bne :-
+		.elseif ptr != .null
+			block_ptr ptr, src_a
+			block_ptr ptr + 2, dst_a
+			ldx #pages
+			ldy #0
+		:	lda (ptr),y
+			sta (ptr + 2),y
+			iny
+			bne :-
+			inc ptr + 1
+			inc ptr + 3
+			dex
+			bne :-
+			.if rest > 0
+			:	lda (ptr),y
+				sta (ptr + 2),y
+				iny
+				cpy #rest
+				bne :-
+			.endif
+		.elseif .attributes(*)::writable
+			; Self-modifying: the loop's own absolute operands walk the pages.
+			lda #>src_a
+			sta src_hi
+			lda #>dst_a
+			sta dst_hi
+			ldy #pages
+			ldx #0
+		:	lda src_a,x
+		src_hi = * - 1
+			sta dst_a,x
+		dst_hi = * - 1
+			inx
+			bne :-
+			inc src_hi
+			inc dst_hi
+			dey
+			bne :-
+			.if rest > 0
+			:	lda src_a + pages * 256,x
+				sta dst_a + pages * 256,x
+				inx
+				cpx #rest
+				bne :-
+			.endif
+		.else
+			.error "copy_block: a multi-page copy from read-only code needs `ptr:` (4 zero-page bytes) or `unroll: 1`", size
+		.endif
+	.endif
+.endmacro
+
+; Zero `size` bytes at `dst`.
+.export .macro zero_block dst, size, unroll = 0, ptr = .null
+	pages = size / 256
+	rest = size % 256
+	dst_a := .integer(dst)
+	.if size > 0
+		lda #0
+		.if unroll
+			.if pages > 0
+				ldx #0
+				.for chunk : .range(0, (pages - 1) / 40)
+					first = chunk * 40
+					last = first + 40 > pages ? pages : first + 40
+				:	.for page : .range(first + 1, last)
+						sta dst_a + (page - 1) * 256,x
+					.endfor
+					inx
+					bne :-
+				.endfor
+			.endif
+			.if rest > 0
+				ldx #0
+			:	sta dst_a + pages * 256,x
+				inx
+				cpx #rest
+				bne :-
+			.endif
+		.elseif pages = 0
+			ldx #0
+		:	sta dst_a,x
+			inx
+			cpx #rest
+			bne :-
+		.elseif ptr != .null
+			block_ptr ptr, dst_a
+			ldx #pages
+			ldy #0
+		:	sta (ptr),y
+			iny
+			bne :-
+			inc ptr + 1
+			dex
+			bne :-
+			.if rest > 0
+			:	sta (ptr),y
+				iny
+				cpy #rest
+				bne :-
+			.endif
+		.elseif .attributes(*)::writable
+			ldx #>dst_a
+			stx dst_hi
+			ldy #pages
+			ldx #0
+		:	sta dst_a,x
+		dst_hi = * - 1
+			inx
+			bne :-
+			inc dst_hi
+			dey
+			bne :-
+			.if rest > 0
+			:	sta dst_a + pages * 256,x
+				inx
+				cpx #rest
+				bne :-
+			.endif
+		.else
+			.error "zero_block: a multi-page clear from read-only code needs `ptr:` (2 zero-page bytes) or `unroll: 1`", size
+		.endif
+	.endif
+.endmacro

@@ -377,6 +377,15 @@ class Parser {
 				return { type: "res", resToken: token, count: this.#expression(1) };
 			}
 
+			// `.fill count, value` - `.res` with a byte value instead of zeros.
+			case "fill": {
+				this.#consume();
+				const count = this.#expression(1);
+				this.#expect(",");
+				const fill = this.#expression(1);
+				return { type: "res", resToken: token, count, fill };
+			}
+
 			case "code":
 			case "rodata":
 			case "data":
@@ -1304,6 +1313,8 @@ class Parser {
 			case "has_key":
 			case "contains":
 			case "from_entries":
+			case "sum":
+			case "crc32":
 			case "final":
 			case "slice":
 			case "range":
@@ -2613,6 +2624,8 @@ export const BUILTIN_NAMES = [
 	"has_key",
 	"contains",
 	"from_entries",
+	"sum",
+	"crc32",
 	"final",
 	"slice",
 	"range",
@@ -2717,10 +2730,13 @@ export interface Export {
 	definesLabel?: boolean;
 }
 
+/** `.res count` reserves zeros; `.fill count, value` (same node, `fill`
+ * present) writes `value` bytes instead. */
 export interface Res {
 	type: "res";
-	resToken: Token<"res">;
+	resToken: Token<"res" | "fill">;
 	count: Expression;
+	fill?: Expression;
 }
 
 export interface SegmentShorthand {

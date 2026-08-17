@@ -1042,6 +1042,7 @@ function recordParamUses(
 					break;
 				case "res":
 					walkExpr(content.count);
+					if (content.fill) walkExpr(content.fill);
 					break;
 				case "define-segment":
 					walkExpr(content.name);
@@ -1389,6 +1390,9 @@ function substituteContent(
 			break;
 		case "res":
 			content.count = substituteExpr(content.count, subst, origin, report);
+			if (content.fill) {
+				content.fill = substituteExpr(content.fill, subst, origin, report);
+			}
 			break;
 		case "assignment": {
 			// An expression macro's params shadow the (code) macro's substitution
@@ -1998,6 +2002,7 @@ function validateBody(
 					break;
 				case "res":
 					check(content.count);
+					if (content.fill) check(content.fill);
 					break;
 				case "assignment": {
 					// An expression macro's params are bound within its own body.
@@ -2281,6 +2286,7 @@ export function visitContentExpressions(
 			break;
 		case "res":
 			visitExpression(content.count, visit);
+			if (content.fill) visitExpression(content.fill, visit);
 			break;
 		case "define-segment":
 			visitExpression(content.name, visit);

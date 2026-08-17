@@ -1306,6 +1306,83 @@ function evaluateBuiltin(
 	// list of `{ key: "name", value: v }` dicts (any string key; a repeated
 	// key takes the last value, like a `+` merge). Data-driven dictionary
 	// construction; the result is an ordinary, statically-keyed dictionary.
+	// `.sum(list)`: the integers of a list added up (a segment's bytes, say -
+	// the `.car` header carries a 32-bit sum). `.crc32(list | string)`:
+	// the IEEE CRC-32 (zlib/PNG polynomial, reflected, init and final xor
+	// $FFFFFFFF) of the bytes: a list's integers ($00-$FF each) or a string's
+	// encoded bytes. Native folds - a checksum over an image is exactly what
+	// `.reduce` through an expression macro shouldn't be asked to do.
+	if (name === "sum" || name === "crc32") {
+		if (expr.args.length !== 1) {
+			env.report(
+				Codes.BuiltinArity,
+				`\`.${name}\` takes 1 argument, got ${expr.args.length}`,
+				span,
+				origin,
+			);
+			return undefined;
+		}
+		const value = evaluate(expr.args[0]!, env);
+		if (value === undefined) return undefined;
+		let bytes: number[] | undefined;
+		if (name === "crc32" && typeof value === "string") {
+			const encoded = encodeText(
+				value,
+				(env.target ?? TARGETS.generic).encoding,
+			);
+			if (encoded.errors.length > 0) {
+				for (const error of encoded.errors) {
+					env.report(Codes.EncodeError, error, span, origin);
+				}
+				return undefined;
+			}
+			bytes = [...encoded.bytes];
+		} else {
+			const items = listEntries(value);
+			if (items === undefined) {
+				env.report(
+					Codes.ByteListType,
+					`\`.${name}\` takes a list of integers${name === "crc32" ? " or a string" : ""}, not ${aKind(value)}`,
+					getExpressionLocation(expr.args[0]!),
+					origin,
+				);
+				return undefined;
+			}
+			if (name === "sum") {
+				let total = 0n;
+				for (const item of items) {
+					if (item === undefined) return undefined;
+					if (typeof item !== "bigint") {
+						env.report(
+							Codes.ByteListType,
+							`\`.sum\` takes a list of integers - an entry is ${aKind(item)}`,
+							getExpressionLocation(expr.args[0]!),
+							origin,
+						);
+						return undefined;
+					}
+					total += item;
+				}
+				return total;
+			}
+			bytes = [];
+			for (const item of items) {
+				if (item === undefined) return undefined;
+				if (typeof item !== "bigint" || item < 0n || item > 255n) {
+					env.report(
+						Codes.ByteListType,
+						`\`.crc32\` takes a list of bytes ($00-$FF) - an entry is ${typeof item === "bigint" ? `$${item.toString(16)}` : aKind(item)}`,
+						getExpressionLocation(expr.args[0]!),
+						origin,
+					);
+					return undefined;
+				}
+				bytes.push(Number(item));
+			}
+		}
+		return BigInt(crc32(bytes));
+	}
+
 	if (name === "from_entries") {
 		if (expr.args.length !== 1) {
 			env.report(
@@ -1869,6 +1946,18 @@ function aggregateDepth(value: Value | undefined): number {
 
 /** A value's list entries: a list's own, or the transparent empty `{}`'s
  *  (an empty dictionary is the empty list too); undefined = not a list. */
+/** IEEE CRC-32 (the zlib/PNG polynomial $EDB88320, reflected). */
+function crc32(bytes: readonly number[]): number {
+	let crc = 0xffffffff;
+	for (const byte of bytes) {
+		crc ^= byte;
+		for (let i = 0; i < 8; i++) {
+			crc = crc & 1 ? (crc >>> 1) ^ 0xedb88320 : crc >>> 1;
+		}
+	}
+	return (crc ^ 0xffffffff) >>> 0;
+}
+
 function listEntries(value: Value): readonly (Value | undefined)[] | undefined {
 	if (typeof value !== "object") return undefined;
 	if (value.type === "list") return value.entries;
@@ -2056,6 +2145,9 @@ export interface SegmentInfo {
 	/** Rendered *load* base (where the bytes sit): `undefined` = not placed
 	 * (yet), `null` = no bytes anywhere (`.emplace`d, or discarded). */
 	loadBase: bigint | null | undefined;
+	/** The rendered bytes (previous pass): `undefined` = not rendered (yet),
+	 * `null` = none anywhere (`.emplace`d, or discarded). */
+	bytes: readonly number[] | null | undefined;
 }
 
 /**
@@ -2121,6 +2213,14 @@ function segmentValue(
 	};
 	const run = placeAt(info.base);
 	const load = placeAt(info.loadBase);
+	// The bytes: a list, one pass late like the placement (an unresolved
+	// list, not a list of unresolveds, until then).
+	const bytes: Value | undefined =
+		info.bytes === null || info.loadBase === null
+			? NULL
+			: info.bytes === undefined
+				? undefined
+				: { type: "list", entries: info.bytes.map((b) => BigInt(b)) };
 	return {
 		type: "dict",
 		entries: new Map<string, Value | undefined>([
@@ -2130,6 +2230,7 @@ function segmentValue(
 			["addrsize", nullable(attributes.addrsize ?? 2)],
 			["load", load],
 			["run", run],
+			["bytes", bytes],
 		]),
 	};
 }

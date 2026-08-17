@@ -34,6 +34,8 @@ export type Item =
 	| {
 			kind: "res";
 			expression: Expression;
+			/** `.fill`'s byte value; absent = zeros (`.res`). */
+			fill?: Expression;
 			/** The count's resolution scope: the *collecting* module (spliced
 			 * call-site tokens are unstamped and must resolve there; body
 			 * tokens carry their own origins). */
@@ -145,6 +147,9 @@ export interface RenderResult {
 	 * so `*` after an `.emit`/`.emplace` (a bounds check, say) is meaningful.
 	 */
 	sizes: Map<string, bigint>;
+	/** The rendered bytes of each segment (`.segment(name)::bytes` reads
+	 * last pass's - a header that checksums an image, say). */
+	rendered: Map<string, number[]>;
 }
 
 /**
@@ -270,7 +275,7 @@ export function render(
 					if (value !== undefined && typeof value !== "bigint") {
 						report(
 							Codes.ResRequiresNumber,
-							"`.res` requires a numeric count",
+							`\`.${item.fill ? "fill" : "res"}\` requires a numeric count`,
 							item.span,
 							item.reportFile ?? item.moduleId,
 							{ trail: item.trail },
@@ -278,7 +283,7 @@ export function render(
 					} else if (value !== undefined && value < 0n) {
 						report(
 							Codes.ResOverflow,
-							"`.res` count is negative - content overflows the fill boundary",
+							`\`.${item.fill ? "fill" : "res"}\` count is negative - content overflows the fill boundary`,
 							item.span,
 							item.reportFile ?? item.moduleId,
 							{ trail: item.trail },
@@ -288,9 +293,47 @@ export function render(
 					}
 					resSizes.set(segment.name + "\0" + resIndex, count);
 					resIndex++;
-					// Reserved space is zeros; whether they reach the file is the
-					// parent's emit-vs-emplace decision, like any other bytes.
-					for (let i = 0; i < Number(count); i++) bytes.push(0);
+					// Reserved space is zeros (`.res`) or the fill byte
+					// (`.fill`); whether they reach the file is the parent's
+					// emit-vs-emplace decision, like any other bytes.
+					let fill = 0;
+					if (item.fill && emplaced) {
+						// `.fill` is data: in an emplaced segment its bytes would
+						// go nowhere, like any other content.
+						report(
+							Codes.EmplacedContent,
+							`Emplaced segment "${segment.name}" contains \`.fill\` - only \`.res\` is allowed (its bytes reach no file)`,
+							item.span,
+							item.reportFile ?? item.moduleId,
+							{ trail: item.trail },
+						);
+					} else if (item.fill) {
+						const fillValue = evaluateAt(
+							item.fill,
+							item.moduleId,
+							lc,
+							attributes,
+							item.trail,
+							item.variables,
+						);
+						if (
+							fillValue !== undefined &&
+							(typeof fillValue !== "bigint" ||
+								fillValue < -128n ||
+								fillValue > 255n)
+						) {
+							report(
+								Codes.FillRequiresByte,
+								"`.fill` takes a byte value (-128..255)",
+								item.span,
+								item.reportFile ?? item.moduleId,
+								{ trail: item.trail },
+							);
+						} else if (fillValue !== undefined) {
+							fill = Number(fillValue & 0xffn);
+						}
+					}
+					for (let i = 0; i < Number(count); i++) bytes.push(fill);
 					lc += count;
 					break;
 				}
@@ -437,5 +480,5 @@ export function render(
 	const root = segments.get(rootName);
 	const bytes = root ? renderSegment(root, 0n, false) : [];
 	loadBases.set(rootName, 0n);
-	return { bytes, bases, loadBases, resSizes, sizes };
+	return { bytes, bases, loadBases, resSizes, sizes, rendered };
 }

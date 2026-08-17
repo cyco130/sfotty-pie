@@ -515,6 +515,7 @@ function assembleModules(
 		names: new Set(),
 		discards: new Set(),
 		attributes: segmentAttributes,
+		bytes: new Map(),
 	};
 
 	// Pessimistic shrink-only sizing is monotone; label values still flow a hop
@@ -811,6 +812,7 @@ function assembleModules(
 			names: new Set(segments.keys()),
 			discards: new Set(discards.keys()),
 			attributes: segmentAttributes,
+			bytes: result.rendered,
 		};
 
 		// Converged only when the symbol table, the output bytes, AND the
@@ -1090,6 +1092,7 @@ function assembleModules(
 			base: discarded ? null : bases.get(name),
 			size: discarded ? null : sizes.get(name),
 			loadBase: discarded ? null : loadBases.get(name),
+			bytes: discarded ? null : previousSegments.bytes.get(name),
 		});
 	}
 
@@ -1263,6 +1266,8 @@ interface PreviousSegments {
 	names: ReadonlySet<string>;
 	discards: ReadonlySet<string>;
 	attributes: ReadonlyMap<string, SegmentAttributes>;
+	/** Last render's bytes per segment. */
+	bytes: ReadonlyMap<string, readonly number[]>;
 }
 
 function collect(
@@ -1351,6 +1356,7 @@ function collect(
 			base: discarded ? null : bases.get(name),
 			size: discarded ? null : sizes.get(name),
 			loadBase: discarded ? null : loadBases.get(name),
+			bytes: discarded ? null : previous.bytes.get(name),
 		};
 	};
 	// The declaration sites (segment + key), for the conflict note.
@@ -3549,6 +3555,7 @@ function collectContent(
 			output.items.push({
 				kind: "res",
 				expression: content.count,
+				...(content.fill && { fill: content.fill }),
 				moduleId,
 				span: getExpressionLocation(content.count),
 				reportFile: getExpressionOrigin(content.count) ?? moduleId,

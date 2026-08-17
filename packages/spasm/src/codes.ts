@@ -159,6 +159,8 @@ export const Codes = {
 	UnmappedEntryExport: "SP3054",
 	NoDefaultOutput: "SP3055",
 	FormatIgnored: "SP3056",
+	ByteListType: "SP2085",
+	FillRequiresByte: "SP2086",
 	RunWithoutLoad: "SP3052",
 
 	// 6xxx - lints (warnings)

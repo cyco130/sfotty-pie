@@ -430,9 +430,9 @@ test("default output: `format` picks a format the target knows; a wrapper-side e
 	const bin = await build(".code\n\tnop\n", "atari", { format: "bin" });
 	expect(bin.messages).toEqual([]);
 	expect(bin.bytes).toEqual([0xea]);
-	const bad = await build(".code\n\tnop\n", "atari", { format: "car" });
+	const bad = await build(".code\n\tnop\n", "atari", { format: "prg" });
 	expect(bad.messages[0]).toBe(
-		'No default output format "car" for target "atari" (xex, bin) - call an output macro yourself',
+		'No default output format "prg" for target "atari" (xex, car, rom, bin) - call an output macro yourself',
 	);
 	// A diagnostic anchored at a wrapper argument lands on the entry's export.
 	const typed = await build('.code\n.export start = "x"\n', "atari");
@@ -445,4 +445,91 @@ test("default output: `format` picks a format the target knows; a wrapper-side e
 		".code\n.export start = .address($9000)\n\tnop\n",
 	);
 	expect(outside.messages).toEqual(["output_bin: start is outside the image"]);
+});
+
+test("atari/output/car: an 8K cartridge with CART header, ROM-stored DATA, and the boot trailer", async () => {
+	const src =
+		'.import "spasm/mem"\n.code\n.export init:\n' +
+		'\tcopy_block .segment("DATA")::load, .segment("DATA")::run, .sizeof(.segment("DATA")::run), unroll: 1\n\trts\n' +
+		".export start:\n\trts\n.data\ncounter: .byte 5\n";
+	const car = await build(src, "atari", { format: "car" });
+	expect(car.messages).toEqual([]);
+	const rom = car.bytes.slice(16);
+	expect(rom.length).toBe(8192);
+	// "CART", type 1 (BE), 32-bit sum of the ROM (BE), 4 reserved.
+	expect(car.bytes.slice(0, 8)).toEqual([0x43, 0x41, 0x52, 0x54, 0, 0, 0, 1]);
+	const sum = rom.reduce((a, b) => a + b, 0);
+	expect(car.bytes.slice(8, 16)).toEqual([
+		sum >>> 24,
+		(sum >>> 16) & 0xff,
+		(sum >>> 8) & 0xff,
+		sum & 0xff,
+		0,
+		0,
+		0,
+		0,
+	]);
+	// init at $A000: the user's copy (sub-page loop from the DATA load address
+	// to $0700), rts; start at $A00E; trailer: start, 0, option 4, init.
+	expect(rom.slice(0, 2)).toEqual([0xa2, 0x00]); // ldx #0
+	expect(rom.slice(5, 8)).toEqual([0x9d, 0x00, 0x07]); // sta $0700,x
+	expect(rom[13]).toBe(0x60); // rts
+	expect(rom.slice(8192 - 6)).toEqual([0x0e, 0xa0, 0x00, 0x04, 0x00, 0xa0]);
+	// Without `init`, the init vector is an rts (start copies, like BASIC).
+	const noInit = await build(
+		".code\n.export start:\n\trts\n.data\n.byte 5\n",
+		"atari",
+		{ format: "car" },
+	);
+	expect(noInit.messages).toEqual([]);
+	expect(noInit.diagnostics.filter((d) => d.type === "warning")).toEqual([]);
+	const nrom = noInit.bytes.slice(16);
+	expect(nrom.slice(8192 - 6)).toEqual([0x01, 0xa0, 0x00, 0x04, 0x00, 0xa0]);
+	expect(nrom[0]).toBe(0x60); // the init vector's rts
+	// The raw flavor is the same image without the header; 16K uses type 2 at $8000.
+	const raw = await build(src, "atari", { format: "rom" });
+	expect(raw.bytes).toEqual(rom);
+	const k16 = await build(
+		".code\n.export start:\n\trts\n.export size = 16\n",
+		"atari",
+		{
+			format: "car",
+		},
+	);
+	expect(k16.messages).toEqual([]);
+	expect(k16.bytes.length).toBe(16 + 16384);
+	expect(k16.bytes[7]).toBe(2);
+	expect(k16.bytes.slice(16 + 16384 - 6, 16 + 16384 - 4)).toEqual([0x01, 0x80]); // run vector: start, past the init rts
+});
+
+test("spasm/mem: copy_block and zero_block shapes", async () => {
+	// Writable code (RWCODE, bin at $200): SMC page loop; unrolled; ptr-lent.
+	const r = await build(
+		'.import "spasm/mem"\n.segment "RWCODE"\n.export start:\n' +
+			"\tcopy_block $2000, $3000, 602\n" +
+			"\tzero_block $4000, 300\n" +
+			"\tcopy_block $2000, $3000, 10\n" +
+			"\tcopy_block $2000, $3000, 602, unroll: 1\n" +
+			"\tcopy_block $2000, $3000, 602, ptr: $80\n" +
+			"\tcopy_block $2000, $3000, 10, unroll: 1\n",
+	);
+	expect(r.messages).toEqual([]);
+	const b = r.bytes;
+	// SMC: lda #>src / sta hi / lda #>dst / sta hi / ldy #2 / ldx #0 / lda src,x
+	expect(b.slice(0, 2)).toEqual([0xa9, 0x20]);
+	expect(b.slice(10, 17)).toEqual([0xa0, 0x02, 0xa2, 0x00, 0xbd, 0x00, 0x20]);
+	// The patched high byte is the lda operand's ($0210) - sta $0210.
+	expect(b.slice(2, 5)).toEqual([0x8d, 0x10, 0x02]);
+	// Partial page after the page loop: lda $2200,x ... cpx #$5a.
+	expect(b.slice(32, 35)).toEqual([0xbd, 0x00, 0x22]);
+	expect(b.slice(39, 41)).toEqual([0xe0, 0x5a]);
+	// Read-only code without ptr and more than a page: an error.
+	const ro = await build(
+		'.import "spasm/mem"\n.code\n.export init:\n\tcopy_block $A100, $700, 600\n\trts\n',
+		"atari",
+		{ format: "car" },
+	);
+	expect(ro.messages).toEqual([
+		"copy_block: a multi-page copy from read-only code needs `ptr:` (4 zero-page bytes) or `unroll: 1`",
+	]);
 });

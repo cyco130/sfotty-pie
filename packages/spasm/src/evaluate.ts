@@ -91,6 +91,17 @@ export interface EvalEnv {
 	 * `unresolvedIsError` distinction. Absent = unknown, treated as not. */
 	isDefined?: (name: string, origin?: string) => boolean;
 	/**
+	 * `.final(var)` support: a settable symbol's value at the *end* of the
+	 * previous pass - the forward-looking read ("will any later `.set`
+	 * ..."), settled by the fixpoint. `undefined` on the first pass, or for
+	 * a name that isn't a variable (the hook reports).
+	 */
+	finalValue?: (
+		name: string,
+		origin: string | undefined,
+		span: readonly [number, number],
+	) => Value | undefined;
+	/**
 	 * `.weak sym` support: the symbol's value if the groups it depends on
 	 * are live by other references, `.null` if not, `undefined` while
 	 * unresolved - without counting as a reference that pulls. Absent where
@@ -684,6 +695,7 @@ function applyFunction(
 		unresolvedIsError: env.unresolvedIsError,
 		isDefined: env.isDefined,
 		weak: env.weak,
+		finalValue: env.finalValue,
 		depth,
 		// `.segment()`/`.dbgchannel()`/`.target::` read ambient state like
 		// `*`; `.pop` is deliberately NOT forwarded - bodies are pure and
@@ -1330,6 +1342,40 @@ function evaluateBuiltin(
 			entries.set(key, item.entries.get("value"));
 		}
 		return { type: "dict", entries };
+	}
+
+	// `.final(var)`: the variable's end-of-pass value (previous pass's).
+	if (name === "final") {
+		if (expr.args.length !== 1) {
+			env.report(
+				Codes.BuiltinArity,
+				`\`.final\` takes 1 argument, got ${expr.args.length}`,
+				span,
+				origin,
+			);
+			return undefined;
+		}
+		let inner = expr.args[0]!;
+		while (inner.type === "grouped-expression") inner = inner.expression;
+		if (inner.type !== "identifier") {
+			env.report(
+				Codes.FinalOperand,
+				"`.final` takes a settable symbol's name",
+				getExpressionLocation(inner),
+				getExpressionOrigin(inner) ?? origin,
+			);
+			return undefined;
+		}
+		if (!env.finalValue) {
+			env.report(
+				Codes.FinalOperand,
+				"`.final` is not available here",
+				span,
+				origin,
+			);
+			return undefined;
+		}
+		return env.finalValue(inner.text, inner.origin, [inner.start, inner.end]);
 	}
 
 	// `.contains(list, value)`: membership by `=` semantics (structural

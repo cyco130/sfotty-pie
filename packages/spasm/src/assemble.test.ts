@@ -6203,3 +6203,38 @@ describe("diagnostic spans across spliced text", () => {
 		expect(src.slice(error.start, error.end)).toBe("+");
 	});
 });
+
+describe(".final(var)", () => {
+	test("reads the variable's end-of-pass value: a forward-looking read that settles", () => {
+		const { bytes, messages } = asm(
+			".var runs = {}\n" +
+				".macro block name, run = .null\n" +
+				"\t.if run != .null\n\t\t.set runs = runs + { name }\n\t.endif\n" +
+				".endmacro\n" +
+				// The first block decides now whether any later block supplies a run.
+				'.if !.contains(.final(runs), "main")\n\trts\n.endif\n' +
+				".byte 1\n" +
+				'block "main", run: 1\n' +
+				".byte 2\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([1, 2]); // a later block supplied it: no rts
+		const without = asm(
+			".var runs = {}\n" +
+				'.if !.contains(.final(runs), "main")\n\trts\n.endif\n.byte 1\n',
+		);
+		expect(without.messages).toEqual([]);
+		expect(without.bytes).toEqual([0x60, 1]);
+	});
+
+	test("takes a settable symbol; a plain read still sees the value so far", () => {
+		expect(asm("K = 1\n.byte .final(K)\n").messages).toEqual([
+			'"K" is not a settable symbol - `.final` reads a `.var`\'s end-of-pass value',
+		]);
+		const { bytes, messages } = asm(
+			".var n = 1\n.byte n, .final(n)\n.set n = 5\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([1, 5]);
+	});
+});

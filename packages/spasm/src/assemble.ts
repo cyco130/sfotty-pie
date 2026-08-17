@@ -70,6 +70,7 @@ import { encodeText } from "./text-encoding.ts";
 import { SEP, type Definition } from "./symbols.ts";
 import {
 	decodeStringLiteral,
+	isEqual,
 	NULL,
 	type DictValue,
 	type FunctionValue,
@@ -404,6 +405,8 @@ function assembleModules(
 	let sizes = new Map<string, bigint>(); // segment sizes from the previous render
 	// declared segment attributes from the previous collect
 	let segmentAttributes = new Map<string, SegmentAttributes>();
+	// The previous pass's end-of-pass variable table, for `.final(var)`.
+	let finalVariables: ReadonlyMap<string, Value | undefined> = new Map();
 	// Reference-driven layout: every module's root content is laid out
 	// (importing it is the ask); `.group`s inside come alive as live content
 	// references their labels (sticky across passes).
@@ -498,6 +501,7 @@ function assembleModules(
 			debugRecords,
 			target,
 			liveness,
+			finalVariables,
 		);
 		const { segments, firstSeen, discards } = collected;
 		// A `.library` module may not import a module with root content - that
@@ -702,6 +706,8 @@ function assembleModules(
 		resSizes = result.resSizes;
 		sizes = result.sizes;
 		segmentAttributes = collected.segmentAttributes;
+		const previousFinal = finalVariables;
+		finalVariables = collected.variables;
 		previousSegments = {
 			names: new Set(segments.keys()),
 			discards: new Set(discards.keys()),
@@ -725,6 +731,7 @@ function assembleModules(
 			bytesEqual(output, previous) &&
 			mapsEqual(bases, previousBases) &&
 			mapsEqual(loadBases, previousLoadBases) &&
+			variablesEqual(finalVariables, previousFinal) &&
 			mapsEqual(resSizes, previousResSizes) &&
 			mapsEqual(sizes, previousSizes) &&
 			attributeMapsEqual(segmentAttributes, previousAttributes)
@@ -1127,6 +1134,8 @@ interface CollectResult {
 	libraries: Set<string>;
 	/** `.ignore`d names per module, with the ignore's site. */
 	ignored: Map<string, Map<string, SegmentSite>>;
+	/** The settable symbols' end-of-pass values (`.final` reads them next pass). */
+	variables: ReadonlyMap<string, Value | undefined>;
 	/** Each segment's first `.define_segment`/`.segment` site, for diagnostics. */
 	firstSeen: Map<string, SegmentSite>;
 	/** Each `.discard`ed segment's (first) discard site. */
@@ -1166,6 +1175,7 @@ function collect(
 	debugRecords: PendingDebugRecord[],
 	target: ResolvedTarget,
 	liveness: Liveness,
+	previousVariables: ReadonlyMap<string, Value | undefined>,
 ): CollectResult {
 	const segments = new Map<string, Segment>();
 	const firstSeen = new Map<string, SegmentSite>();
@@ -1469,6 +1479,7 @@ function collect(
 				return live();
 			},
 			isLiveKey: (key) => liveness.isLive(key),
+			finalVariables: previousVariables,
 			currentDebugChannel: () => debugChannel,
 			popValue: () => {
 				const entry = valueStack.pop();
@@ -2451,6 +2462,7 @@ function collect(
 		rootsWithContent,
 		libraries,
 		ignored,
+		variables,
 	};
 }
 
@@ -2519,6 +2531,17 @@ function attributeMapsEqual(
 		for (const attribute of SEGMENT_ATTRIBUTES) {
 			if (value[attribute] !== other[attribute]) return false;
 		}
+	}
+	return true;
+}
+
+function variablesEqual(
+	a: ReadonlyMap<string, Value | undefined>,
+	b: ReadonlyMap<string, Value | undefined>,
+): boolean {
+	if (a.size !== b.size) return false;
+	for (const [key, value] of a) {
+		if (!b.has(key) || !isEqual(value, b.get(key))) return false;
 	}
 	return true;
 }
@@ -2728,6 +2751,8 @@ interface StackHooks {
 	/** `.weak` support: whether a symbol key's layout dependencies are all
 	 * live (see `Liveness.isLive`). */
 	isLiveKey?: (key: string) => boolean;
+	/** `.final(var)`: the previous pass's end-of-pass variable table. */
+	finalVariables?: ReadonlyMap<string, Value | undefined>;
 }
 
 function moduleEnv(
@@ -2753,6 +2778,27 @@ function moduleEnv(
 			if (span) scopes.recordReference(module, name, span);
 			return lookup(module, name);
 		},
+		finalValue: hooks?.finalVariables
+			? (name, origin, span) => {
+					const module = origin ?? moduleId;
+					scopes.recordReference(module, name, span);
+					const resolved = scopes.resolvedKind(module, name);
+					if (resolved?.kind !== "variable") {
+						report(
+							Codes.FinalOperand,
+							resolved
+								? `"${name}" is not a settable symbol - \`.final\` reads a \`.var\`'s end-of-pass value`
+								: `Undefined symbol "${name}"`,
+							span,
+							module,
+							{ symbol: name },
+						);
+						return undefined;
+					}
+					// First pass: nothing final yet - unresolved, settles later.
+					return hooks.finalVariables!.get(resolved.key);
+				}
+			: undefined,
 		weak: hooks?.isLiveKey
 			? (name, origin, span) => {
 					const module = origin ?? moduleId;

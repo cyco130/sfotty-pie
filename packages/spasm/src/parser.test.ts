@@ -51,6 +51,8 @@ function expr(e: Expression): string {
 			return `${expr(e.object)}[${expr(e.index)}]`;
 		case "target-expression":
 			return `.target::${e.member.text}`;
+		case "weak-expression":
+			return `.weak ${expr(e.expression)}`;
 		default:
 			return e.text;
 	}

@@ -1,5 +1,7 @@
 import { describe, test, expect } from "vitest";
 import { assemble } from "./assemble.ts";
+import { parse } from "./parser.ts";
+import { SourceFile } from "./source-file.ts";
 import { Codes } from "./codes.ts";
 import type { Host } from "./loader.ts";
 
@@ -5799,5 +5801,46 @@ describe(".library", () => {
 		expect(errors(r)).toEqual([
 			"A `.library` module cannot import a module with root content (importing it lays that content out)",
 		]);
+	});
+});
+
+describe(".weak", () => {
+	test("the value if the group is live by other references, else .null; never pulls", () => {
+		const src =
+			".org $600\n" +
+			".group\nsound_init:\n\trts\n.endgroup\n" +
+			".if .weak sound_init != .null\n\tjsr .weak sound_init\n.endif\n" +
+			"\tnop\n";
+		// Nobody else references sound_init: the group stays out.
+		const out = asm(src);
+		expect(out.messages).toEqual([]);
+		expect(out.bytes).toEqual([0xea]);
+		// A real reference elsewhere pulls it; the weak use then sees the value.
+		const pulled = asm(src + "\tjsr sound_init\n");
+		expect(pulled.messages).toEqual([]);
+		expect(pulled.bytes).toEqual([
+			0x60, 0x20, 0x00, 0x06, 0xea, 0x20, 0x00, 0x06,
+		]);
+	});
+
+	test("static symbols are always live; unknown names error; the operand must be a name", () => {
+		expect(asm("K = 5\n.byte .weak K\n").bytes).toEqual([5]);
+		expect(asm(".byte .weak nope\n").messages).toEqual([
+			'Undefined symbol "nope"',
+		]);
+		const { errors } = parse(new SourceFile("t", ".byte .weak 5\n"));
+		expect(errors.length).toBe(1);
+	});
+
+	test("a derived constant is weak through its label", async () => {
+		const r = await assemble(
+			"main",
+			memHost({
+				main: '.import "lib"\n.byte .weak ENTRY_HI = .null\n',
+				lib: ".group\nentry:\n\trts\n.endgroup\n.export ENTRY_HI = >entry\n",
+			}),
+		);
+		expect(errors(r)).toEqual([]);
+		expect([...r.output]).toEqual([1]);
 	});
 });

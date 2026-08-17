@@ -70,6 +70,7 @@ import { encodeText } from "./text-encoding.ts";
 import { SEP, type Definition } from "./symbols.ts";
 import {
 	decodeStringLiteral,
+	NULL,
 	type DictValue,
 	type FunctionValue,
 	type Value,
@@ -980,6 +981,25 @@ class Liveness {
 		set.add(to);
 	}
 
+	/** Whether everything `key` depends on for its layout is live: every
+	 * positional label reachable through the dependency edges sits in a live
+	 * unit. A key that reaches no label is static, hence "live". */
+	isLive(key: string): boolean {
+		const seen = new Set<string>();
+		const queue = [key];
+		while (queue.length) {
+			const current = queue.pop()!;
+			if (seen.has(current)) continue;
+			seen.add(current);
+			const unit = this.labelUnits.get(current);
+			if (unit !== undefined && !this.live.has(unit)) return false;
+			for (const dependency of this.dependencies.get(current) ?? []) {
+				queue.push(dependency);
+			}
+		}
+		return true;
+	}
+
 	/** Close over this pass's touched keys; returns whether new modules came
 	 * alive (another pass is then needed). */
 	propagate(): boolean {
@@ -1253,6 +1273,7 @@ function collect(
 			get strict() {
 				return live();
 			},
+			isLiveKey: (key) => liveness.isLive(key),
 			currentDebugChannel: () => debugChannel,
 			popValue: () => {
 				const entry = valueStack.pop();
@@ -1688,13 +1709,14 @@ function collect(
 						// `.segment()`/`.dbgchannel()` read fine in a condition;
 						// `.pop` does not - later arms evaluate only when earlier
 						// ones fail, so the pop count would depend on arm selection.
+						// (Everything but `.pop`; the getters stay live through
+						// the prototype-less copy because they're re-read.)
 						{
-							currentSegment: hooks.currentSegment,
-							currentAttributes: hooks.currentAttributes,
-							segmentInfo: hooks.segmentInfo,
-							currentDebugChannel: hooks.currentDebugChannel,
-							variables: hooks.variables,
-							strict: hooks.strict,
+							...hooks,
+							get strict() {
+								return hooks.strict;
+							},
+							popValue: undefined,
 						},
 						scope,
 						statement.expansionTrail,
@@ -2449,6 +2471,9 @@ interface StackHooks {
 	 * true). Dead modules collect with this off: their labels are valueless
 	 * by design; genuinely unknown names still report. */
 	strict?: boolean;
+	/** `.weak` support: whether a symbol key's layout dependencies are all
+	 * live (see `Liveness.isLive`). */
+	isLiveKey?: (key: string) => boolean;
 }
 
 function moduleEnv(
@@ -2459,17 +2484,45 @@ function moduleEnv(
 	target: ResolvedTarget,
 	hooks?: StackHooks,
 ): EvalEnv {
+	// A settable symbol reads its value at this textual point; anything else
+	// reads the table.
+	const lookup = (module: string, name: string): Value | undefined => {
+		const resolved = scopes.resolvedKind(module, name);
+		if (resolved?.kind === "variable") {
+			return hooks?.variables?.get(resolved.key);
+		}
+		return scopes.resolve(module, name);
+	};
 	return {
 		resolve: (name, origin, span) => {
 			const module = origin ?? moduleId;
 			if (span) scopes.recordReference(module, name, span);
-			// A settable symbol reads its value at this textual point.
-			const resolved = scopes.resolvedKind(module, name);
-			if (resolved?.kind === "variable") {
-				return hooks?.variables?.get(resolved.key);
-			}
-			return scopes.resolve(module, name);
+			return lookup(module, name);
 		},
+		weak: hooks?.isLiveKey
+			? (name, origin, span) => {
+					const module = origin ?? moduleId;
+					// Recorded for navigation and the lints, but not as a
+					// reference that pulls (the liveness sink is bypassed).
+					const sink = scopes.referenceSink;
+					scopes.referenceSink = undefined;
+					scopes.recordReference(module, name, span);
+					scopes.referenceSink = sink;
+					const key = scopes.resolutionTarget(module, name);
+					if (key === undefined) {
+						report(
+							Codes.UndefinedSymbol,
+							`Undefined symbol "${name.split(SEP).join("::")}"`,
+							span,
+							module,
+							{ symbol: name },
+						);
+						return undefined;
+					}
+					if (!hooks.isLiveKey!(key)) return NULL;
+					return lookup(module, name);
+				}
+			: undefined,
 		moduleId,
 		definitionOf: (name, origin) => {
 			const definition = scopes.definitionOf(origin ?? moduleId, name);
@@ -2628,11 +2681,13 @@ function defineAssignmentInner(
 	scope?: ForScope,
 	trail?: readonly ExpansionSite[],
 ): void {
+	// A definition that reaches a defined-but-valueless name (a dead group's
+	// label, say) stays unresolved quietly - it errors where it is *used*,
+	// if it ever is (and a use pulls the group).
+	const base = moduleEnv(moduleId, scopes, location, report, target, hooks);
+	base.unresolvedIsError = false;
 	const env = narratedEnv(
-		scopedEnv(
-			moduleEnv(moduleId, scopes, location, report, target, hooks),
-			scope,
-		),
+		scopedEnv(base, scope),
 		trail,
 		moduleId,
 		[],

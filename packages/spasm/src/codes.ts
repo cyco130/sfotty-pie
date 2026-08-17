@@ -150,6 +150,7 @@ export const Codes = {
 	LibraryRootContent: "SP3044",
 	LibraryImportsSideEffects: "SP3045",
 	LibraryPlacement: "SP3046",
+	WeakOperand: "SP3047",
 
 	// 6xxx - lints (warnings)
 	UnusedSymbol: "SP6001",

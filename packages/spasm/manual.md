@@ -462,6 +462,7 @@ memcpy_impl:
 - A group opened inside an `.if` arm, a `.for`/`.repeat` body, or a `.scope` must close inside it; unbalanced markers are errors.
 - **`.reference sym, ...`** is a use from where it stands that emits nothing - the way to pull in a group nothing calls by name (an interrupt handler installed by address, say), and the honest replacement for the old trick of `.word sym` in a discarded segment.
 - Liveness is decided per build and only grows across passes, so a group pulled by a reference that a later pass would not make stays in - never a flip-flop.
+- **`.weak sym`** (a prefix operator, unary tier: `.if .weak sound_init != .null`) is `sym`'s value if the groups it depends on are live _by other references_, and `.null` if not - it never pulls. The "if the sound module got linked, call its init" idiom; a static symbol is always "live".
 - **`.library`** (top of the module) declares the module side-effect free: importing it lays out nothing. Root content of any kind (code, data, labels, `.res`, placements, debug directives, `.reference`) is then an error - "wrap this in a `.group`" - and so is importing a module that has root content. The standard library's modules are `.library`.
 
 ### Lints

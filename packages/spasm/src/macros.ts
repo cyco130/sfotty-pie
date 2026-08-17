@@ -1658,6 +1658,7 @@ function substituteExpr(
 			return { ...expr, origin: expr.origin ?? origin };
 		}
 		case "prefix-expression":
+		case "weak-expression":
 			return {
 				...expr,
 				expression: substituteExpr(
@@ -1898,6 +1899,7 @@ function validateBody(
 				break;
 			case "prefix-expression":
 			case "grouped-expression":
+			case "weak-expression":
 				check(expr.expression);
 				break;
 			case "infix-expression":
@@ -2283,6 +2285,7 @@ export function visitExpression(
 	switch (expr.type) {
 		case "grouped-expression":
 		case "prefix-expression":
+		case "weak-expression":
 			visitExpression(expr.expression, visit);
 			break;
 		case "infix-expression":

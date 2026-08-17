@@ -90,6 +90,17 @@ export interface EvalEnv {
 	/** Whether a name is defined (structurally, any value state), for the
 	 * `unresolvedIsError` distinction. Absent = unknown, treated as not. */
 	isDefined?: (name: string, origin?: string) => boolean;
+	/**
+	 * `.weak sym` support: the symbol's value if the groups it depends on
+	 * are live by other references, `.null` if not, `undefined` while
+	 * unresolved - without counting as a reference that pulls. Absent where
+	 * there is no layout context (reported as an error).
+	 */
+	weak?: (
+		name: string,
+		origin: string | undefined,
+		span: readonly [number, number],
+	) => Value | undefined;
 	/** Function-application nesting depth, for the recursion cap. */
 	depth?: number;
 	/**
@@ -214,6 +225,43 @@ export function evaluate(expr: Expression, env: EvalEnv): Value | undefined {
 				readable: env.locationAttributes?.readable ?? 1,
 				writable: env.locationAttributes?.writable ?? 1,
 			};
+		case "weak-expression": {
+			// The operand is a symbol path (the parser checked); resolve it
+			// through the weak hook, which answers `.null` for a dead group.
+			let inner = expr.expression;
+			while (inner.type === "grouped-expression") inner = inner.expression;
+			let name: string;
+			let origin: string | undefined;
+			if (inner.type === "identifier") {
+				name = inner.text;
+				origin = inner.origin;
+			} else if (inner.type === "member-expression") {
+				const path = flattenPath(inner);
+				if (!path) {
+					env.report(
+						Codes.WeakOperand,
+						"`.weak` takes a symbol name",
+						getExpressionLocation(expr),
+						getExpressionOrigin(expr),
+					);
+					return undefined;
+				}
+				name = [path.root.text, ...path.keys].join(SEP);
+				origin = path.root.origin;
+			} else {
+				return undefined; // unreachable - the parser rejects
+			}
+			if (!env.weak) {
+				env.report(
+					Codes.WeakOperand,
+					"`.weak` is not available here",
+					getExpressionLocation(expr),
+					expr.weakToken.origin,
+				);
+				return undefined;
+			}
+			return env.weak(name, origin, getExpressionLocation(inner));
+		}
 		case "segment-expression": {
 			if (expr.argument) return segmentValue(expr, expr.argument, env);
 			if (!env.currentSegment) {
@@ -635,6 +683,7 @@ function applyFunction(
 		strict: env.strict,
 		unresolvedIsError: env.unresolvedIsError,
 		isDefined: env.isDefined,
+		weak: env.weak,
 		depth,
 		// `.segment()`/`.dbgchannel()`/`.target::` read ambient state like
 		// `*`; `.pop` is deliberately NOT forwarded - bodies are pure and

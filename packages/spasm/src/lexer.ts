@@ -133,6 +133,7 @@ export const DOT_KEYWORDS = [
 	"group",
 	"endgroup",
 	"library",
+	"weak",
 	"dbgtrace",
 	"dbgassert",
 	"dbgchannel",

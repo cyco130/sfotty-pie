@@ -1036,6 +1036,21 @@ class Parser {
 				return this.#postfixTails(token, false);
 			}
 
+			// `.weak sym` - a weak reference (unary tier): the symbol's value if
+			// its group is live by other references, else `.null`; never
+			// pulls. The operand is a symbol path.
+			case "weak": {
+				const weakToken = token;
+				this.#consume();
+				const expression = this.#expression(100);
+				let inner = expression;
+				while (inner.type === "grouped-expression") inner = inner.expression;
+				if (inner.type !== "identifier" && inner.type !== "member-expression") {
+					throw new ParseError(this.#token, ["a symbol name after `.weak`"]);
+				}
+				return { type: "weak-expression", weakToken, expression };
+			}
+
 			// Unary prefixes
 			case "+":
 			case "-":
@@ -1747,6 +1762,11 @@ export function getExpressionLocation(
 				expression.operator.start,
 				getExpressionLocation(expression.expression)[1],
 			];
+		case "weak-expression":
+			return [
+				expression.weakToken.start,
+				getExpressionLocation(expression.expression)[1],
+			];
 		case "infix-expression":
 			return [
 				getExpressionLocation(expression.left)[0],
@@ -1795,6 +1815,7 @@ export function getExpressionAnchorToken(
 		// is the informative one - its tokens come from the same source text.
 		case "grouped-expression":
 		case "prefix-expression":
+		case "weak-expression":
 			return getExpressionAnchorToken(expression.expression);
 		case "dict-literal":
 			return expression.openingBraceToken;
@@ -1852,6 +1873,7 @@ export function forEachIdentifier(
 			return;
 		case "grouped-expression":
 		case "prefix-expression":
+		case "weak-expression":
 			forEachIdentifier(expression.expression, visit);
 			return;
 		case "conditional-expression":
@@ -2580,6 +2602,7 @@ export type Expression =
 	| Token<"*">
 	| IntegerLiteral
 	| GroupedExpression
+	| WeakExpression
 	| PrefixExpression
 	| InfixExpression
 	| MemberExpression
@@ -2728,6 +2751,15 @@ export interface GroupedExpression {
 export interface PrefixExpression {
 	type: "prefix-expression";
 	operator: Token<"+" | "-" | "<" | ">" | "!" | "~">;
+	expression: Expression;
+}
+
+/** `.weak sym`: the symbol's value if its group is live by other
+ * references, else `.null`; never a reference that pulls. */
+export interface WeakExpression {
+	type: "weak-expression";
+	weakToken: Token<"weak">;
+	/** A symbol path (identifier or `::` member expression). */
 	expression: Expression;
 }
 

@@ -6202,6 +6202,14 @@ describe("diagnostic spans across spliced text", () => {
 		);
 		expect(src.slice(error.start, error.end)).toBe("+");
 	});
+
+	test("a segment named by a body expression with a spliced argument reports over the whole expression", () => {
+		const src =
+			'.macro def prefix\n\t.define_segment prefix + "ZP"\n.endmacro\ndef "INIT_"\n';
+		const r = assemble(src, "t");
+		const error = r.diagnostics.find((d) => d.code === Codes.NeverPlaced)!;
+		expect(src.slice(error.start, error.end)).toBe('prefix + "ZP"');
+	});
 });
 
 describe(".final(var)", () => {

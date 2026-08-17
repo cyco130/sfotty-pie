@@ -3,6 +3,7 @@ import type { Token } from "./lexer.ts";
 import {
 	getExpressionLocation,
 	getExpressionOrigin,
+	mixedSources,
 	type Expression,
 	type InfixExpression,
 	type MemberExpression,
@@ -2451,6 +2452,18 @@ function prefix(expr: PrefixExpression, env: EvalEnv): Value | undefined {
 	}
 }
 
+// An infix *type* error is about the operation: when a side was spliced in
+// by macro expansion (the expression's written span then covers the body's
+// parameter occurrence too), the operator alone is the honest anchor.
+function infixErrorLocation(expr: InfixExpression): readonly [number, number] {
+	return mixedSources(expr)
+		? [expr.operator.start, expr.operator.end]
+		: getExpressionLocation(expr);
+}
+function infixErrorOrigin(expr: InfixExpression): string | undefined {
+	return mixedSources(expr) ? expr.operator.origin : getExpressionOrigin(expr);
+}
+
 function infix(expr: InfixExpression, env: EvalEnv): Value | undefined {
 	const op = expr.operator.type;
 
@@ -2517,8 +2530,8 @@ function infix(expr: InfixExpression, env: EvalEnv): Value | undefined {
 				env.report(
 					Codes.ConcatType,
 					`Cannot add ${aKind(lv)} and ${aKind(rv)} - \`+\` combines like with like: strings, lists, or dictionaries`,
-					getExpressionLocation(expr),
-					getExpressionOrigin(expr),
+					infixErrorLocation(expr),
+					infixErrorOrigin(expr),
 				);
 				return undefined;
 			}
@@ -2538,8 +2551,8 @@ function infix(expr: InfixExpression, env: EvalEnv): Value | undefined {
 			env.report(
 				Codes.ConcatType,
 				`Cannot add ${aKind(lv)} and ${aKind(rv)} - \`+\` combines like with like: strings, lists, or dictionaries`,
-				getExpressionLocation(expr),
-				getExpressionOrigin(expr),
+				infixErrorLocation(expr),
+				infixErrorOrigin(expr),
 			);
 			return undefined;
 		}
@@ -2550,8 +2563,8 @@ function infix(expr: InfixExpression, env: EvalEnv): Value | undefined {
 				env.report(
 					Codes.ConcatType,
 					`Cannot add ${aKind(lv)} and ${aKind(rv)} - \`+\` combines like with like: strings, lists, or dictionaries`,
-					getExpressionLocation(expr),
-					getExpressionOrigin(expr),
+					infixErrorLocation(expr),
+					infixErrorOrigin(expr),
 				);
 				return undefined;
 			}
@@ -2562,8 +2575,8 @@ function infix(expr: InfixExpression, env: EvalEnv): Value | undefined {
 				env.report(
 					Codes.AddressAddAddress,
 					"Cannot add two addresses - only distances (`-`) combine places",
-					getExpressionLocation(expr),
-					getExpressionOrigin(expr),
+					infixErrorLocation(expr),
+					infixErrorOrigin(expr),
 				);
 				return undefined;
 			}
@@ -2629,8 +2642,8 @@ function infix(expr: InfixExpression, env: EvalEnv): Value | undefined {
 			env.report(
 				Codes.AddressOperator,
 				"Cannot subtract an address from an integer - `.integer()` lowers deliberately",
-				getExpressionLocation(expr),
-				getExpressionOrigin(expr),
+				infixErrorLocation(expr),
+				infixErrorOrigin(expr),
 			);
 			return undefined;
 		}
@@ -2657,8 +2670,8 @@ function infix(expr: InfixExpression, env: EvalEnv): Value | undefined {
 			env.report(
 				Codes.AddressComparison,
 				`Cannot compare an address with ${aKind(otherValue)} - literals compare directly, and \`.integer()\` lowers deliberately`,
-				getExpressionLocation(expr),
-				getExpressionOrigin(expr),
+				infixErrorLocation(expr),
+				infixErrorOrigin(expr),
 			);
 			return undefined;
 		}

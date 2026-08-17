@@ -1834,10 +1834,17 @@ export function getExpressionLocation(
 				getExpressionLocation(expression.expression)[1],
 			];
 		case "infix-expression": {
-			// A span must index one file: when the sides come from different
-			// sources (a spliced macro argument beside body text), the
-			// operator - always the writing site's own token - is the span.
+			// A span must index one file: when a side was spliced in by macro
+			// expansion (an argument or a default), use the expression *as
+			// written in the operator's file* - a spliced side's anchor
+			// remembers the parameter occurrence it replaced, so the span
+			// still covers `prefix + "CODE"` in the body. Failing that, the
+			// operator alone.
 			if (mixedSources(expression)) {
+				const file = expression.operator.origin;
+				const start = writtenSpan(expression.left, file);
+				const end = writtenSpan(expression.right, file);
+				if (start && end && end[1] >= start[0]) return [start[0], end[1]];
 				return [expression.operator.start, expression.operator.end];
 			}
 			return [
@@ -1864,9 +1871,27 @@ export function getExpressionOrigin(
 	return getExpressionAnchorToken(expression)?.origin;
 }
 
+/** An operand's span as written in `file`: its own, when its anchor lives
+ * there and wasn't spliced; else the parameter occurrence in `file` that the
+ * splice replaced (recorded on the anchor, outermost hop first). */
+function writtenSpan(
+	expression: Expression,
+	file: string | undefined,
+): readonly [number, number] | undefined {
+	const anchor = getExpressionAnchorToken(expression);
+	if (!anchor) return undefined;
+	if (!anchor.substitutedAt?.length) {
+		return anchor.origin === file
+			? getExpressionLocation(expression)
+			: undefined;
+	}
+	const occurrence = anchor.substitutedAt.find((site) => site.file === file);
+	return occurrence ? [occurrence.start, occurrence.end] : undefined;
+}
+
 /** Whether an infix expression's sides come from different source files
  * (one spliced in by macro expansion): its span can't straddle them. */
-function mixedSources(expression: InfixExpression): boolean {
+export function mixedSources(expression: InfixExpression): boolean {
 	const left = getExpressionAnchorToken(expression.left);
 	const right = getExpressionAnchorToken(expression.right);
 	// Different files; or a side that was spliced in (a macro argument or a

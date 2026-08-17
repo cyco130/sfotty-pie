@@ -1,0 +1,77 @@
+.library
+
+.macro sta_hi dst, y_incremented = 0
+	.if .is_simple_operand(dst)
+		sta dst + 1
+	.elseif .is_x_indexed_operand(dst)
+		sta .operand_value(dst) + 1,x
+	.elseif .is_y_indexed_operand(dst)
+		.if y_incremented
+			sta .operand_value(dst),y
+		.else
+			sta .operand_value(dst) + 1,y
+		.endif
+	.elseif .is_x_indexed_indirect_operand(dst)
+		inc .operand_value(dst),x
+		bne :+
+		inc .operand_value(dst) + 1,x
+	:	sta dst
+	.elseif .is_indirect_y_indexed_operand(dst)
+		.if !y_incremented
+			iny
+		.endif
+		sta dst
+	.else
+		.assert 0
+	.endif
+.endmacro
+
+.macro load_a value
+	.if .is_x_operand(value)
+		txa
+	.elseif .is_y_operand(value)
+		tya
+	.else
+		lda value
+	.endif
+.endmacro
+
+.export .macro inline_memset dst, value, count = .null
+	dst_is_sane = \
+		.is_simple_operand(dst) || \
+		.is_x_indexed_operand(dst) || \
+		.is_y_indexed_operand(dst) || \
+		.is_x_indexed_indirect_operand(dst) || \
+		.is_indirect_y_indexed_operand(dst)
+
+	.assert dst_is_sane, "`dst` cannot be in " + .addressing_mode_name(dst) + " addressing mode", dst
+
+	sane = dst_is_sane
+
+	.if sane
+		effective_count = count = .null ? .immediate_operand(.sizeof(dst)) : count
+
+		load_a value
+
+		.if .is_immediate_operand(effective_count)
+			immediate_count = .operand_value(effective_count)
+			.if immediate_count = 0
+			.elseif immediate_count = 1
+				sta dst
+			.elseif immediate_count = 2
+				sta dst
+				sta_hi dst
+			.elseif immediate_count < 128
+				ldx #0
+			:	sta dst,x
+				inx
+				bpl :-
+			.else
+				.assert 0, "TODO"
+			.endif
+		.else
+			.assert 0, "TODO"
+		.endif
+	.endif
+.endmacro
+

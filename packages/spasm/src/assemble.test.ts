@@ -4926,8 +4926,9 @@ describe(".assert", () => {
 			lib: '.export .macro check n\n.assert n <= 128, "too big"\n.endmacro\n',
 		});
 		const r = await assemble("main", host);
-		expect(r.diagnostics).toHaveLength(1);
-		const error = r.diagnostics[0]!;
+		const errorsOnly = r.diagnostics.filter((d) => d.type === "error");
+		expect(errorsOnly).toHaveLength(1);
+		const error = errorsOnly[0]!;
 		expect(error.message).toBe("too big");
 		expect(error.file).toBe("main");
 		expect(error.notes!.map((n) => n.message)).toEqual([
@@ -6088,5 +6089,41 @@ describe("never-expanded macro bodies: static checks", () => {
 		expect(
 			asm(src + ".macro m\n\ttwo 1, b_: 2\n.endmacro\n.ignore m\n").messages,
 		).toEqual([]);
+	});
+});
+
+describe("lint: unused parameters; segment names as expressions", () => {
+	test("an unused macro parameter warns; a leading underscore or .out exempts", () => {
+		expect(
+			asm(".macro m a_, b_\n\t.byte a_\n.endmacro\nm 1, 2\n").warnings,
+		).toEqual([
+			'Parameter "b_" of "m" is never used - name it `_b_` to keep it',
+		]);
+		expect(
+			asm(".macro m a_, _b\n\t.byte a_\n.endmacro\nm 1, 2\n").warnings,
+		).toEqual([]);
+		expect(
+			asm(".macro m .out lbl\nlbl:\n.endmacro\nm k_\n.byte <k_\n").warnings,
+		).toEqual([]);
+		expect(asm("F(v, w) = v\n.byte F(1, 2)\n").warnings).toEqual([
+			'Parameter "w" of "F" is never used - name it `_w` to keep it',
+		]);
+	});
+
+	test(".define_segment / .emit / .emplace / .discard take string expressions", () => {
+		const { bytes, messages } = asm(
+			'.macro define_segments prefix = ""\n' +
+				'\t.define_segment prefix + "CODE"\n\t.define_segment prefix + "DATA"\n' +
+				".endmacro\n" +
+				'define_segments\ndefine_segments "PROBE_"\n' +
+				'.segment "PROBE_CODE"\n.byte 1\n.segment "CODE"\n.byte 2\n' +
+				'.segment "OUTPUT"\nP = "PROBE_"\n.emit P + "CODE"\n.emit "CODE"\n' +
+				'.discard P + "DATA"\n.discard "DATA"\n',
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([1, 2]);
+		expect(asm(".emit 5\n").messages).toEqual([
+			"Segment name must be a string",
+		]);
 	});
 });

@@ -162,6 +162,7 @@ export const Codes = {
 	UnusedImport: "SP6002",
 	IgnoreOfUsed: "SP6003",
 	IgnoreOfUnknown: "SP6004",
+	UnusedParameter: "SP6005",
 
 	// 4xxx - macros
 	MacroAlreadyDefined: "SP4001",

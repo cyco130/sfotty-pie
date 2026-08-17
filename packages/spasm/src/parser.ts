@@ -230,13 +230,16 @@ class Parser {
 				};
 			}
 
+			// Segment-naming statements take any string-valued expression (a
+			// literal in the common case; `prefix + "CODE"` in a format macro
+			// parameterized over a segment set).
 			case "define_segment": {
 				this.#consume();
-				const nameToken = this.#expect("string");
+				const name = this.#expression(1);
 				return {
 					type: "define-segment",
 					defineSegmentToken: token,
-					nameToken,
+					name,
 					attributes: this.#attributeTail(),
 				};
 			}
@@ -268,7 +271,7 @@ class Parser {
 				return {
 					type: "emit",
 					emitToken: token,
-					nameToken: this.#expect("string"),
+					name: this.#expression(1),
 					...(token.type === "emit_load" && { loadOnly: true }),
 				};
 			}
@@ -279,7 +282,7 @@ class Parser {
 				return {
 					type: "emplace",
 					emplaceToken: token,
-					nameToken: this.#expect("string"),
+					name: this.#expression(1),
 					...(token.type === "emplace_run" && { runOnly: true }),
 				};
 			}
@@ -289,7 +292,7 @@ class Parser {
 				return {
 					type: "discard",
 					discardToken: token,
-					nameToken: this.#expect("string"),
+					name: this.#expression(1),
 				};
 			}
 
@@ -2434,7 +2437,9 @@ export interface AddrData {
 export interface DefineSegment {
 	type: "define-segment";
 	defineSegmentToken: Token<"define_segment">;
-	nameToken: Token<"string">;
+	/** The segment name: any string-valued expression, resolved when the
+	 * statement is reached (a literal in the common case). */
+	name: Expression;
 	/** Segment attributes (`addrspace:`), inherited by its labels and `*`. */
 	attributes: Attribute[];
 }
@@ -2562,7 +2567,7 @@ export interface PopExpression {
 export interface Emit {
 	type: "emit";
 	emitToken: Token<"emit" | "emit_load">;
-	nameToken: Token<"string">;
+	name: Expression;
 	/** `.emit_load`: bytes here (the load address), labels elsewhere (the
 	 * segment's `.emplace_run`). */
 	loadOnly?: true;
@@ -2571,7 +2576,7 @@ export interface Emit {
 export interface Emplace {
 	type: "emplace";
 	emplaceToken: Token<"emplace" | "emplace_run">;
-	nameToken: Token<"string">;
+	name: Expression;
 	/** `.emplace_run`: the run address of a segment whose bytes an
 	 * `.emit_load` places elsewhere. */
 	runOnly?: true;
@@ -2582,7 +2587,7 @@ export interface Emplace {
 export interface Discard {
 	type: "discard";
 	discardToken: Token<"discard">;
-	nameToken: Token<"string">;
+	name: Expression;
 }
 
 export interface Import {

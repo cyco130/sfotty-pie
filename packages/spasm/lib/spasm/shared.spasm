@@ -1,0 +1,18 @@
+.library
+
+.segment "ZEROPAGE"
+
+.group
+	.export temp_word1:
+	.res 2
+.endgroup
+
+.group
+	.export temp_word2:
+	.res 2
+.endgroup
+
+.group
+	.export temp_word3:
+	.res 2
+.endgroup

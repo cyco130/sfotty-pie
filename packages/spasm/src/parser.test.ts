@@ -123,15 +123,15 @@ function content(c: StatementContent): string {
 		case "addr-data":
 			return `.${c.keywordToken.type} ${list(c.list)}`;
 		case "define-segment":
-			return `.define_segment ${c.nameToken.text}`;
+			return `.define_segment ${expr(c.name)}`;
 		case "segment":
 			return `.segment ${expr(c.expression)}`;
 		case "emit":
-			return `.emit ${c.nameToken.text}`;
+			return `.emit ${expr(c.name)}`;
 		case "emplace":
-			return `.emplace ${c.nameToken.text}`;
+			return `.emplace ${expr(c.name)}`;
 		case "discard":
-			return `.discard ${c.nameToken.text}`;
+			return `.discard ${expr(c.name)}`;
 		case "import":
 			return `${c.binding ? `${c.binding.text} = ` : ""}.import ${c.specToken.text}`;
 		case "export":

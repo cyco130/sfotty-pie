@@ -1044,9 +1044,15 @@ function recordParamUses(
 					walkExpr(content.count);
 					break;
 				case "define-segment":
+					walkExpr(content.name);
 					for (const attribute of content.attributes) {
 						walkExpr(attribute.value);
 					}
+					break;
+				case "emit":
+				case "emplace":
+				case "discard":
+					walkExpr(content.name);
 					break;
 				case "assignment": {
 					visitIf(content.identifier);
@@ -1469,14 +1475,14 @@ function substituteContent(
 			}));
 			content.defineSegmentToken.origin =
 				content.defineSegmentToken.origin ?? origin;
-			content.nameToken.origin = content.nameToken.origin ?? origin;
+			content.name = substituteExpr(content.name, subst, origin, report);
 			break;
 		case "emit":
 		case "emplace":
 		case "discard": {
-			// No expressions to substitute - but the tokens stamp, so
-			// segment diagnostics (unknown/never-placed/discarded) reported
-			// from these spans attribute to the macro's file.
+			// The name expression substitutes like any other; the keyword
+			// stamps, so segment diagnostics (unknown/never-placed/discarded)
+			// reported from these spans attribute to the macro's file.
 			const keyword =
 				content.type === "emit"
 					? content.emitToken
@@ -1484,7 +1490,7 @@ function substituteContent(
 						? content.emplaceToken
 						: content.discardToken;
 			keyword.origin = keyword.origin ?? origin;
-			content.nameToken.origin = content.nameToken.origin ?? origin;
+			content.name = substituteExpr(content.name, subst, origin, report);
 			break;
 		}
 		case "scope-block": {
@@ -2274,9 +2280,15 @@ export function visitContentExpressions(
 			visitExpression(content.count, visit);
 			break;
 		case "define-segment":
+			visitExpression(content.name, visit);
 			for (const attribute of content.attributes) {
 				visitExpression(attribute.value, visit);
 			}
+			break;
+		case "emit":
+		case "emplace":
+		case "discard":
+			visitExpression(content.name, visit);
 			break;
 		case "assignment":
 			visitExpression(content.expression, visit);

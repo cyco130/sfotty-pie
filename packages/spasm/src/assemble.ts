@@ -1194,9 +1194,12 @@ function collect(
 	const staticDiscards = new Set<string>();
 	for (const module of modules) {
 		for (const statement of module.statements) {
-			if (statement.content?.type === "discard") {
+			if (
+				statement.content?.type === "discard" &&
+				statement.content.name.type === "string"
+			) {
 				staticDiscards.add(
-					decodeStringLiteral(statement.content.nameToken.text, () => {}),
+					decodeStringLiteral(statement.content.name.text, () => {}),
 				);
 			}
 		}
@@ -1279,6 +1282,42 @@ function collect(
 		let segmentMap:
 			| { entries: ReadonlyMap<string, string>; site: SegmentSite }
 			| undefined;
+		// A segment-naming statement's name: any string-valued expression,
+		// resolved when the statement is reached (like `.segment expr` - bytes
+		// have to go somewhere, so it can't defer). Undefined = reported.
+		const evaluateSegmentName = (
+			expr: Expression,
+			scope: ForScope | undefined,
+		):
+			| { name: string; span: readonly [number, number]; file: string }
+			| undefined => {
+			const span = getExpressionLocation(expr);
+			const file = getExpressionOrigin(expr) ?? moduleId;
+			const env = scopedEnv(
+				moduleEnv(
+					moduleId,
+					scopes,
+					locationOf(currentName),
+					report,
+					target,
+					hooks,
+				),
+				scope,
+			);
+			const value = evaluate(expr, env);
+			if (typeof value !== "string") {
+				report(
+					Codes.SegmentNameType,
+					value === undefined
+						? "Segment name did not resolve - it must be a string, known when the statement is reached"
+						: "Segment name must be a string",
+					span,
+					file,
+				);
+				return undefined;
+			}
+			return { name: value, span, file };
+		};
 		// The instance's map (`.import "x", segment_map: {...}`) applies after
 		// the lexical one; both are complete - a name either lacks is an
 		// error at the use, and the instance's missing names are summarized
@@ -1504,18 +1543,13 @@ function collect(
 					}
 					break;
 				case "define-segment": {
-					const file = content.nameToken.origin ?? moduleId;
-					const name = mapSegment(
-						segmentName(content.nameToken, report, file),
-						[content.nameToken.start, content.nameToken.end],
-						file,
-					);
+					const named = evaluateSegmentName(content.name, scope);
+					if (!named) break;
+					const file = named.file;
+					const name = mapSegment(named.name, named.span, file);
 					const segment = segmentFor(name);
 					if (live() && !firstSeen.has(name)) {
-						firstSeen.set(name, {
-							span: [content.nameToken.start, content.nameToken.end],
-							moduleId: file,
-						});
+						firstSeen.set(name, { span: named.span, moduleId: file });
 					}
 					// The attribute tail: the inheritable attributes only (a
 					// segment is a place-maker, not a place - size/addrsize are
@@ -1675,17 +1709,12 @@ function collect(
 					break;
 				}
 				case "discard": {
-					const file = content.nameToken.origin ?? moduleId;
-					const name = mapSegment(
-						segmentName(content.nameToken, report, file),
-						[content.nameToken.start, content.nameToken.end],
-						file,
-					);
+					const named = evaluateSegmentName(content.name, scope);
+					if (!named) break;
+					const file = named.file;
+					const name = mapSegment(named.name, named.span, file);
 					if (!live()) break; // dead content decides nothing about layout
-					const span: readonly [number, number] = [
-						content.nameToken.start,
-						content.nameToken.end,
-					];
+					const span = named.span;
 					const prior = discards.get(name);
 					if (prior) {
 						report(
@@ -1706,12 +1735,10 @@ function collect(
 				}
 				case "emit":
 				case "emplace": {
-					const file = content.nameToken.origin ?? moduleId;
-					const placed = mapSegment(
-						segmentName(content.nameToken, report, file),
-						[content.nameToken.start, content.nameToken.end],
-						file,
-					);
+					const named = evaluateSegmentName(content.name, scope);
+					if (!named) break;
+					const file = named.file;
+					const placed = mapSegment(named.name, named.span, file);
 					current().items.push({
 						kind: content.type,
 						segment: placed,
@@ -1719,17 +1746,14 @@ function collect(
 						// diagnostics to the macro's file - span and file must
 						// come from the same tokens.
 						moduleId: file,
-						span: [content.nameToken.start, content.nameToken.end],
+						span: named.span,
 						trail: statement.expansionTrail,
 						...(content.type === "emit" &&
 							content.loadOnly && { loadOnly: true as const }),
 						...(content.type === "emplace" &&
 							content.runOnly && { runOnly: true as const }),
 					});
-					rootContentAt(
-						[content.nameToken.start, content.nameToken.end],
-						content.nameToken.origin ?? moduleId,
-					);
+					rootContentAt(named.span, file);
 					// Advance the running location by the placed segment's
 					// previous-pass size, so `*` after a placement (an `.if`
 					// bounds check, say) is meaningful - one pass of lag the
@@ -2508,21 +2532,6 @@ function mapsEqual(
 		if (b.get(key) !== value) return false;
 	}
 	return true;
-}
-
-function segmentName(
-	token: { text: string; start: number; end: number },
-	report: Reporter,
-	file: string,
-): string {
-	return decodeStringLiteral(token.text, (escape) =>
-		report(
-			Codes.UnknownEscape,
-			`Unknown escape sequence "\\${escape}"`,
-			[token.start, token.end],
-			file,
-		),
-	);
 }
 
 /**
@@ -3870,12 +3879,39 @@ function lint(
 			),
 		);
 	}
+	// Unused parameters (statement and expression macros): a leading `_`
+	// marks one deliberately unused; `.out` params are the caller's to use.
+	const parameterSites: {
+		file: string;
+		span: readonly [number, number];
+		name: string;
+		owner: string;
+	}[] = [];
+	const considerParameter = (key: string, definition: Definition): void => {
+		if (referenced.has(key)) return;
+		const name = key.slice(key.lastIndexOf(SEP) + 1);
+		if (name.startsWith("_")) return;
+		const owner = key.slice(0, key.lastIndexOf(SEP));
+		const ownerName = owner.slice(owner.lastIndexOf(SEP) + 1);
+		const text = sources.get(definition.file)?.source ?? "";
+		if (/\.out\s*$/i.test(text.slice(0, definition.start))) return;
+		parameterSites.push({
+			file: definition.file,
+			span: [definition.start, definition.end],
+			name,
+			owner: ownerName,
+		});
+	};
 	const consider = (
 		key: string,
 		definition: Definition,
 		macro: boolean,
 	): void => {
-		if (definition.kind === "parameter" || definition.kind === "module") return;
+		if (definition.kind === "parameter") {
+			considerParameter(key, definition);
+			return;
+		}
+		if (definition.kind === "module") return;
 		const module = key.slice(0, key.indexOf(SEP));
 		const name = macro
 			? key.slice(module.length + 2)
@@ -3910,6 +3946,14 @@ function lint(
 		consider(key, definition, false);
 	for (const [key, definition] of macroNav.definitions)
 		consider(key, definition, true);
+	for (const site of parameterSites) {
+		warn(
+			Codes.UnusedParameter,
+			`Parameter "${site.name}" of "${site.owner}" is never used - name it \`_${site.name}\` to keep it`,
+			site.span,
+			site.file,
+		);
+	}
 	for (const site of sites.values()) {
 		if (site.used) continue;
 		const display = spelled(site.file, site.span) || site.name;

@@ -151,7 +151,7 @@ describe("errors", () => {
 		expect(evalSrc('"a" + 1')).toEqual({
 			value: undefined,
 			reports: [
-				"Cannot add a string and an integer - concatenation is same-type only",
+				"Cannot add a string and an integer - `+` combines like with like: strings, lists, or dictionaries",
 			],
 		});
 	});

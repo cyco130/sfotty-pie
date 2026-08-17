@@ -1755,6 +1755,24 @@ function calleeName(callee: Expression): string {
 	return "The expression";
 }
 
+function isDict(value: Value | undefined): value is DictValue {
+	return (
+		typeof value === "object" &&
+		value !== null &&
+		value.type === "dict" &&
+		value.entries.size > 0
+	);
+}
+/** The transparent empty aggregate, `{}` - an empty dict or empty list. */
+function isEmpty(value: Value | undefined): boolean {
+	return (
+		typeof value === "object" &&
+		value !== null &&
+		((value.type === "dict" && value.entries.size === 0) ||
+			(value.type === "list" && value.entries.length === 0))
+	);
+}
+
 function isAddressValue(value: Value | undefined): value is AddressValue {
 	return (
 		typeof value === "object" && value !== null && value.type === "address"
@@ -2345,7 +2363,7 @@ function infix(expr: InfixExpression, env: EvalEnv): Value | undefined {
 			if (typeof lv !== "string" || typeof rv !== "string") {
 				env.report(
 					Codes.ConcatType,
-					`Cannot add ${aKind(lv)} and ${aKind(rv)} - concatenation is same-type only`,
+					`Cannot add ${aKind(lv)} and ${aKind(rv)} - \`+\` combines like with like: strings, lists, or dictionaries`,
 					getExpressionLocation(expr),
 					getExpressionOrigin(expr),
 				);
@@ -2353,13 +2371,32 @@ function infix(expr: InfixExpression, env: EvalEnv): Value | undefined {
 			}
 			return lv + rv;
 		}
+		// Dictionaries merge, the right side's keys winning (JS spread:
+		// `defaults + overrides`); the transparent `{}` merges as empty.
+		const lDict = isDict(lv);
+		const rDict = isDict(rv);
+		if ((lDict && rDict) || (lDict && isEmpty(rv)) || (rDict && isEmpty(lv))) {
+			const entries = new Map<string, Value | undefined>();
+			if (lDict) for (const [k, v] of lv.entries) entries.set(k, v);
+			if (rDict) for (const [k, v] of rv.entries) entries.set(k, v);
+			return { type: "dict", entries };
+		}
+		if (lDict || rDict) {
+			env.report(
+				Codes.ConcatType,
+				`Cannot add ${aKind(lv)} and ${aKind(rv)} - \`+\` combines like with like: strings, lists, or dictionaries`,
+				getExpressionLocation(expr),
+				getExpressionOrigin(expr),
+			);
+			return undefined;
+		}
 		const lList = listEntries(lv);
 		const rList = listEntries(rv);
 		if (lList !== undefined || rList !== undefined) {
 			if (lList === undefined || rList === undefined) {
 				env.report(
 					Codes.ConcatType,
-					`Cannot add ${aKind(lv)} and ${aKind(rv)} - concatenation is same-type only`,
+					`Cannot add ${aKind(lv)} and ${aKind(rv)} - \`+\` combines like with like: strings, lists, or dictionaries`,
 					getExpressionLocation(expr),
 					getExpressionOrigin(expr),
 				);

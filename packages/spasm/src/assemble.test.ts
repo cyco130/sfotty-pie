@@ -3948,13 +3948,13 @@ describe("concatenation", () => {
 
 	test("mixing types is an error, not a coercion", () => {
 		expect(asm('.byte .length("a" + 1)\n').messages).toEqual([
-			"Cannot add a string and an integer - concatenation is same-type only",
+			"Cannot add a string and an integer - `+` combines like with like: strings, lists, or dictionaries",
 		]);
 		expect(asm("T = { 1 }\n.byte .length(T + 2)\n").messages).toEqual([
-			"Cannot add a list and an integer - concatenation is same-type only",
+			"Cannot add a list and an integer - `+` combines like with like: strings, lists, or dictionaries",
 		]);
 		expect(asm('T = { 1 }\n.byte .length(T + "x")\n').messages).toEqual([
-			"Cannot add a list and a string - concatenation is same-type only",
+			"Cannot add a list and a string - `+` combines like with like: strings, lists, or dictionaries",
 		]);
 	});
 
@@ -6124,6 +6124,28 @@ describe("lint: unused parameters; segment names as expressions", () => {
 		expect(bytes).toEqual([1, 2]);
 		expect(asm(".emit 5\n").messages).toEqual([
 			"Segment name must be a string",
+		]);
+	});
+});
+
+describe("dictionary merge with +", () => {
+	test("right-hand keys win; left keys keep their order; {} is the empty dict", () => {
+		const { bytes, messages } = asm(
+			"D = { A_: 1, B_: 2 }\nE = { B_: 20, C_: 30 }\nM = D + E\n" +
+				".byte M::A_, M::B_, M::C_, .length(.entries(M))\n" +
+				".assert (D + {})::A_ = 1 && ({} + E)::C_ = 30\n" +
+				'.assert .entries(M)[0]::key = "A_" && .entries(M)[2]::key = "C_"\n',
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([1, 20, 30, 3]);
+	});
+
+	test("a dictionary and a list or scalar do not add", () => {
+		expect(asm("V = { A_: 1 } + { 1 }\n").messages).toEqual([
+			"Cannot add a dictionary and a list - `+` combines like with like: strings, lists, or dictionaries",
+		]);
+		expect(asm("V = { A_: 1 } + 5\n").messages).toEqual([
+			"Cannot add a dictionary and an integer - `+` combines like with like: strings, lists, or dictionaries",
 		]);
 	});
 });

@@ -628,6 +628,7 @@ A dictionary is an ordinary value. It can be aliased (`Alias = JoystickBits`), p
 - **A duplicate key is an error**, and `::` on something that isn't a dictionary says so.
 - **Keys are ordinary identifiers**, which means the reserved register names `a`, `x`, `y` cannot be keys (write `A4`, not `A`).
 - **A dictionary is not an address** - `:=` rejects it - **and not data**: `.byte N` is an error, `.byte N::V` is what you meant.
+- **Dynamic access**: `d[key]` with a string key reads an entry by a computed name (`::` is the static spelling); a missing key is an error at the site, so `.has_key(d, k) ? d[k] : .null` is the optional-access idiom (the ternary is lazy).
 - **Data-driven construction**: `.from_entries(list)` is the inverse of `.entries` - it builds a dictionary from `{ key: "name", value: v }` entries (any string key; a repeated key takes the last value), for the cases where the key set is only known from data (`.from_entries({ { key: output, value: 1 } })`).
 - **Lists as sets**: `.contains(list, value)` tests membership by `=`'s rules; with a settable symbol, `.if !.contains(seen, name)` / `.set seen = seen + { name }` is the "do this once per name" idiom.
 - **`+` merges dictionaries**: `defaults + overrides` is a new dictionary with both key sets, the right side winning on a shared key (JS spread), the left side's key order first. `{}` merges as the empty dictionary. Mixing a dictionary with a list or scalar is an error, like any cross-kind `+`.

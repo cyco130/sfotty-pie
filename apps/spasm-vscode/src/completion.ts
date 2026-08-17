@@ -119,6 +119,9 @@ export function buildCompletions(
 // top-level comma. `.define_segment "X"` likewise, with `addrspace` only.
 const LABEL_DEFINITION = /^[ \t]*(?:\.export[ \t]+)?@?[A-Za-z_]\w*[ \t]*:=/;
 const DEFINE_SEGMENT = /^[ \t]*\.define_segment[ \t]+"[^"]*"/i;
+// `.import "x"` / `name = .import "x"` - the tail takes `segment_map:`.
+const IMPORT_HEAD =
+	/^[ \t]*(?:(?:\.export[ \t]+)?|@?[A-Za-z_]\w*[ \t]*=[ \t]*)\.import[ \t]+"[^"]*"/i;
 // The cursor is on an attribute key: a top-level comma, then a partial word.
 const ATTRIBUTE_KEY = /,[ \t]*[A-Za-z_]?\w*$/;
 
@@ -144,6 +147,9 @@ function attributeCompletions(
 	} else if (DEFINE_SEGMENT.test(linePrefix)) {
 		keys = SEGMENT_ATTRIBUTES;
 		tailStart = DEFINE_SEGMENT.exec(linePrefix)![0].length;
+	} else if (IMPORT_HEAD.test(linePrefix)) {
+		keys = ["segment_map"];
+		tailStart = IMPORT_HEAD.exec(linePrefix)![0].length;
 	} else {
 		return undefined;
 	}

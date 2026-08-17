@@ -151,6 +151,9 @@ export const Codes = {
 	LibraryImportsSideEffects: "SP3045",
 	LibraryPlacement: "SP3046",
 	WeakOperand: "SP3047",
+	SegmentNotInMap: "SP3048",
+	SegmentMapType: "SP3049",
+	SegmentMapIncomplete: "SP3050",
 
 	// 6xxx - lints (warnings)
 	UnusedSymbol: "SP6001",

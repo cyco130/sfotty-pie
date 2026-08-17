@@ -1069,6 +1069,7 @@ function recordParamUses(
 				case "segment":
 				case "push":
 				case "dbgchannel":
+				case "segment-map":
 					walkExpr(content.expression);
 					break;
 				default:
@@ -1546,6 +1547,7 @@ function substituteContent(
 			);
 			break;
 		case "dbgchannel":
+		case "segment-map":
 			content.keywordToken.origin = content.keywordToken.origin ?? origin;
 			content.expression = substituteExpr(
 				content.expression,
@@ -2008,6 +2010,7 @@ function validateBody(
 					if (content.message) check(content.message);
 					break;
 				case "dbgchannel":
+				case "segment-map":
 					check(content.expression);
 					break;
 				default:
@@ -2242,6 +2245,7 @@ export function visitContentExpressions(
 			if (content.anchor) visitExpression(content.anchor, visit);
 			break;
 		case "dbgchannel":
+		case "segment-map":
 			visitExpression(content.expression, visit);
 			break;
 		case "export":

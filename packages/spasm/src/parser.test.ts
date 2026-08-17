@@ -104,6 +104,8 @@ function content(c: StatementContent): string {
 			return ".endgroup";
 		case "library":
 			return ".library";
+		case "segment-map":
+			return `.segment_map ${expr(c.expression)}`;
 		case "assignment":
 			return `${c.varToken ? ".var " : ""}${c.identifier.text}${
 				c.params ? `(${c.params.map((p) => p.nameToken.text).join(", ")})` : ""

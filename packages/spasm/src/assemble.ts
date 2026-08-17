@@ -314,7 +314,13 @@ export function assemble(
 	for (const error of errors) error.file = name;
 	diagnostics.push(...errors);
 	const modules: LoadedModule[] = [
-		{ id: name, sourceFile, statements: module.statements, imports: [] },
+		{
+			id: name,
+			path: name,
+			sourceFile,
+			statements: module.statements,
+			imports: [],
+		},
 	];
 	return assembleModules(modules, name, diagnostics, options);
 }
@@ -807,7 +813,19 @@ function assembleModules(
 	// block with a source excerpt, when its module is known; notes follow as
 	// `note:` blocks in the same shape. Both a plain and an ANSI-colored form
 	// are pre-rendered; consumers pick by whether they're writing to a tty.
-	const sourceFiles = new Map(loaded.map((m) => [m.id, m.sourceFile]));
+	// Module *instances* (a mapped import) share their file's source: source
+	// lookups key by instance id and by path both, and everything that
+	// leaves this function names files by *path* (tooling shows files; the
+	// instance id is internal bookkeeping).
+	const sourceFiles = new Map<string, SourceFile>();
+	const pathOf = new Map<string, string>();
+	for (const m of loaded) {
+		sourceFiles.set(m.id, m.sourceFile);
+		sourceFiles.set(m.path, m.sourceFile);
+		pathOf.set(m.id, m.path);
+	}
+	const toPath = (file: string | undefined): string | undefined =>
+		file === undefined ? undefined : (pathOf.get(file) ?? file);
 	const formatOne = (
 		span: { start: number; end: number; file?: string },
 		kind: string,
@@ -850,6 +868,8 @@ function assembleModules(
 
 	const all = [...priorDiagnostics, ...diagnostics];
 	for (const message of all) {
+		message.file = toPath(message.file);
+		for (const note of message.notes ?? []) note.file = toPath(note.file);
 		const render = (color: boolean) =>
 			[
 				formatOne(message, message.type, message.code, message.message, color),
@@ -865,26 +885,37 @@ function assembleModules(
 	// navigate like symbol references. Macro navigation (collected once, at
 	// expansion) merges in under its own key namespace.
 	const definitions = scopes.definitions();
-	const references = scopes.references();
+	const references = new Map<string, Reference[]>();
+	// References key by file path (an instance's references join its file's).
+	for (const [file, list] of scopes.references()) {
+		const path = toPath(file)!;
+		const merged = references.get(path);
+		if (merged) merged.push(...list);
+		else references.set(path, [...list]);
+	}
 	for (const [key, definition] of macroNav.definitions) {
 		definitions.set(key, definition);
 	}
 	for (const [file, list] of macroNav.references) {
-		const merged = references.get(file);
+		const path = toPath(file)!;
+		const merged = references.get(path);
 		if (merged) merged.push(...list);
-		else references.set(file, list);
+		else references.set(path, [...list]);
+	}
+	for (const definition of definitions.values()) {
+		definition.file = toPath(definition.file)!;
 	}
 	for (const module of modules) {
 		definitions.set(module.id, {
-			file: module.id,
+			file: module.path,
 			start: 0,
 			end: 0,
 			kind: "module",
 			value: undefined,
 		});
 		if (!module.imports.length) continue;
-		const list = references.get(module.id) ?? [];
-		if (!references.has(module.id)) references.set(module.id, list);
+		const list = references.get(module.path) ?? [];
+		if (!references.has(module.path)) references.set(module.path, list);
 		for (const record of module.imports) {
 			list.push({
 				start: record.span[0],
@@ -909,7 +940,20 @@ function assembleModules(
 		symbols: scopes.resolvedFor(entryId),
 		definitions,
 		references,
-		moduleScopes: scopes.moduleScopes(macroNav.exports),
+		// Per-path visibility (a mapped instance's equals its file's; import
+		// ids inside become paths too).
+		moduleScopes: new Map(
+			[...scopes.moduleScopes(macroNav.exports)].map(([id, scope]) => [
+				toPath(id)!,
+				{
+					...scope,
+					splats: scope.splats.map((s) => toPath(s)!),
+					bindings: new Map(
+						[...scope.bindings].map(([name, bound]) => [name, toPath(bound)!]),
+					),
+				},
+			]),
+		),
 		diagnostics: all,
 		debugInfo: finalizeDebugInfo(debugRecords, sourceFiles),
 		segments: segmentSummary,
@@ -1172,10 +1216,69 @@ function collect(
 		const segmentFor = (name: string): Segment =>
 			live() ? getSegment(name) : scratchSegment(name);
 		locationsOf = () => (live() ? locations : deadLocations);
-		let currentName = "OUTPUT"; // reset per module
+		let currentName = "OUTPUT"; // reset per module (the mapped, real name)
+		let logicalName = "OUTPUT"; // as written - what `.segment()` answers
 		// Where content goes *right now*: the real segment if the unit is
 		// live, scratch otherwise.
 		const current = (): Segment => segmentFor(currentName);
+		// The lexical segment map (`.segment_map {...}`): while one is in
+		// force, every segment name written in this module's text (the
+		// shorthands included) is looked up in it - and must be in it. The
+		// root, OUTPUT, is exempt. `.segment_map .null` clears.
+		let segmentMap:
+			| { entries: ReadonlyMap<string, string>; site: SegmentSite }
+			| undefined;
+		// The instance's map (`.import "x", segment_map: {...}`) applies after
+		// the lexical one; both are complete - a name either lacks is an
+		// error at the use, and the instance's missing names are summarized
+		// at the import once collect is done.
+		const instanceMap = module.segmentMap;
+		const missingInInstance = new Set<string>();
+		const mapSegment = (
+			name: string,
+			span: readonly [number, number],
+			file: string,
+		): string => {
+			if (name === "OUTPUT") return name;
+			let mapped = name;
+			if (segmentMap) {
+				const lexical = segmentMap.entries.get(name);
+				if (lexical === undefined) {
+					report(
+						Codes.SegmentNotInMap,
+						`Segment "${name}" is not in the segment map in force here - a segment map is complete: name every segment this text uses`,
+						span,
+						file,
+						{
+							notes: [
+								noteAt(
+									"Segment map set here",
+									segmentMap.site.span,
+									segmentMap.site.moduleId,
+								),
+							],
+						},
+					);
+				} else {
+					mapped = lexical;
+				}
+			}
+			if (instanceMap) {
+				const instance = instanceMap.get(mapped);
+				if (instance === undefined) {
+					missingInInstance.add(mapped);
+					report(
+						Codes.SegmentNotInMap,
+						`Segment "${mapped}" is not in this module instance's segment map`,
+						span,
+						file,
+					);
+				} else {
+					mapped = instance;
+				}
+			}
+			return mapped;
+		};
 		// Whether the module's root has content (bytes, labels, placements):
 		// importing such a module *is* using it, for the unused-import lint.
 		let rootContent = false;
@@ -1264,9 +1367,11 @@ function collect(
 		// directives and the `.dbgchannel()` expression.
 		let debugChannel = "";
 		const hooks: StackHooks = {
-			currentSegment: () => currentName,
+			currentSegment: () => logicalName,
 			currentAttributes: () => attributesOf(current()),
-			segmentInfo,
+			// `.segment("X")` names a segment as written here: through the map.
+			segmentInfo: (name) =>
+				segmentInfo(segmentMap ? (segmentMap.entries.get(name) ?? name) : name),
 			variables,
 			defineVariable: (key, value) => variables.set(key, value),
 			defining,
@@ -1349,7 +1454,11 @@ function collect(
 					break;
 				case "define-segment": {
 					const file = content.nameToken.origin ?? moduleId;
-					const name = segmentName(content.nameToken, report, file);
+					const name = mapSegment(
+						segmentName(content.nameToken, report, file),
+						[content.nameToken.start, content.nameToken.end],
+						file,
+					);
 					const segment = segmentFor(name);
 					if (live() && !firstSeen.has(name)) {
 						firstSeen.set(name, {
@@ -1461,12 +1570,14 @@ function collect(
 					}
 					// A textual segment switch ends any label's auto-size run in
 					// the segment being left, even if that segment continues later.
-					if (value !== currentName) {
+					const mappedName = mapSegment(value, span, file);
+					if (mappedName !== currentName) {
 						current().items.push({ kind: "boundary" });
 					}
-					currentName = value;
-					if (live() && !firstSeen.has(value)) {
-						firstSeen.set(value, { span, moduleId: file });
+					logicalName = value;
+					currentName = mappedName;
+					if (live() && !firstSeen.has(mappedName)) {
+						firstSeen.set(mappedName, { span, moduleId: file });
 					}
 					break;
 				}
@@ -1494,8 +1605,15 @@ function collect(
 					break;
 				}
 				case "segment-shorthand": {
-					// `.code` -> "CODE", `.rodata` -> "RODATA", etc.
-					const name = content.keyword.text.slice(1).toUpperCase();
+					// `.code` -> "CODE", `.rodata` -> "RODATA", etc. (through the
+					// segment map, if one is in force).
+					const logical = content.keyword.text.slice(1).toUpperCase();
+					const name = mapSegment(
+						logical,
+						[content.keyword.start, content.keyword.end],
+						content.keyword.origin ?? moduleId,
+					);
+					logicalName = logical;
 					currentName = name;
 					if (live() && !firstSeen.has(name)) {
 						firstSeen.set(name, {
@@ -1507,7 +1625,11 @@ function collect(
 				}
 				case "discard": {
 					const file = content.nameToken.origin ?? moduleId;
-					const name = segmentName(content.nameToken, report, file);
+					const name = mapSegment(
+						segmentName(content.nameToken, report, file),
+						[content.nameToken.start, content.nameToken.end],
+						file,
+					);
 					if (!live()) break; // dead content decides nothing about layout
 					const span: readonly [number, number] = [
 						content.nameToken.start,
@@ -1534,7 +1656,11 @@ function collect(
 				case "emit":
 				case "emplace": {
 					const file = content.nameToken.origin ?? moduleId;
-					const placed = segmentName(content.nameToken, report, file);
+					const placed = mapSegment(
+						segmentName(content.nameToken, report, file),
+						[content.nameToken.start, content.nameToken.end],
+						file,
+					);
 					current().items.push({
 						kind: content.type,
 						segment: placed,
@@ -1908,6 +2034,62 @@ function collect(
 					);
 					break;
 				}
+				case "segment-map": {
+					const env = scopedEnv(
+						moduleEnv(
+							moduleId,
+							scopes,
+							locationOf(currentName),
+							report,
+							target,
+							hooks,
+						),
+						scope,
+					);
+					const value = evaluate(content.expression, env);
+					const span = getExpressionLocation(content.expression);
+					const file = getExpressionOrigin(content.expression) ?? moduleId;
+					if (value === undefined) {
+						report(
+							Codes.SegmentMapType,
+							"Segment map did not resolve - it must be a dictionary of strings, known when the statement is reached",
+							span,
+							file,
+						);
+						break;
+					}
+					if (typeof value === "object" && value.type === "null") {
+						segmentMap = undefined;
+						break;
+					}
+					if (typeof value !== "object" || value.type !== "dict") {
+						report(
+							Codes.SegmentMapType,
+							`A segment map is a dictionary of strings, not ${aKind(value)}`,
+							span,
+							file,
+						);
+						break;
+					}
+					const entries = new Map<string, string>();
+					let bad = false;
+					for (const [key, entry] of value.entries) {
+						if (typeof entry !== "string") {
+							report(
+								Codes.SegmentMapType,
+								`Segment map entry "${key}" must be a string segment name`,
+								span,
+								file,
+							);
+							bad = true;
+							continue;
+						}
+						entries.set(key, entry);
+					}
+					if (bad) break;
+					segmentMap = { entries, site: { span, moduleId: file } };
+					break;
+				}
 				case "library":
 					if (units.length !== 1 || blockDepth !== 0) {
 						report(
@@ -2145,6 +2327,14 @@ function collect(
 		for (const statement of module.statements) collectStatement(statement);
 		if (rootContent) rootsWithContent.add(moduleId);
 		if (libraryToken) libraries.add(moduleId);
+		if (missingInInstance.size && module.importedAt) {
+			report(
+				Codes.SegmentMapIncomplete,
+				`The segment_map for "${module.path}" is missing: ${[...missingInInstance].sort().join(", ")}`,
+				module.importedAt.span,
+				module.importedAt.importerId,
+			);
+		}
 		for (const opener of openers) {
 			report(
 				Codes.GroupNotClosed,

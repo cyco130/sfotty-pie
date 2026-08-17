@@ -5844,3 +5844,140 @@ describe(".weak", () => {
 		expect([...r.output]).toEqual([1]);
 	});
 });
+
+describe(".segment_map (lexical)", () => {
+	test("shorthands and explicit names route through the map; .segment() answers the logical name", () => {
+		const { bytes, messages } = asm(
+			'.define_segment "PROBE_CODE"\n.define_segment "PROBE_DATA"\n' +
+				'.segment_map { CODE: "PROBE_CODE", DATA: "PROBE_DATA", OUTPUT: "OUTPUT" }\n' +
+				'.code\n\tnop\n.segment "DATA"\n.byte 7\n' +
+				'.assert .segment() = "DATA"\n' +
+				'.byte .sizeof(.segment("CODE")::load)\n' + // reads through the map
+				".segment_map .null\n" +
+				'.segment "OUTPUT"\n.emit "PROBE_CODE"\n.emit "PROBE_DATA"\n',
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([0xea, 7, 1]);
+	});
+
+	test("a macro expanded in a mapped region sees the map", () => {
+		const { bytes, messages } = asm(
+			".macro emit_marker\n.rodata\n\t.byte $EE\n.endmacro\n" +
+				'.segment_map { RODATA: "PROBE_RODATA", OUTPUT: "OUTPUT" }\n' +
+				"emit_marker\n" +
+				".segment_map .null\n" +
+				'.segment "OUTPUT"\n.emit "PROBE_RODATA"\n',
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([0xee]);
+	});
+
+	test("the map is complete: an unmapped name is an error, OUTPUT exempt", () => {
+		const { messages } = asm(
+			'.segment_map { CODE: "PROBE_CODE" }\n.code\n\tnop\n.data\n\t.byte 1\n' +
+				'.segment "OUTPUT"\n.emit "PROBE_CODE"\n.discard "DATA"\n',
+		);
+		expect(messages).toEqual([
+			'Segment "DATA" is not in the segment map in force here - a segment map is complete: name every segment this text uses',
+			'Segment "PROBE_CODE" is not in the segment map in force here - a segment map is complete: name every segment this text uses',
+			'Segment "DATA" is not in the segment map in force here - a segment map is complete: name every segment this text uses',
+		]);
+	});
+
+	test("the value must be a dictionary of strings, resolved when reached", () => {
+		expect(asm(".segment_map 5\n").messages).toEqual([
+			"A segment map is a dictionary of strings, not an integer",
+		]);
+		expect(asm(".segment_map { CODE: 1 }\n").messages).toEqual([
+			'Segment map entry "CODE" must be a string segment name',
+		]);
+	});
+});
+
+describe("module instancing: .import ..., segment_map:", () => {
+	test("a mapped import is a distinct instance whose segments route through the map; the plain one is untouched", async () => {
+		const host = memHost({
+			main:
+				'.define_segment "CODE"\n.define_segment "PROBE_CODE"\n' +
+				'probe = .import "lib", segment_map: { CODE: "PROBE_CODE" }\n' +
+				'.import "lib"\n' +
+				"\tjsr probe::routine\n\tjsr routine\n" +
+				'.emit "PROBE_CODE"\n.emit "CODE"\n',
+			lib: ".code\n.export routine:\n\trts\n",
+		});
+		const r = await assemble("main", host);
+		expect(errors(r)).toEqual([]);
+		// Two copies: one in PROBE_CODE, one in CODE, at different addresses.
+		expect([...r.output]).toEqual([
+			0x20, 0x06, 0x00, 0x20, 0x07, 0x00, 0x60, 0x60,
+		]);
+	});
+
+	test("the map is transitive, composing outer-after-inner", async () => {
+		const host = memHost({
+			main:
+				'.define_segment "PROBE_CODE"\n.define_segment "PROBE_FAST"\n' +
+				'probe = .import "lib", segment_map: { CODE: "PROBE_CODE", FAST: "PROBE_FAST" }\n' +
+				"\tjsr probe::entry\n" +
+				'.emit "PROBE_CODE"\n.emit "PROBE_FAST"\n',
+			// lib puts its helper in FAST via its own map; the probe instance's
+			// map then sends FAST to PROBE_FAST.
+			lib: '.import "helper", segment_map: { CODE: "FAST" }\n.code\n.export entry:\n\tjmp helper_fn\n',
+			helper: ".code\n.export helper_fn:\n\trts\n",
+		});
+		const r = await assemble("main", host);
+		expect(errors(r)).toEqual([]);
+		// main: jsr entry (3), PROBE_CODE: jmp helper_fn (3), PROBE_FAST: rts (1)
+		expect([...r.output]).toEqual([0x20, 0x03, 0x00, 0x4c, 0x06, 0x00, 0x60]);
+	});
+
+	test("completeness: an unmapped segment errors at the use and is summarized at the import", async () => {
+		const host = memHost({
+			main: 'probe = .import "lib", segment_map: { CODE: "PROBE_CODE" }\n\tjsr probe::routine\n.emit "PROBE_CODE"\n',
+			lib: ".code\n.export routine:\n\trts\n.data\n\t.byte 1\n",
+		});
+		const r = await assemble("main", host);
+		expect(errors(r)).toEqual([
+			'Segment "DATA" is not in this module instance\'s segment map',
+			'The segment_map for "lib" is missing: DATA',
+			'Segment "DATA" is never placed - `.emit`, `.emplace`, or `.discard` it',
+		]);
+	});
+
+	test("the map must be a literal dictionary of string literals; unknown attributes error", async () => {
+		const bad = await assemble(
+			"main",
+			memHost({
+				main: 'K = "X"\nlib = .import "lib", segment_map: { CODE: K }\n',
+				lib: "",
+			}),
+		);
+		expect(errors(bad)).toEqual([
+			"An import's `segment_map:` is module identity, decided at load - it must be a literal dictionary of string literals",
+		]);
+		const unknown = await assemble(
+			"main",
+			memHost({ main: 'lib = .import "lib", foo: 1\n', lib: "" }),
+		);
+		expect(errors(unknown)).toEqual([
+			'Unknown import attribute "foo" - "segment_map"',
+		]);
+	});
+
+	test("diagnostics and definitions name the file path, not the instance", async () => {
+		const host = memHost({
+			main: 'probe = .import "lib", segment_map: { CODE: "PROBE_CODE" }\n\tjsr probe::routine\n.emit "PROBE_CODE"\n',
+			lib: ".code\n.export routine:\n\tlda nope\n\trts\n",
+		});
+		const r = await assemble("main", host);
+		const error = r.diagnostics.find((d) => d.message.includes("nope"))!;
+		expect(error.file).toBe("lib");
+		expect(
+			[...r.definitions.values()].every(
+				(d) => d.file === "main" || d.file === "lib",
+			),
+		).toBe(true);
+		expect([...r.references.keys()].every((k) => !k.includes("\0"))).toBe(true);
+		expect([...r.moduleScopes.keys()].sort()).toEqual(["lib", "main"]);
+	});
+});

@@ -21,6 +21,7 @@ For the JavaScript API and the CLI, see the [readme](./readme.md); for the assem
 - [Modules](#modules)
   - [Import specifiers and the standard library](#import-specifiers-and-the-standard-library)
   - [Reference-driven layout: groups](#reference-driven-layout-groups)
+  - [Segment maps](#segment-maps)
   - [Lints](#lints)
 - [Macros](#macros)
 - [Expression macros](#expression-macros)
@@ -465,6 +466,14 @@ memcpy_impl:
 - **`.weak sym`** (a prefix operator, unary tier: `.if .weak sound_init != .null`) is `sym`'s value if the groups it depends on are live _by other references_, and `.null` if not - it never pulls. The "if the sound module got linked, call its init" idiom; a static symbol is always "live".
 - **`.library`** (top of the module) declares the module side-effect free: importing it lays out nothing. Root content of any kind (code, data, labels, `.res`, placements, debug directives, `.reference`) is then an error - "wrap this in a `.group`" - and so is importing a module that has root content. The standard library's modules are `.library`.
 
+### Segment maps
+
+Two programs in one file - a probe stage that runs through `INITAD` and the real program that runs through `RUNAD`, say - each want their own `CODE`/`DATA`/`BSS`, and libraries don't know which stage they're in. A **segment map** answers both halves of that:
+
+- **`.segment_map { CODE: "PROBE_CODE", DATA: "PROBE_DATA", ... }`** is lexical: from that statement on, every segment name written in the module's text - the shorthands (`.code`...), `.segment "X"`, `.define_segment`, `.emit`/`.emplace`/`.discard`, `.segment("X")` reads - is looked up in the map. A macro expanded in the region sees it (expansion is textual). `.segment()` still answers the name as written. `.segment_map .null` clears.
+- **`probe = .import "lib", segment_map: { CODE: "PROBE_CODE", ... }`** makes an _instance_ of the module: `lib` and everything it imports are collected again under that map, as a distinct module - two copies of every routine, one per stage. The map is **transitive** (the instance's own imports get it too; a library's own `segment_map:` on a helper applies first, the instance's map to the result) and it is **module identity**: two imports with the same map share one instance, different maps are different instances, and the value must be a literal dictionary of string literals (it is decided at load). The instance's exports are the same names, so import it namespaced when the plain one is imported too.
+- **A map is complete.** Every segment the mapped text or instance tree uses must have an entry; an unmapped name is an error at the use, and an instance's missing names are summarized at its import ("The segment_map for "lib" is missing: DATA"). Explicit sharing is an identity entry (`RODATA: "RODATA"`); a library that starts using a new segment breaks its mapped importers loudly - that is the point. `OUTPUT`, the root, is exempt. Attributes declared on `CODE` don't carry to `PROBE_CODE` - declare both.
+
 ### Lints
 
 After a successful build spasm reports, as **warnings**: symbols, labels, and macros that are defined but never used (exports count as used - they are API; a mention inside a never-expanded macro body or an untaken `.if` arm counts too); imports nothing in the importer touches (any use of a symbol or macro of the module counts, and a module with root content is used by being imported; a namespaced binding never mentioned); and `.ignore`s that name a used symbol or nothing at all. `.ignore name, ...` silences the unused warning for its names (own symbols, macros, import bindings). Warnings don't fail the build.
@@ -692,6 +701,7 @@ If the pass cap is hit without convergence (rare - it requires pathological layo
 | `.emplace "NAME"`                                          | [Segments and output layout](#segments-and-output-layout)          |
 | `.discard "NAME"`                                          | [Segments and output layout](#segments-and-output-layout)          |
 | `.group` ... `.endgroup` / `.reference sym, ...`           | [Reference-driven layout: groups](#reference-driven-layout-groups) |
+| `.segment_map dict` / `.import "m", segment_map: dict`     | [Segment maps](#segment-maps)                                      |
 | `.ignore sym, ...`                                         | [Lints](#lints)                                                    |
 | `.var name = expr` / `.set name = expr`                    | [Settable symbols](#settable-symbols)                              |
 | `.if cond` / `.elseif cond` / `.else` / `.endif`           | [Conditional assembly](#conditional-assembly)                      |

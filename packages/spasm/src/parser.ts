@@ -159,11 +159,13 @@ class Parser {
 					if (operator.type === "=" && this.#token.type === "import") {
 						const importToken = this.#token;
 						this.#consume();
+						const specToken = this.#expect("string");
 						return {
 							type: "import",
 							importToken,
-							specToken: this.#expect("string"),
+							specToken,
 							binding: identifier,
+							attributes: this.#attributeTail(),
 						};
 					}
 					return this.#finishAssignment(identifier, operator, null);
@@ -286,11 +288,13 @@ class Parser {
 
 			case "import": {
 				this.#consume();
+				const specToken = this.#expect("string");
 				return {
 					type: "import",
 					importToken: token,
-					specToken: this.#expect("string"),
+					specToken,
 					binding: null,
+					attributes: this.#attributeTail(),
 				};
 			}
 
@@ -484,6 +488,19 @@ class Parser {
 				this.#consume();
 				return {
 					type: "dbgchannel",
+					keywordToken: token,
+					expression: this.#expression(1),
+				};
+			}
+
+			// `.segment_map { CODE: "PROBE_CODE", ... }` - the lexical segment
+			// map: from here on, every segment name in this module's text
+			// (shorthands included) is looked up in it - and must be in it.
+			// `.segment_map .null` clears.
+			case "segment_map": {
+				this.#consume();
+				return {
+					type: "segment-map",
 					keywordToken: token,
 					expression: this.#expression(1),
 				};
@@ -2043,6 +2060,7 @@ export type StatementContent =
 	| GroupMarker
 	| EndGroupMarker
 	| LibraryDirective
+	| SegmentMapDirective
 	| DefineSegment
 	| Segment
 	| Emit
@@ -2202,6 +2220,13 @@ export interface DbgAssert {
 export interface DbgChannel {
 	type: "dbgchannel";
 	keywordToken: Token<"dbgchannel">;
+	expression: Expression;
+}
+
+/** `.segment_map dict` - the lexical segment-name map (see collect). */
+export interface SegmentMapDirective {
+	type: "segment-map";
+	keywordToken: Token<"segment_map">;
 	expression: Expression;
 }
 
@@ -2553,6 +2578,10 @@ export interface Import {
 	specToken: Token<"string">;
 	/** `name = .import "m"` binds the module's export dict; null = splat. */
 	binding: Token<"identifier"> | null;
+	/** `segment_map: { ... }` - instancing: the imported module (and its
+	 * imports) collected under that segment map, as a distinct module. The
+	 * value must be a literal (it's module identity, decided at load). */
+	attributes: Attribute[];
 }
 
 export interface Export {

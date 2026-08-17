@@ -5310,10 +5310,18 @@ describe("settable symbols: .var / .set", () => {
 		]);
 	});
 
-	test("never exported", () => {
-		expect(asm(".export .var n = 1\n").messages).toEqual([
-			"A settable symbol (`.var`) is module-private and cannot be exported",
-		]);
+	test("exported: importers read it, and may .set it through a splat import", async () => {
+		const host = memHost({
+			main:
+				'.import "lib"\n.byte n\n.set n = n + 5\n.byte n\nbump\n.byte n\n' +
+				'lib = .import "lib"\n.byte lib::n\n',
+			lib: ".export .var n = 1\n.export .macro bump\n\t.set n = n + 1\n.endmacro\n",
+		});
+		const r = await assemble("main", host);
+		expect(r.diagnostics.map((d) => d.message)).toEqual([]);
+		// The library's text precedes the importer's, so its final value (1)
+		// is what the importer first sees; sets from either side chain.
+		expect([...r.output]).toEqual([1, 6, 7, 7]);
 	});
 
 	test("a macro's .set reaches the writing module's variable, per expansion", () => {
@@ -5338,7 +5346,7 @@ describe("settable symbols: .var / .set", () => {
 		).toEqual(['Undefined symbol "t"']);
 	});
 
-	test("across modules: a library macro's counter lives in the library", async () => {
+	test("across modules: a private library counter is reachable only through the library's macros", async () => {
 		const host = memHost({
 			main: '.import "lib"\ncount\ncount\n.byte total()\n',
 			lib:
@@ -5347,8 +5355,19 @@ describe("settable symbols: .var / .set", () => {
 		});
 		const r = await assemble("main", host);
 		expect(r.diagnostics.map((d) => d.message)).toEqual([]);
-		// total() pinned n at its definition (0) - see the expression-macro rule.
-		expect([...r.output]).toEqual([0]);
+		// total() reads n where it is applied - after two counts.
+		expect([...r.output]).toEqual([2]);
+		expect(
+			(
+				await assemble(
+					"main",
+					memHost({
+						...{ main: '.import "lib"\n.set n = 3\n' },
+						lib: ".var n = 0\n",
+					}),
+				)
+			).diagnostics.map((d) => d.message),
+		).toEqual(['Undefined symbol "n" - `.set` updates a `.var` defined above']);
 	});
 
 	test(".for: a body .var is per iteration; a .set on an outer var accumulates", () => {
@@ -5375,14 +5394,16 @@ describe("settable symbols: .var / .set", () => {
 		expect(bytes).toEqual([0, 0, 0, 9]);
 	});
 
-	test("expression macros pin variables at their definition", () => {
+	test("expression macros read variables where they are applied", () => {
 		const { bytes, messages } = asm(
-			".var n = 1\nF(v) = v + n\n.set n = 100\n.byte F(1), n\n",
+			".var n = 1\nF(v) = v + n\n.byte F(1)\n.set n = 100\n.byte F(1), n\n",
 		);
 		expect(messages).toEqual([]);
-		expect(bytes).toEqual([2, 100]);
-		// Defined before the .var: nothing to pin, and no forward reference.
-		expect(asm("G() = m\n.var m = 1\n.byte G()\n").messages).toEqual([
+		expect(bytes).toEqual([2, 101, 100]);
+		// Defined before the .var and applied after it: fine - the read
+		// happens at the application. Applied before: no forward reference.
+		expect(asm("G() = m\n.var m = 1\n.byte G()\n").bytes).toEqual([1]);
+		expect(asm("G() = m\n.byte G()\n.var m = 1\n").messages).toEqual([
 			'Undefined symbol "m"',
 		]);
 	});

@@ -102,7 +102,7 @@ export const Codes = {
 	WriteToReadOnly: "SP2080",
 	SetOfNonVariable: "SP2081",
 	SetBeforeVar: "SP2082",
-	VariableExported: "SP2083",
+	VariableExported: "SP2083", // burned: `.export .var` allowed after all
 
 	// 3xxx - encoding, layout, and segments
 	UnknownMnemonic: "SP3001",

@@ -120,10 +120,23 @@ export class Scopes {
 		return this.#table.kindOf(moduleId + SEP + name);
 	}
 
-	/** Update a variable's table value (its `.set`); reads go through the
-	 * collect-time variable table, this keeps hover/convergence honest. */
-	assignLocal(moduleId: string, name: string, value: Value | undefined): void {
-		this.#table.assign(moduleId + SEP + name, value);
+	/** The qualified key and kind `name` resolves to from `moduleId` (own
+	 * scope, then splat imports), if defined (any pass). */
+	resolvedKind(
+		moduleId: string,
+		name: string,
+	): { key: string; kind: SymbolKind } | undefined {
+		const key = this.resolutionTarget(moduleId, name);
+		if (key === undefined) return undefined;
+		const kind = this.#table.kindOf(key);
+		return kind === undefined ? undefined : { key, kind };
+	}
+
+	/** Update a variable's table value (its `.set`) by qualified key; reads go
+	 * through the collect-time variable table, this keeps hover/convergence
+	 * honest. */
+	assign(key: string, value: Value | undefined): void {
+		this.#table.assign(key, value);
 	}
 
 	/** Resolve `name` as seen from `moduleId`: own scope, then splat imports. */
@@ -332,8 +345,7 @@ export function exportedNames(module: {
 		if (content?.type !== "export") continue;
 		if (content.nameToken) names.add(content.nameToken.text);
 		else if (content.content?.type === "assignment") {
-			// (`.export .var` is rejected at collect; a variable never exports.)
-			if (!content.content.varToken) names.add(content.content.identifier.text);
+			names.add(content.content.identifier.text);
 		} else if (
 			content.content?.type === "scope-block" &&
 			content.content.nameToken

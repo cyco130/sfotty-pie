@@ -1,6 +1,5 @@
 import { Codes } from "./codes.ts";
 import { evaluate, type EvalEnv } from "./evaluate.ts";
-import { SEP } from "./symbols.ts";
 import type { Value } from "./value.ts";
 import {
 	getExpressionLocation,
@@ -510,8 +509,6 @@ function foldApplication(
 				}
 				return staticValues.get(name);
 			}
-			const key = (origin ?? fn.moduleId) + SEP + name;
-			if (fn.captured?.has(key)) return fn.captured.get(key);
 			return env.resolve(name, origin ?? fn.moduleId, span);
 		},
 		moduleId: fn.moduleId,

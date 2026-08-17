@@ -15,10 +15,6 @@ export interface FunctionValue {
 	body: Expression;
 	/** The module the body's free names resolve in (lexical hygiene). */
 	moduleId: string;
-	/** Settable symbols (`.var`) the body reads, pinned to their values at
-	 * the definition - the body text sits there, so that is where its reads
-	 * happen. Keyed by qualified name; refreshed each pass at definition. */
-	captured?: Map<string, Value | undefined>;
 }
 
 /**

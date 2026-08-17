@@ -1221,14 +1221,6 @@ function collect(
 							);
 						}
 					} else if (content.content?.type === "assignment") {
-						if (content.content.varToken) {
-							report(
-								Codes.VariableExported,
-								"A settable symbol (`.var`) is module-private and cannot be exported",
-								[content.exportToken.start, content.exportToken.end],
-								moduleId,
-							);
-						}
 						defineAssignment(
 							content.content,
 							moduleId,
@@ -1282,17 +1274,19 @@ function collect(
 					break;
 				case "set": {
 					// `.set name = expr`: the name must be a variable defined
-					// above (in the writing module - hygiene stamps a body's
-					// free names; a `.for` body-local takes its rename).
+					// above - own, or splat-imported (an exported `.var`); a
+					// body's free names resolve in the writing module (hygiene
+					// stamps them), a `.for` body-local takes its rename.
 					const { identifier } = content;
 					const module = identifier.origin ?? moduleId;
 					const name = scope?.renames.get(identifier.text) ?? identifier.text;
-					const key = module + SEP + name;
+					const resolved = scopes.resolvedKind(module, name);
+					const key = resolved?.key ?? module + SEP + name;
 					const span: readonly [number, number] = [
 						identifier.start,
 						identifier.end,
 					];
-					const kind = scopes.kindOf(module, name);
+					const kind = resolved?.kind;
 					if (kind !== undefined && kind !== "variable") {
 						report(
 							Codes.SetOfNonVariable,
@@ -1334,7 +1328,7 @@ function collect(
 					);
 					const value = evaluate(content.expression, env);
 					variables.set(key, value);
-					scopes.assignLocal(module, name, value);
+					scopes.assign(key, value);
 					break;
 				}
 				case "scope-block":
@@ -1993,8 +1987,9 @@ function moduleEnv(
 			const module = origin ?? moduleId;
 			if (span) scopes.recordReference(module, name, span);
 			// A settable symbol reads its value at this textual point.
-			if (scopes.kindOf(module, name) === "variable") {
-				return hooks?.variables?.get(module + SEP + name);
+			const resolved = scopes.resolvedKind(module, name);
+			if (resolved?.kind === "variable") {
+				return hooks?.variables?.get(resolved.key);
 			}
 			return scopes.resolve(module, name);
 		},
@@ -2171,21 +2166,6 @@ function defineAssignment(
 				moduleId,
 			};
 			functionValues.set(assignment, fn);
-		}
-		// Pin the settable symbols the body reads to their values here: the
-		// body text sits at the definition, so that is where its reads
-		// happen - later `.set`s don't reach it, and applications stay pure.
-		// Refreshed per pass (the interned value is shared across passes).
-		if (hooks?.variables) {
-			const captured = new Map<string, Value | undefined>();
-			forEachIdentifier(assignment.expression, (token) => {
-				const module = token.origin ?? moduleId;
-				if (scopes.kindOf(module, token.text) === "variable") {
-					const key = module + SEP + token.text;
-					captured.set(key, hooks.variables!.get(key));
-				}
-			});
-			fn.captured = captured.size ? captured : undefined;
 		}
 		// A defaulted param can only be followed by defaulted params -
 		// positional call sites would be ambiguous otherwise.

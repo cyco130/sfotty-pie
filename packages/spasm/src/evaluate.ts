@@ -1454,7 +1454,9 @@ function evaluateBuiltin(
 					Codes.OperandType,
 					`\`.addressing_mode_name\` takes an operand, not ${aKind(inner)}`,
 					getExpressionLocation(expr.args[0]!),
-					origin,
+					// An unstamped argument (a caller's spliced register, say) lives
+					// in the collecting module, not the builtin's file.
+					getExpressionOrigin(expr.args[0]!) ?? env.moduleId ?? origin,
 				);
 				return undefined;
 			};
@@ -1467,7 +1469,9 @@ function evaluateBuiltin(
 						Codes.OperandType,
 						"A register operand has no addressing mode",
 						getExpressionLocation(expr.args[0]!),
-						origin,
+						// An unstamped argument (a caller's spliced register, say) lives
+						// in the collecting module, not the builtin's file.
+						getExpressionOrigin(expr.args[0]!) ?? env.moduleId ?? origin,
 					);
 					return undefined;
 				case "immediate":
@@ -2084,6 +2088,15 @@ export function allLiterals(expr: Expression): boolean {
 			return (
 				allLiterals(expr.thenExpression) && allLiterals(expr.elseExpression)
 			);
+		case "builtin-call":
+			// `.operand_value(x)` unwraps what a caller wrote *as an operand*
+			// - the address-vs-integer question was answered where that
+			// operand was written (a literal there was untyped, a symbolic
+			// integer would already have been rejected as a memory operand),
+			// so the unwrapped value stays untyped and adopts its new
+			// position: `sta .operand_value(dst) + 1,y` re-shapes a place,
+			// `lda #<.operand_value(src)` reads it as a number.
+			return expr.nameToken.type === "operand_value";
 		default:
 			return false;
 	}

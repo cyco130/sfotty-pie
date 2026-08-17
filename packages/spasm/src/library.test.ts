@@ -177,3 +177,171 @@ test("spasm/opcodes: the inverse list", async () => {
 	expect(messages).toEqual([]);
 	expect(bytes).toEqual([1]);
 });
+
+// spasm/move - byte and word moves through A/X/Y.
+
+test("spasm/move: mva/mvx/mvy pass operands through", async () => {
+	const { messages, bytes } = await build(
+		'.import "spasm/move"\nmva #1, $D01F\nmvx $600,y, $80\nmvy $80,x, $700\n',
+	);
+	expect(messages).toEqual([]);
+	expect(bytes).toEqual([
+		0xa9, 0x01, 0x8d, 0x1f, 0xd0, 0xbe, 0x00, 0x06, 0x86, 0x80, 0xb4, 0x80,
+		0x8c, 0x00, 0x07,
+	]);
+});
+
+test("spasm/move: mwa handles every documented shape pair", async () => {
+	const cases: [string, number[]][] = [
+		[
+			"mwa #$1234, $700",
+			[0xa9, 0x34, 0x8d, 0x00, 0x07, 0xa9, 0x12, 0x8d, 0x01, 0x07],
+		],
+		[
+			"mwa $600, $700",
+			[0xad, 0x00, 0x06, 0x8d, 0x00, 0x07, 0xad, 0x01, 0x06, 0x8d, 0x01, 0x07],
+		],
+		[
+			"mwa $600,x, $700,y",
+			[0xbd, 0x00, 0x06, 0x99, 0x00, 0x07, 0xbd, 0x01, 0x06, 0x99, 0x01, 0x07],
+		],
+		[
+			"mwa $600,y, $80",
+			[0xb9, 0x00, 0x06, 0x85, 0x80, 0xb9, 0x01, 0x06, 0x85, 0x81],
+		],
+		// (ind,x) dst: low, bump the pointer, high.
+		[
+			"mwa #$1234, ($80,x)",
+			[
+				0xa9, 0x34, 0x81, 0x80, 0xa9, 0x12, 0xf6, 0x80, 0xd0, 0x02, 0xf6, 0x81,
+				0x81, 0x80,
+			],
+		],
+		// (ind),y src with an indexed dst: one iny serves both highs.
+		[
+			"mwa ($80),y, $700,y",
+			[0xb1, 0x80, 0x99, 0x00, 0x07, 0xc8, 0xb1, 0x80, 0x99, 0x00, 0x07],
+		],
+		[
+			"mwa $600, ($90),y",
+			[0xad, 0x00, 0x06, 0x91, 0x90, 0xad, 0x01, 0x06, 0xc8, 0x91, 0x90],
+		],
+		[
+			"mwa ($80),y, ($90),y",
+			[0xb1, 0x80, 0x91, 0x90, 0xc8, 0xb1, 0x80, 0x91, 0x90],
+		],
+		[
+			"mwa ($80,x), $700",
+			[
+				0xa1, 0x80, 0x8d, 0x00, 0x07, 0xf6, 0x80, 0xd0, 0x02, 0xf6, 0x81, 0xa1,
+				0x80, 0x8d, 0x01, 0x07,
+			],
+		],
+	];
+	for (const [line, expected] of cases) {
+		const { messages, bytes } = await build(`.import "spasm/move"\n${line}\n`);
+		expect(messages, line).toEqual([]);
+		expect(bytes, line).toEqual(expected);
+	}
+});
+
+test("spasm/move: mwa rejects shapes it has no mode for, at the argument", async () => {
+	const { messages } = await build('.import "spasm/move"\nmwa #1, #2\n');
+	expect(messages).toEqual([
+		"`mwa` has no immediate addressing mode for `dst`",
+	]);
+});
+
+test("spasm/move: mwx/mwy - the X and Y word moves", async () => {
+	const { messages, bytes } = await build(
+		'.import "spasm/move"\nmwx #$1234, $80\nmwx $600,y, $80\nmwy #$1234, $700\nmwy $600,x, $80,x\nmwx $600, $700\n',
+	);
+	expect(messages).toEqual([]);
+	expect(bytes).toEqual([
+		0xa2, 0x34, 0x86, 0x80, 0xa2, 0x12, 0x86, 0x81, 0xbe, 0x00, 0x06, 0x86,
+		0x80, 0xbe, 0x01, 0x06, 0x86, 0x81, 0xa0, 0x34, 0x8c, 0x00, 0x07, 0xa0,
+		0x12, 0x8c, 0x01, 0x07, 0xbc, 0x00, 0x06, 0x94, 0x80, 0xbc, 0x01, 0x06,
+		0x94, 0x81, 0xae, 0x00, 0x06, 0x8e, 0x00, 0x07, 0xae, 0x01, 0x06, 0x8e,
+		0x01, 0x07,
+	]);
+	expect(
+		(await build('.import "spasm/move"\nmwy #1, ($80),y\n')).messages,
+	).toEqual(["`mwy` has no (indirect),Y addressing mode for `dst`"]);
+});
+
+test("spasm/move: an overlap error emits no code, like a shape error", async () => {
+	// The bad moves vanish; the good one assembles alone.
+	const r = await (async () => {
+		// Same as build(), but read the bytes despite errors.
+		const { assemble } = await import("./assemble.ts");
+		const { createFileHost } = await import("./file-host.ts");
+		const { writeFileSync } = await import("node:fs");
+		const entry = join(root, "gate.spasm");
+		writeFileSync(
+			entry,
+			'.import "spasm/move"\nmwa $600, $601\nmwx $80, $81\nmwa #1, #2\nmwa #1, $700\n',
+		);
+		return assemble(entry, createFileHost());
+	})();
+	expect(r.diagnostics).toHaveLength(3);
+	expect([...r.output]).toEqual([
+		0xa9, 0x01, 0x8d, 0x00, 0x07, 0xa9, 0x00, 0x8d, 0x01, 0x07,
+	]);
+});
+
+test("spasm/move: statically visible overlaps are errors, at dst", async () => {
+	const clobber =
+		"`mwa`: dst overlaps src (dst = src + 1) - the low byte store clobbers the high byte before it is read";
+	const collide =
+		"`mwa`: the (indirect,x) pointers overlap - bumping one rewrites the other";
+	const cases: [string, string[]][] = [
+		["mwa $600, $601", [clobber]],
+		["mwa $601, $600", []], // src's low is consumed before dst's high lands
+		["mwa $600,x, $601,x", [clobber]],
+		["mwa $600,x, $601,y", []], // different index registers: unknowable
+		["mwa ($80,x), ($81,x)", [collide]],
+		["mwa ($81,x), ($80,x)", [collide]],
+		["mwa ($80,x), ($82,x)", []],
+		["mwa $600, $600", []], // a no-op, but a harmless one
+		["mwx $80, $81", [clobber.replace("mwa", "mwx")]],
+	];
+	for (const [line, expected] of cases) {
+		const result = await build(`.import "spasm/move"\n${line}\n`);
+		expect(result.messages, line).toEqual(expected);
+	}
+});
+
+test("spasm/move: undecidable overlaps become run-time asserts (under -g)", async () => {
+	const { messages, debug } = await build(
+		'.import "spasm/move"\nmwa $600,x, $601,y\nmwa ($80),y, $700\nmwa ($80,x), ($90),y\nmwa $600, $700\nmwx $600,y, $80\n',
+	);
+	expect(messages).toEqual([]);
+	// One data-overlap assert per undecidable pair (none for the plain pair,
+	// which is decided statically), plus the pointer-bump assert for the
+	// (ind,x) -> (ind),y pair.
+	expect(debug.records.map((r) => r.kind)).toEqual([
+		"assert",
+		"assert",
+		"assert",
+		"assert",
+		"assert",
+	]);
+	expect(debug.records[0]!.expr).toEqual([
+		"!=",
+		["&", ["+", 0x601, ["y"]], 0xffff],
+		["+", ["&", ["+", 0x600, ["x"]], 0xffff], 1],
+	]);
+	expect(debug.records[1]!.expr).toEqual([
+		"!=",
+		0x700,
+		["+", ["&", ["+", ["dpeek", 0x80], ["y"]], 0xffff], 1],
+	]);
+	expect(debug.records[3]!.items[0]).toBe(
+		"mwa: the src pointer bump overlaps the dst pointer at run time",
+	);
+	expect(
+		(await build('.import "spasm/move"\nmwa ($80,x), ($80,x)\n')).messages,
+	).toEqual([
+		"`mwa`: the (indirect,x) pointers overlap - bumping one rewrites the other",
+	]);
+});

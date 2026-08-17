@@ -1,5 +1,7 @@
 import { Codes } from "./codes.ts";
 import { evaluate, type EvalEnv } from "./evaluate.ts";
+import { SEP } from "./symbols.ts";
+import type { Value } from "./value.ts";
 import {
 	getExpressionLocation,
 	getExpressionOrigin,
@@ -176,12 +178,13 @@ export function collectDebugRecord(
 
 	const items: DebugItem[] = [];
 	let expr: DebugExpr | undefined;
+	const ctx: FoldContext = { env };
 	for (const [index, [expression]] of content.list.entries()) {
 		if (content.type === "dbgassert" && index === 0) {
-			expr = foldDebugExpr(expression, env);
+			expr = foldDebugExpr(expression, ctx);
 			continue;
 		}
-		const item = foldDebugItem(expression, env);
+		const item = foldDebugItem(expression, ctx);
 		if (item !== undefined) items.push(item);
 	}
 
@@ -234,7 +237,11 @@ export function finalizeDebugInfo(
  * Fold one debug item: a literal string passes through, `.dump(addr, size)`
  * is legal here (and only here), anything else folds as an expression.
  */
-function foldDebugItem(expr: Expression, env: EvalEnv): DebugItem | undefined {
+function foldDebugItem(
+	expr: Expression,
+	ctx: FoldContext,
+): DebugItem | undefined {
+	const { env } = ctx;
 	const inner = unwrapGroups(expr);
 	if (inner.type === "builtin-call" && inner.nameToken.type === "dump") {
 		if (inner.args.length !== 2) {
@@ -248,12 +255,12 @@ function foldDebugItem(expr: Expression, env: EvalEnv): DebugItem | undefined {
 		}
 		return [
 			"dump",
-			foldDebugExpr(inner.args[0]!, env),
-			foldDebugExpr(inner.args[1]!, env),
+			foldDebugExpr(inner.args[0]!, ctx),
+			foldDebugExpr(inner.args[1]!, ctx),
 		];
 	}
 
-	if (!containsRuntime(expr)) {
+	if (!containsRuntime(expr, ctx)) {
 		const value = evaluate(expr, env);
 		if (value === undefined) return 0; // unresolved; strict-reported
 		if (typeof value === "string") return value;
@@ -270,7 +277,19 @@ function foldDebugItem(expr: Expression, env: EvalEnv): DebugItem | undefined {
 		return undefined;
 	}
 
-	return foldDebugExpr(expr, env);
+	return foldDebugExpr(expr, ctx);
+}
+
+/**
+ * The folding context: the evaluation env for static subtrees, and - inside
+ * an inlined expression-macro application - the parameters bound to their
+ * argument expressions (each with the context it was written in), so a
+ * body's `x + .cpu::x` folds with the caller's argument tree in `x`'s place.
+ */
+interface FoldContext {
+	env: EvalEnv;
+	params?: ReadonlyMap<string, { expr: Expression; ctx: FoldContext }>;
+	depth?: number;
 }
 
 /**
@@ -278,8 +297,9 @@ function foldDebugItem(expr: Expression, env: EvalEnv): DebugItem | undefined {
  * build residual nodes around the runtime terms. Returns a 0 placeholder on
  * error or unresolved (the diagnostic, if any, has been reported).
  */
-function foldDebugExpr(expr: Expression, env: EvalEnv): DebugExpr {
-	if (!containsRuntime(expr)) {
+function foldDebugExpr(expr: Expression, ctx: FoldContext): DebugExpr {
+	const { env } = ctx;
+	if (!containsRuntime(expr, ctx)) {
 		const value = evaluate(expr, env);
 		if (value === undefined) return 0; // unresolved; strict-reported
 		// An address lowers to its base: `.peek(label)` reads the place.
@@ -299,10 +319,20 @@ function foldDebugExpr(expr: Expression, env: EvalEnv): DebugExpr {
 	}
 
 	switch (expr.type) {
+		// A bound parameter: the caller's argument, folded where it was
+		// written (only runtime-carrying ones get here - static ones took the
+		// evaluate path above through the env's binding).
+		case "identifier": {
+			const bound = expr.origin === undefined && ctx.params?.get(expr.text);
+			if (bound) return foldDebugExpr(bound.expr, bound.ctx);
+			break;
+		}
+		case "call-expression":
+			return foldApplication(expr, ctx);
 		case "grouped-expression":
-			return foldDebugExpr(expr.expression, env);
+			return foldDebugExpr(expr.expression, ctx);
 		case "prefix-expression": {
-			const operand = foldDebugExpr(expr.expression, env);
+			const operand = foldDebugExpr(expr.expression, ctx);
 			switch (expr.operator.type) {
 				case "+":
 					return operand;
@@ -322,18 +352,39 @@ function foldDebugExpr(expr: Expression, env: EvalEnv): DebugExpr {
 		case "infix-expression":
 			return [
 				expr.operator.type,
-				foldDebugExpr(expr.left, env),
-				foldDebugExpr(expr.right, env),
+				foldDebugExpr(expr.left, ctx),
+				foldDebugExpr(expr.right, ctx),
 			];
-		case "conditional-expression":
-			// Runtime-conditional: both branches fold (either may run); the
+		case "conditional-expression": {
+			// A static condition selects at fold time - only the taken branch
+			// folds, as it would evaluate (a helper can dispatch on an operand's
+			// shape and read `.dpeek(.operand_value(op))` in one branch only).
+			// A runtime condition: both branches fold (either may run); the
 			// emulator's evaluator takes only the chosen one, lazily.
+			if (!containsRuntime(expr.condition, ctx)) {
+				const condition = evaluate(expr.condition, env);
+				if (condition === undefined) return 0;
+				if (typeof condition !== "bigint") {
+					env.report(
+						Codes.IfConditionType,
+						"A condition must be an integer",
+						getExpressionLocation(expr.condition),
+						getExpressionOrigin(expr.condition),
+					);
+					return 0;
+				}
+				return foldDebugExpr(
+					condition !== 0n ? expr.thenExpression : expr.elseExpression,
+					ctx,
+				);
+			}
 			return [
 				"?",
-				foldDebugExpr(expr.condition, env),
-				foldDebugExpr(expr.thenExpression, env),
-				foldDebugExpr(expr.elseExpression, env),
+				foldDebugExpr(expr.condition, ctx),
+				foldDebugExpr(expr.thenExpression, ctx),
+				foldDebugExpr(expr.elseExpression, ctx),
 			];
+		}
 		case "register-expression":
 			return [expr.token.text.toLowerCase()];
 		case "cpu-expression": {
@@ -362,7 +413,7 @@ function foldDebugExpr(expr: Expression, env: EvalEnv): DebugExpr {
 					);
 					return 0;
 				}
-				return [name, foldDebugExpr(expr.args[0]!, env)];
+				return [name, foldDebugExpr(expr.args[0]!, ctx)];
 			}
 			if (name === "dump") {
 				env.report(
@@ -377,15 +428,97 @@ function foldDebugExpr(expr: Expression, env: EvalEnv): DebugExpr {
 		}
 	}
 
-	// A runtime term buried in a construct folding can't see through (an
-	// expression-macro call's arguments, a dictionary, an operand builtin).
+	// A runtime term buried in a construct folding can't see through (a
+	// dictionary, an operand builtin, a builtin's argument).
 	env.report(
 		Codes.RuntimeInStaticConstruct,
-		"Runtime terms can only appear under operators, `.peek`/`.dpeek`, and grouping - not inside calls or other constructs",
+		"Runtime terms can only appear under operators, `.peek`/`.dpeek`, grouping, and expression-macro applications - not inside other constructs",
 		getExpressionLocation(expr),
 		getExpressionOrigin(expr),
 	);
 	return 0;
+}
+
+const MAX_INLINE_DEPTH = 64;
+
+/**
+ * An expression-macro application in a debug expression is *inlined*: the
+ * body folds with each parameter bound to its argument expression (folded
+ * in the caller's context, so runtime terms in arguments pass through) -
+ * which lets a body carry runtime terms of its own (`ea_x(b) = b + .cpu::x`).
+ * Static parts of the body still evaluate through an env that binds the
+ * parameters to their argument *values*, exactly like an ordinary
+ * application; defaults fill in from the definition.
+ */
+function foldApplication(
+	expr: Extract<Expression, { type: "call-expression" }>,
+	ctx: FoldContext,
+): DebugExpr {
+	const { env } = ctx;
+	const fn = evaluate(expr.callee, env);
+	if (fn === undefined) return 0; // unresolved; strict-reported
+	if (typeof fn !== "object" || fn.type !== "function") {
+		env.report(
+			Codes.NotAFunction,
+			"The expression is not a function",
+			getExpressionLocation(expr.callee),
+			getExpressionOrigin(expr.callee),
+		);
+		return 0;
+	}
+	const depth = (ctx.depth ?? 0) + 1;
+	if (depth > MAX_INLINE_DEPTH) {
+		env.report(
+			Codes.ApplicationTooDeep,
+			"Expression-macro application nests too deeply",
+			getExpressionLocation(expr),
+			getExpressionOrigin(expr),
+		);
+		return 0;
+	}
+	const required = fn.defaults.filter((d) => d === undefined).length;
+	if (expr.args.length < required || expr.args.length > fn.params.length) {
+		env.report(
+			Codes.FunctionArity,
+			`Expected ${required === fn.params.length ? required : `${required}-${fn.params.length}`} argument(s), got ${expr.args.length}`,
+			getExpressionLocation(expr),
+			getExpressionOrigin(expr),
+		);
+		return 0;
+	}
+	// The body's context: params bound to argument expressions (in the
+	// caller's context) or defaults (in the body's own), and a static env
+	// that resolves params to their values and everything else in the
+	// writing module - the same lexical rule as a plain application.
+	const bodyCtx: FoldContext = { env, depth };
+	const params = new Map<string, { expr: Expression; ctx: FoldContext }>();
+	fn.params.forEach((param, i) => {
+		const arg = expr.args[i];
+		if (arg) params.set(param, { expr: arg, ctx });
+		else if (fn.defaults[i]) {
+			params.set(param, { expr: fn.defaults[i]!, ctx: bodyCtx });
+		}
+	});
+	const staticValues = new Map<string, Value | undefined>();
+	const bodyEnv: EvalEnv = {
+		...env,
+		resolve: (name, origin, span) => {
+			if (origin === undefined && params.has(name)) {
+				if (!staticValues.has(name)) {
+					const bound = params.get(name)!;
+					staticValues.set(name, evaluate(bound.expr, bound.ctx.env));
+				}
+				return staticValues.get(name);
+			}
+			const key = (origin ?? fn.moduleId) + SEP + name;
+			if (fn.captured?.has(key)) return fn.captured.get(key);
+			return env.resolve(name, origin ?? fn.moduleId, span);
+		},
+		moduleId: fn.moduleId,
+	};
+	bodyCtx.env = bodyEnv;
+	bodyCtx.params = params;
+	return foldDebugExpr(fn.body, bodyCtx);
 }
 
 // Registers and flags share one flat key set; each serializes as its own
@@ -425,45 +558,68 @@ function unwrapGroups(expr: Expression): Expression {
 	return expr;
 }
 
-/** Does the expression contain a runtime term (register, `.cpu::`, memory)? */
-function containsRuntime(expr: Expression): boolean {
+/** Does the expression contain a runtime term (register, `.cpu::`, memory) -
+ * directly, through a bound parameter's argument, or through an
+ * expression-macro application whose body or arguments carry one? */
+function containsRuntime(expr: Expression, ctx: FoldContext): boolean {
+	const inner = (e: Expression) => containsRuntime(e, ctx);
 	switch (expr.type) {
 		case "cpu-expression":
 		case "register-expression":
 			return true;
+		case "identifier": {
+			const bound = expr.origin === undefined && ctx.params?.get(expr.text);
+			return bound ? containsRuntime(bound.expr, bound.ctx) : false;
+		}
+		case "call-expression": {
+			if (expr.args.some(inner)) return true;
+			// A peek at the callee: the fold proper reports.
+			const fn = evaluate(expr.callee, {
+				...ctx.env,
+				report: () => {},
+				strict: false,
+			});
+			if (typeof fn !== "object" || fn === null || fn.type !== "function") {
+				return false;
+			}
+			// The body's own runtime terms (a bare param there is covered by
+			// the arguments check above).
+			return (
+				(ctx.depth ?? 0) < MAX_INLINE_DEPTH &&
+				containsRuntime(fn.body, { env: ctx.env, depth: (ctx.depth ?? 0) + 1 })
+			);
+		}
 		case "builtin-call":
 			return (
 				expr.nameToken.type === "peek" ||
 				expr.nameToken.type === "dpeek" ||
 				expr.nameToken.type === "dump" ||
-				expr.args.some(containsRuntime)
+				expr.args.some(inner)
 			);
 		case "grouped-expression":
 		case "prefix-expression":
-			return containsRuntime(expr.expression);
+			return inner(expr.expression);
 		case "infix-expression":
-			return containsRuntime(expr.left) || containsRuntime(expr.right);
+			return inner(expr.left) || inner(expr.right);
 		case "conditional-expression":
 			return (
-				containsRuntime(expr.condition) ||
-				containsRuntime(expr.thenExpression) ||
-				containsRuntime(expr.elseExpression)
+				inner(expr.condition) ||
+				inner(expr.thenExpression) ||
+				inner(expr.elseExpression)
 			);
 		case "member-expression":
-			return containsRuntime(expr.object);
-		case "call-expression":
-			return containsRuntime(expr.callee) || expr.args.some(containsRuntime);
+			return inner(expr.object);
 		case "dict-literal":
-			return expr.entries.some((entry) => containsRuntime(entry.value));
+			return expr.entries.some((entry) => inner(entry.value));
 		case "list-literal":
-			return expr.items.some(([item]) => containsRuntime(item));
+			return expr.items.some(([item]) => inner(item));
 		case "index-expression":
-			return containsRuntime(expr.object) || containsRuntime(expr.index);
+			return inner(expr.object) || inner(expr.index);
 		case "operand-literal":
 			return (
 				expr.operand.type !== "accumulator-operand" &&
 				expr.operand.type !== "register-operand" &&
-				containsRuntime(expr.operand.expression)
+				inner(expr.operand.expression)
 			);
 		default:
 			return false;

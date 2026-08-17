@@ -112,12 +112,37 @@ describe(".dbgtrace", () => {
 		]);
 	});
 
-	test("runtime terms can't pass through an expression-macro call", () => {
-		const { messages } = asm(
+	test("an expression-macro application inlines: runtime arguments and runtime bodies", () => {
+		// A runtime argument threads through the body...
+		const arg = asm(
 			"DOUBLE(v) = v * 2\n.org $0600\n.dbgtrace DOUBLE(a)\nrts\n",
 		);
+		expect(arg.messages).toEqual([]);
+		expect(arg.debug.records[0]!.items).toEqual([["*", ["a"], 2]]);
+		// ...and a body may carry runtime terms of its own - the runtime
+		// helper: an effective address for an indexed operand.
+		const body = asm(
+			'ea_x(base) = base + .cpu::x\nT := $0600\n.org $0600\n.dbgassert ea_x(T) != $0601, "clobber"\nrts\n',
+		);
+		expect(body.messages).toEqual([]);
+		expect(body.debug.records[0]!.expr).toEqual([
+			"!=",
+			["+", 0x600, ["x"]],
+			0x601,
+		]);
+		// Static parts of the body still fold through the parameter's value;
+		// nested applications and defaults work.
+		const nested = asm(
+			"HALF(v) = v / 2\nQ(v, w = 4) = HALF(v) + w + .cpu::y\n.org $0600\n.dbgtrace Q(8)\nrts\n",
+		);
+		expect(nested.messages).toEqual([]);
+		expect(nested.debug.records[0]!.items).toEqual([["+", 8, ["y"]]]);
+	});
+
+	test("runtime terms still can't hide inside other constructs", () => {
+		const { messages } = asm(".org $0600\n.dbgtrace .length({ a, 2 })\nrts\n");
 		expect(messages).toEqual([
-			"Runtime terms can only appear under operators, `.peek`/`.dpeek`, and grouping - not inside calls or other constructs",
+			"Runtime terms can only appear under operators, `.peek`/`.dpeek`, grouping, and expression-macro applications - not inside other constructs",
 		]);
 	});
 

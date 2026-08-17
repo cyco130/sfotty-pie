@@ -1,4 +1,5 @@
-; Move a byte from src to dst using A
+; Move a byte from src to dst using A.
+;
 ; All addressing modes supported by lda and sta are supported.
 ;
 ; Examples:
@@ -12,7 +13,8 @@
 	sta dst
 .endmacro
 
-; Move a byte from src to dst using X
+; Move a byte from src to dst using X.
+;
 ; All addressing modes supported by ldx and stx are supported.
 ;
 ; Examples:
@@ -26,8 +28,9 @@
 	stx dst
 .endmacro
 
-; Move a byte from src to dst using Y
-; All addressing modes supported by ldy and sty are supported.
+; Move a byte from src to dst using Y.
+;
+; - All addressing modes supported by ldy and sty are supported.
 ;
 ; Examples:
 ; ```
@@ -40,18 +43,286 @@
 	sty dst
 .endmacro
 
-; Move a word from src to dst using A
+; The overlap hazards a word move can detect statically. Both are reported
+; as errors by the mw* macros; anything else (different index registers, a
+; pointer against a plain address) is the caller's to know.
+;
+; - `clobbers(src, dst)`: dst's low byte lands on src's high byte before it
+;   is read - dst = src + 1 with the same shape (both plain, or both indexed
+;   by the same register). The other direction (dst = src - 1) is fine: src's
+;   low byte is consumed before dst's high byte overwrites it.
+; - `pointers_collide(src, dst)`: both (indirect,x) with pointers one byte
+;   apart - the src pointer bump rewrites part of dst's pointer (or vice
+;   versa, depending on the carry), so the high byte goes somewhere else.
+;
+; Bus positions are compared (`.integer`), so the tests are address-space
+; blind, like the addressing itself.
+
+same_index(a_, b_) = \
+	(.is_simple_operand(a_) && .is_simple_operand(b_)) || \
+	(.is_x_indexed_operand(a_) && .is_x_indexed_operand(b_)) || \
+	(.is_y_indexed_operand(a_) && .is_y_indexed_operand(b_))
+base_of(op) = .is_simple_operand(op) ? op : .operand_value(op)
+clobbers(src, dst) = \
+	same_index(src, dst) && .integer(base_of(dst)) - .integer(base_of(src)) = 1
+ptr_of(op) = .integer(.operand_value(op))
+pointer_gap(src, dst) = (ptr_of(dst) - ptr_of(src)) & $FF
+pointers_collide(src, dst) = \
+	.is_x_indexed_indirect_operand(src) && .is_x_indexed_indirect_operand(dst) && \
+	(pointer_gap(src, dst) = 0 || pointer_gap(src, dst) = 1 || pointer_gap(src, dst) = 255)
+
+; The same hazards at run time, for the pairs the static tests can't decide
+; (different index registers, pointers against addresses, indirect data).
+; Debug-expression helpers - they carry `.cpu::` terms and memory reads, so
+; they are only meaningful inside `.dbgassert`, and cost nothing without -g.
+;
+; - `ea(op)`: an operand's effective data address as the instruction would
+;   form it (zero-page indexing wraps in the page; indirect forms read the
+;   pointer).
+; - `xptr_gap(ix, other)`: distance from the (indirect,x) pointer `ix` names
+;   at run time to a plain pointer `other` names, mod 256 - 0, 1, or 255 means
+;   the two pointers share a byte, and bumping `ix` corrupts `other`.
+
+ea_indexed(base, index) = \
+	.integer(base) < $100 ? (.integer(base) + index) & $FF : (.integer(base) + index) & $FFFF
+ea_xptr(ptr) = \
+	.peek((.integer(ptr) + .cpu::x) & $FF) + 256 * .peek((.integer(ptr) + .cpu::x + 1) & $FF)
+ea(op) = \
+	.is_simple_operand(op) ? .integer(op) : \
+	.is_x_indexed_operand(op) ? ea_indexed(.operand_value(op), .cpu::x) : \
+	.is_y_indexed_operand(op) ? ea_indexed(.operand_value(op), .cpu::y) : \
+	.is_indirect_y_indexed_operand(op) ? (.dpeek(.operand_value(op)) + .cpu::y) & $FFFF : \
+	.is_x_indexed_indirect_operand(op) ? ea_xptr(.operand_value(op)) : \
+	.error("ea: not a memory operand", op)
+xptr_gap(ix, other) = (ptr_of(ix) + .cpu::x - ptr_of(other)) & $FF
+
+; Move a word from src to dst using A.
+;
+; - All addressing modes supported by lda and sta are supported.
+; - For (indirect,x) operands, the pointer will be incremented by 1 at exit.
+; - If either operand is in (indirect),y mode, y will be incremented by 1 at
+; exit.
+; - Results are undefined if src and dst overlap whether as pointers or as
+; addresses. The statically visible hazards (dst = src + 1 with the same
+; shape; (indirect,x) pointers sharing a byte) are errors; the rest are
+; checked at run time under -g.
+;
+; Examples:
+; ```
+; mwa #$1234, $6000
+; mwa $6000, $7000
+; ```
 
 .export .macro mwa src, dst
-	lda src
-	sta dst
-	lda src + 1
-	sta dst + 1
+	src_is_sane = \
+		.is_immediate_operand(src) || \
+		.is_simple_operand(src) || \
+		.is_x_indexed_operand(src) || \
+		.is_y_indexed_operand(src) || \
+		.is_x_indexed_indirect_operand(src) || \
+		.is_indirect_y_indexed_operand(src)
+
+	dst_is_sane = \
+		.is_simple_operand(dst) || \
+		.is_x_indexed_operand(dst) || \
+		.is_y_indexed_operand(dst) || \
+		.is_x_indexed_indirect_operand(dst) || \
+		.is_indirect_y_indexed_operand(dst)
+
+	.assert src_is_sane, "`mwa` has no " + .addressing_mode_name(src) + " addressing mode for `src`", src
+	.assert dst_is_sane, "`mwa` has no " + .addressing_mode_name(dst) + " addressing mode for `dst`", dst
+
+	; Guard the code emission to avoid reporting extraneous errors: no code
+	; for bad shapes, none for a statically known overlap either.
+	sane = src_is_sane && dst_is_sane
+	overlaps = sane && (clobbers(src, dst) || pointers_collide(src, dst))
+	.if sane
+		.assert !clobbers(src, dst), "`mwa`: dst overlaps src (dst = src + 1) - the low byte store clobbers the high byte before it is read", dst
+		.assert !pointers_collide(src, dst), "`mwa`: the (indirect,x) pointers overlap - bumping one rewrites the other", dst
+	.endif
+	.if sane && !overlaps
+
+		; What the static tests can't decide is checked at run time under -g.
+		.if !.is_immediate_operand(src) && !same_index(src, dst)
+			.dbgassert ea(dst) != ea(src) + 1, "mwa: dst overlaps src at run time - src ", ea(src), " dst ", ea(dst)
+		.endif
+		.if .is_x_indexed_indirect_operand(src) && .is_indirect_y_indexed_operand(dst)
+			.dbgassert xptr_gap(src, dst) > 1 && xptr_gap(src, dst) < 255, "mwa: the src pointer bump overlaps the dst pointer at run time"
+		.endif
+		.if .is_indirect_y_indexed_operand(src) && .is_x_indexed_indirect_operand(dst)
+			.dbgassert xptr_gap(dst, src) > 1 && xptr_gap(dst, src) < 255, "mwa: the dst pointer bump overlaps the src pointer at run time"
+		.endif
+
+		.if .is_immediate_operand(src)
+			lda #<.operand_value(src)
+		.else
+			lda src
+		.endif
+
+		sta dst
+
+		.if .is_immediate_operand(src)
+			lda #>.operand_value(src)
+		.elseif .is_x_indexed_indirect_operand(src)
+			inc .operand_value(src),x
+			bne :+
+			inc .operand_value(src) + 1,x
+		:	lda src
+		.elseif .is_indirect_y_indexed_operand(src)
+			iny
+			lda src
+		.elseif .is_x_indexed_operand(src)
+			lda .operand_value(src) + 1,x
+		.elseif .is_y_indexed_operand(src)
+			lda .operand_value(src) + 1,y
+		.else
+			lda src + 1
+		.endif
+
+		.if .is_simple_operand(dst)
+			sta dst + 1
+		.elseif .is_x_indexed_operand(dst)
+			sta .operand_value(dst) + 1,x
+		.elseif .is_y_indexed_operand(dst)
+			.if .is_indirect_y_indexed_operand(src)
+				sta .operand_value(dst),y
+			.else
+				sta .operand_value(dst) + 1,y
+			.endif
+		.elseif .is_x_indexed_indirect_operand(dst)
+			inc .operand_value(dst),x
+			bne :+
+			inc .operand_value(dst) + 1,x
+		:	sta dst
+		.elseif .is_indirect_y_indexed_operand(dst)
+			.if !.is_indirect_y_indexed_operand(src)
+				iny
+			.endif
+			sta dst
+		.else
+			.assert 0
+		.endif
+	.endif
 .endmacro
 
-; low(adr) = \
-; 	.is_immediate_operand(adr) ? <.operand_value(adr) : \
-; 	.is_simple_operand(adr) ? adr : \
-; 	.is_
+; Move a word from src to dst using X.
+;
+; - All addressing modes supported by ldx and stx are supported: src may be
+;   immediate, plain, or ,y-indexed; dst plain or ,y-indexed (zero page).
+; - Results are undefined if src and dst overlap; dst = src + 1 with the same
+;   shape is an error.
+;
+; Examples:
+; ```
+; mwx #$1234, $6000
+; mwx $6000,y, $80
+; ```
 
-mva #1, 753
+.export .macro mwx src, dst
+	src_is_sane = \
+		.is_immediate_operand(src) || \
+		.is_simple_operand(src) || \
+		.is_y_indexed_operand(src)
+
+	dst_is_sane = \
+		.is_simple_operand(dst) || \
+		.is_y_indexed_operand(dst)
+
+	.assert src_is_sane, "`mwx` has no " + .addressing_mode_name(src) + " addressing mode for `src`", src
+	.assert dst_is_sane, "`mwx` has no " + .addressing_mode_name(dst) + " addressing mode for `dst`", dst
+
+	sane = src_is_sane && dst_is_sane
+	overlaps = sane && clobbers(src, dst)
+	.if sane
+		.assert !clobbers(src, dst), "`mwx`: dst overlaps src (dst = src + 1) - the low byte store clobbers the high byte before it is read", dst
+	.endif
+	.if sane && !overlaps
+
+		.if !.is_immediate_operand(src) && !same_index(src, dst)
+			.dbgassert ea(dst) != ea(src) + 1, "mwx: dst overlaps src at run time - src ", ea(src), " dst ", ea(dst)
+		.endif
+
+		.if .is_immediate_operand(src)
+			ldx #<.operand_value(src)
+		.else
+			ldx src
+		.endif
+
+		stx dst
+
+		.if .is_immediate_operand(src)
+			ldx #>.operand_value(src)
+		.elseif .is_y_indexed_operand(src)
+			ldx .operand_value(src) + 1,y
+		.else
+			ldx src + 1
+		.endif
+
+		.if .is_y_indexed_operand(dst)
+			stx .operand_value(dst) + 1,y
+		.else
+			stx dst + 1
+		.endif
+	.endif
+.endmacro
+
+; Move a word from src to dst using Y.
+;
+; - All addressing modes supported by ldy and sty are supported: src may be
+;   immediate, plain, or ,x-indexed; dst plain or ,x-indexed (zero page).
+; - Results are undefined if src and dst overlap; dst = src + 1 with the same
+;   shape is an error.
+;
+; Examples:
+; ```
+; mwy #$1234, $6000
+; mwy $6000,x, $80
+; ```
+
+.export .macro mwy src, dst
+	src_is_sane = \
+		.is_immediate_operand(src) || \
+		.is_simple_operand(src) || \
+		.is_x_indexed_operand(src)
+
+	dst_is_sane = \
+		.is_simple_operand(dst) || \
+		.is_x_indexed_operand(dst)
+
+	.assert src_is_sane, "`mwy` has no " + .addressing_mode_name(src) + " addressing mode for `src`", src
+	.assert dst_is_sane, "`mwy` has no " + .addressing_mode_name(dst) + " addressing mode for `dst`", dst
+
+	sane = src_is_sane && dst_is_sane
+	overlaps = sane && clobbers(src, dst)
+	.if sane
+		.assert !clobbers(src, dst), "`mwy`: dst overlaps src (dst = src + 1) - the low byte store clobbers the high byte before it is read", dst
+	.endif
+	.if sane && !overlaps
+
+		.if !.is_immediate_operand(src) && !same_index(src, dst)
+			.dbgassert ea(dst) != ea(src) + 1, "mwy: dst overlaps src at run time - src ", ea(src), " dst ", ea(dst)
+		.endif
+
+		.if .is_immediate_operand(src)
+			ldy #<.operand_value(src)
+		.else
+			ldy src
+		.endif
+
+		sty dst
+
+		.if .is_immediate_operand(src)
+			ldy #>.operand_value(src)
+		.elseif .is_x_indexed_operand(src)
+			ldy .operand_value(src) + 1,x
+		.else
+			ldy src + 1
+		.endif
+
+		.if .is_x_indexed_operand(dst)
+			sty .operand_value(dst) + 1,x
+		.else
+			sty dst + 1
+		.endif
+	.endif
+.endmacro

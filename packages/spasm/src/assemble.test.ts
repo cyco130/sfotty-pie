@@ -5403,3 +5403,29 @@ describe("settable symbols: .var / .set", () => {
 		expect(loc(symbols.get("END"))).toBe(0x0602n);
 	});
 });
+
+describe(".operand_value stays untyped", () => {
+	test("re-shaping a literal-argument operand is a memory operand again", () => {
+		const { bytes, messages } = asm(
+			".macro hi dst\n\tsta .operand_value(dst) + 1,y\n\tlda #<.operand_value(dst)\n.endmacro\n" +
+				"hi $700,y\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([0x99, 0x01, 0x07, 0xa9, 0x00]);
+	});
+
+	test("an address argument stays an address; the immediate guard still holds", () => {
+		const { bytes, messages } = asm(
+			"T := $700\n.macro hi dst\n\tsta .operand_value(dst) + 1,y\n.endmacro\nhi T,y\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([0x99, 0x01, 0x07]);
+		expect(
+			asm(
+				"T := $700\n.macro im v\n\tlda #.operand_value(v)\n.endmacro\nim T,y\n",
+			).messages,
+		).toEqual([
+			"An address is not an immediate value - `#<`/`#>` take its bytes",
+		]);
+	});
+});

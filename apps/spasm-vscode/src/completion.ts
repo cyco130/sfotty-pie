@@ -305,7 +305,13 @@ function expressionCompletions(
 	addEnclosingMacroParams(out, inputs);
 	addExpressionMacroParams(out, inputs);
 	addKeywordArgs(out, inputs);
-	addCallKeywordArgs(out, inputs);
+	// At an argument's start inside a call whose positional slots are used
+	// up (or after a keyword), only keywords can follow: offer just them.
+	// Otherwise they join the expression candidates in normal order.
+	const keys = new Map<string, CompletionCandidate>();
+	const keywordsOnly = addCallKeywordArgs(keys, inputs);
+	if (keywordsOnly && keys.size) return [...keys.values()];
+	for (const [label, candidate] of keys) out.set(label, candidate);
 	// The expression builtins: operand constructors/predicates, value
 	// predicates, `.segment()`, `.pop()`.
 	for (const name of BUILTIN_NAMES) {
@@ -391,10 +397,20 @@ function addKeywordArgs(
 function addCallKeywordArgs(
 	out: Map<string, CompletionCandidate>,
 	inputs: CompletionInputs,
-): void {
+): boolean {
 	const call = innermostOpenCall(inputs.linePrefix);
-	if (!call) return;
+	if (!call) return false;
 	const given = inputs.linePrefix.slice(call.argsStart);
+	// The arguments written so far, split at the call's own commas; the
+	// cursor is at an argument's start when the current one is a bare word.
+	const args = splitTopLevel(given);
+	const current = args[args.length - 1] ?? "";
+	const atArgumentStart = /^[ \t]*@?\w*$/.test(current);
+	const isKeyword = (arg: string) => /^[ \t]*@?\w+[ \t]*:/.test(arg);
+	const positionalsGiven = args
+		.slice(0, -1)
+		.filter((a) => !isKeyword(a)).length;
+	const sawKeyword = args.slice(0, -1).some(isKeyword);
 	const offer = (name: string, detail?: string, documentation?: string) => {
 		if (new RegExp(`\\b${name}[ \\t]*:`).test(given)) return;
 		out.set(name + ":", {
@@ -404,30 +420,67 @@ function addCallKeywordArgs(
 			...(documentation && { documentation }),
 		});
 	};
+	let positionalCount: number;
 	if (call.callee.startsWith(".")) {
 		const spec = SIGNATURES.get(call.callee.slice(1).toLowerCase());
-		if (!spec || spec.kind !== "builtin") return;
-		for (const param of spec.params) {
+		if (!spec || spec.kind !== "builtin") return false;
+		positionalCount = spec.params.filter((p) => !p.keywordOnly).length;
+		spec.params.forEach((param, i) => {
+			// A slot already filled positionally isn't offered.
+			if (!param.keywordOnly && i < positionalsGiven) return;
 			offer(
 				param.name,
 				`${param.type ?? ""}${param.default === undefined ? "" : ` = ${param.default}`}`.trim(),
 				param.doc,
 			);
+		});
+	} else {
+		// A user function: its params are symbols under its name, in
+		// definition order.
+		const key = resolveSymbolKey(inputs, call.callee);
+		if (key === undefined) return false;
+		const prefix = key + "\0";
+		const names: string[] = [];
+		for (const [symbol, definition] of inputs.definitions) {
+			if (definition.kind !== "parameter" || !symbol.startsWith(prefix)) {
+				continue;
+			}
+			const name = symbol.slice(prefix.length);
+			if (name.includes("\0")) continue;
+			names.push(name);
 		}
-		return;
+		positionalCount = names.length;
+		names.forEach((name, i) => {
+			if (i < positionalsGiven) return;
+			offer(name);
+		});
 	}
-	// A user function: its params are symbols under its name.
-	const key = resolveSymbolKey(inputs, call.callee);
-	if (key === undefined) return;
-	const prefix = key + "\0";
-	for (const [symbol, definition] of inputs.definitions) {
-		if (definition.kind !== "parameter" || !symbol.startsWith(prefix)) {
+	return atArgumentStart && (sawKeyword || positionalsGiven >= positionalCount);
+}
+
+/** Split text at commas outside brackets and strings. */
+function splitTopLevel(text: string): string[] {
+	const parts: string[] = [];
+	let depth = 0;
+	let quote: string | undefined;
+	let start = 0;
+	for (let i = 0; i < text.length; i++) {
+		const char = text[i]!;
+		if (quote) {
+			if (char === "\\") i++;
+			else if (char === quote) quote = undefined;
 			continue;
 		}
-		const name = symbol.slice(prefix.length);
-		if (name.includes("\0")) continue;
-		offer(name);
+		if (char === '"' || char === "'") quote = char;
+		else if (char === "(" || char === "{" || char === "[") depth++;
+		else if (char === ")" || char === "}" || char === "]") depth--;
+		else if (char === "," && depth === 0) {
+			parts.push(text.slice(start, i));
+			start = i + 1;
+		}
 	}
+	parts.push(text.slice(start));
+	return parts;
 }
 
 /** The innermost `(` still open on the line, and the callee written before

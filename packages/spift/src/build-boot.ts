@@ -2,15 +2,16 @@
 // generated (and committed) `src/*-bytes.ts` modules. Runs as part of
 // `pnpm build`; spasm must be built first, which the workspace dependency
 // orders. Same shape as packages/a8's build-loader.ts.
-import { readFile, writeFile } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
-import { assemble, type Host } from "@sfotty-pie/spasm";
+import { writeFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import { assemble } from "@sfotty-pie/spasm";
+import { createFileHost } from "@sfotty-pie/spasm/file-host";
 import prettier from "prettier";
 
-const host: Host = {
-	resolve: (specifier, fromId) => resolve(dirname(fromId), specifier),
-	read: (id) => readFile(id, "utf8"),
-};
+// The standard filesystem host: relative imports resolve against the
+// importing file, bare ones through the standard library (generic target -
+// the same view the CLI has without `-t`).
+const host = createFileHost();
 
 interface Target {
 	source: string;

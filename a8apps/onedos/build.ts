@@ -1,15 +1,15 @@
 // Assemble OneDOS with spasm and build its disk images. Runs as `pnpm build`;
 // spasm must be built first - the root build orders that via the workspace
 // dependency.
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { dirname, join, relative, resolve } from "node:path";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join, relative, resolve } from "node:path";
 import {
 	assemble,
 	mergeDebugInfo,
 	type DebugInfo,
-	type Host,
 	type Value,
 } from "@sfotty-pie/spasm";
+import { createFileHost } from "@sfotty-pie/spasm/file-host";
 import {
 	buildDiskImage,
 	planFiles,
@@ -17,17 +17,17 @@ import {
 	type PlannedFile,
 } from "./disk.ts";
 
-// Node-like resolution: ids are absolute paths; relative specifiers resolve
-// against the importing file's directory. Short names (diagnostics and debug
-// sidecars) are package-relative.
-const host: Host = {
-	resolve: (specifier, fromId) => resolve(dirname(fromId), specifier),
-	read: (id) => readFile(id, "utf8"),
+// The standard filesystem host: relative imports resolve against the
+// importing file, bare ones (`spasm/move`) through the atari target's
+// standard library - the same rules the CLI and the language server use.
+// Short names (diagnostics and debug sidecars) are package-relative.
+const host = createFileHost({
+	target: "atari",
 	shortName: (id) => {
 		const rel = relative(import.meta.dirname, id);
 		return rel.length < id.length ? rel : id;
 	},
-};
+});
 
 /** Assemble one entry point, throwing on assembly errors. */
 async function build(entry: string): Promise<{

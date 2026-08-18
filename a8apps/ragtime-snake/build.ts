@@ -1,16 +1,15 @@
 // Assemble the game with spasm into dist/ragtime-snake.xex. Runs as
 // `pnpm build`; spasm must be built first - the root build orders that via
 // the workspace dependency.
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
-import { assemble, type Host } from "@sfotty-pie/spasm";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import { assemble } from "@sfotty-pie/spasm";
+import { createFileHost } from "@sfotty-pie/spasm/file-host";
 
-// Node-like resolution: ids are absolute paths; relative specifiers resolve
-// against the importing file's directory.
-const host: Host = {
-	resolve: (specifier, fromId) => resolve(dirname(fromId), specifier),
-	read: (id) => readFile(id, "utf8"),
-};
+// The standard filesystem host: relative imports resolve against the
+// importing file, bare ones through the standard library (generic target -
+// the same view the CLI has without `-t`).
+const host = createFileHost();
 
 /** Assemble the game, throwing on assembly errors. */
 export async function buildGame(): Promise<Uint8Array> {

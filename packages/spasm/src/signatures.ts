@@ -298,7 +298,7 @@ const SPECS: SignatureSpec[] = [
 		name: "operand",
 		kind: "form",
 		params: [p("operand", "operand")],
-		doc: "An operand in expression position, by the operand parser: `.operand #1`, `.operand ($80)`, `.operand table,x`.",
+		doc: "An operand in expression position, by the operand parser: `.operand(#1)`, `.operand(($80))`, `.operand(table,x)`.",
 	},
 	{
 		name: "library",

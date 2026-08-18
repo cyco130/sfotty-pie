@@ -1162,17 +1162,24 @@ class Parser {
 			// `.weak sym` - a weak reference (unary tier): the symbol's value if
 			// its group is live by other references, else `.null`; never
 			// pulls. The operand is a symbol path.
-			// `.operand <operand>` - an operand in expression position, parsed
-			// by the operand parser: `.operand #1` is `.immediate_operand(1)`,
-			// `.operand ($80)` the indirect shape, `.operand foo,x` indexed - a
-			// value to store, compare, or hand to a macro.
+			// `.operand(<operand>)` - an operand in expression position, parsed
+			// by the operand parser: `.operand(#1)` is `.immediate_operand(1)`,
+			// `.operand(($80))` the indirect shape, `.operand(foo,x)` indexed -
+			// a value to store, compare, or hand to a macro. Function-like, so
+			// it composes without precedence surprises.
 			case "operand": {
 				this.#consume();
-				const operand = this.#operand();
+				this.#expect("(");
+				const operand =
+					(this.#token.type as TokenType) === ")" ? null : this.#operand();
 				if (!operand) {
-					throw new ParseError(this.#token, ["an operand after `.operand`"]);
+					throw new ParseError(this.#token, ["an operand in `.operand(...)`"]);
 				}
-				return { type: "operand-literal", operand, operandToken: token };
+				this.#expect(")");
+				return this.#postfixTails(
+					{ type: "operand-literal", operand, operandToken: token },
+					false,
+				);
 			}
 
 			case "weak": {
@@ -2878,13 +2885,13 @@ export interface BuiltinCall {
 /**
  * A shaped operand in expression position: spliced there by macro
  * substitution (a shaped argument used in an expression), or written as
- * `.operand <operand>` (then `operandToken` is the keyword). Evaluates to an
+ * `.operand(<operand>)` (then `operandToken` is the keyword). Evaluates to an
  * `OperandValue` (a simple operand to its plain value).
  */
 export interface OperandLiteral {
 	type: "operand-literal";
 	operand: Operand;
-	/** Present when written in source as `.operand ...`. */
+	/** Present when written in source as `.operand(...)`. */
 	operandToken?: Token<"operand">;
 }
 

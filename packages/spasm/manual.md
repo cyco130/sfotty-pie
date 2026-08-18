@@ -17,6 +17,7 @@ For the JavaScript API and the CLI, see the [readme](./readme.md); for the assem
 - [Instructions and addressing modes](#instructions-and-addressing-modes)
 - [Data and fill directives](#data-and-fill-directives)
 - [Segments and output layout](#segments-and-output-layout)
+  - [Several output files](#several-output-files)
 - [Conditional assembly](#conditional-assembly)
 - [Modules](#modules)
   - [Import specifiers and the standard library](#import-specifiers-and-the-standard-library)
@@ -330,6 +331,10 @@ chunk_end:
 In practice a layout script like this lives in a [format macro](#the-format-macro-pattern) so programs can apply it with one line.
 
 Two scoping notes. Segments are **build-global, keyed by name**: a `.segment "CODE"` in one module and an `.emit "CODE"` in another meet in the same segment (this is what lets a format module place a program's code). Symbols, by contrast, stay module-scoped. And when several modules write to the same segment, their content accumulates in module load order - imported modules first, importers after, source order within each module. Each module starts collecting into `OUTPUT`; a `.segment` switch does not carry over from one module to the next.
+
+### Several output files
+
+A program writes more than one file by using the segments `OUTPUT2`, `OUTPUT3`, ... beside `OUTPUT` (dense - skipping a number is an error): each is a root, rendered on its own like `OUTPUT`, in the one fixpoint; a segment placed under one root belongs to that file, cross-file references resolve as usual (a label's address is where it landed), and a segment placed under two roots is placed more than once. The format macros take the root as a value (`output_xex start, output: "OUTPUT2"`). On the CLI, repeated `-o` flags map to the roots in order - `spasm main.spasm -o game.xex -o data.atr` writes `OUTPUT` to the first, `OUTPUT2` to the second; the counts must match (an error either way), and with several files the target isn't inferred from an extension and there is no default output (the program lays itself out). `-g` writes one sidecar per file. The `assemble()` API returns `outputs` (a map by root) and `debugInfos` beside `output`/`debugInfo`.
 
 ## Conditional assembly
 

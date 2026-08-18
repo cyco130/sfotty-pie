@@ -4104,6 +4104,35 @@ describe("keyword arguments and keyword-only parameters", () => {
 	});
 });
 
+describe("multiple outputs", () => {
+	test("OUTPUT2... are roots: rendered on their own, never 'never placed', debug records split", () => {
+		const r = assemble(
+			'.code\n.export start:\n\t.dbgtrace "main"\n\trts\n.segment "OUTPUT2"\n\t.byte 7, <start\n\t.dbgtrace "second"\n' +
+				'.segment "OUTPUT"\n.org $600\n.emit "CODE"\n',
+			"t",
+		);
+		expect(r.diagnostics.filter((d) => d.type === "error")).toEqual([]);
+		expect([...r.output]).toEqual([0x60]);
+		expect([...r.outputs.keys()]).toEqual(["OUTPUT", "OUTPUT2"]);
+		expect([...r.outputs.get("OUTPUT2")!]).toEqual([7, 0x00]);
+		expect(r.debugInfo.records.map((x) => x.items)).toEqual([["main"]]);
+		expect(r.debugInfos.get("OUTPUT2")!.records.map((x) => x.items)).toEqual([
+			["second"],
+		]);
+	});
+
+	test("output numbers are dense; roots are not mapped by segment maps", () => {
+		expect(asm('.segment "OUTPUT3"\n.byte 1\n').messages).toEqual([
+			'Output segment "OUTPUT3" skips a number - outputs are "OUTPUT", "OUTPUT2", "OUTPUT3", ... without gaps',
+		]);
+		const r = asm(
+			'.segment_map { CODE: "X" }\n.segment "OUTPUT2"\n.byte 2\n.segment "OUTPUT"\n.byte 1\n',
+		);
+		expect(r.messages).toEqual([]);
+		expect(r.bytes).toEqual([1]);
+	});
+});
+
 describe("spreads", () => {
 	test("functions: ...rest collects the positional overflow; ...list / ...dict expand at the call", () => {
 		const r = asm(

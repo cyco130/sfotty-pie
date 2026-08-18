@@ -18,7 +18,7 @@ import { formatForOutput } from "./default-output.ts";
 async function main(): Promise<void> {
 	const { values, positionals } = parseArgs({
 		options: {
-			output: { type: "string", short: "o" },
+			output: { type: "string", short: "o", multiple: true },
 			"debug-info": { type: "boolean", short: "g" },
 			target: { type: "string", short: "t" },
 			encoding: { type: "string" },
@@ -30,12 +30,17 @@ async function main(): Promise<void> {
 	});
 
 	const [input, ...extra] = positionals;
-	if (!input || extra.length > 0 || !values.output) {
+	// Output files map to the program's root segments in order: the first
+	// `-o` is "OUTPUT", the second "OUTPUT2", and so on.
+	const outputFiles = values.output ?? [];
+	if (!input || extra.length > 0 || outputFiles.length === 0) {
 		process.stderr.write(
-			"usage: spasm INPUT_FILE -o OUTPUT_FILE [-g] [-t TARGET] [--format FORMAT] [--encoding ENCODING] [--lib PATH]... [--no-std-lib]\n",
+			"usage: spasm INPUT_FILE -o OUTPUT_FILE [-o OUTPUT2_FILE]... [-g] [-t TARGET] [--format FORMAT] [--encoding ENCODING] [--lib PATH]... [--no-std-lib]\n",
 		);
 		process.exit(2);
 	}
+	const firstOutput = outputFiles[0]!;
+	const multiple = outputFiles.length > 1;
 	// The target: `-t`, else inferred from an output extension that belongs
 	// to exactly one target (`.xex` is Atari), else generic.
 	let target: TargetName | undefined = undefined;
@@ -47,17 +52,26 @@ async function main(): Promise<void> {
 			process.exit(2);
 		}
 		target = values.target;
-	} else {
-		const ext = extensionOf(values.output);
+	} else if (!multiple) {
+		const ext = extensionOf(firstOutput);
 		if (ext !== undefined) target = TARGET_BY_EXTENSION[ext];
 	}
 	// The default output's format (for an entry that lays nothing out
 	// itself): `--format`, else the output extension when the target knows
-	// it, else the target's default.
+	// it, else the target's default. With several output files there is no
+	// default output - the program lays its outputs out itself.
 	const resolved = resolveTarget({ target });
-	let format: string;
-	if (values.format === undefined) {
-		format = formatForOutput(values.output, resolved);
+	let format: string | false;
+	if (multiple) {
+		if (values.format !== undefined) {
+			process.stderr.write(
+				"--format applies to a single output file: with several, the program lays out its OUTPUT segments itself\n",
+			);
+			process.exit(2);
+		}
+		format = false;
+	} else if (values.format === undefined) {
+		format = formatForOutput(firstOutput, resolved);
 	} else if (values.format in resolved.formats) {
 		format = values.format;
 	} else {
@@ -109,15 +123,40 @@ async function main(): Promise<void> {
 		process.exit(1);
 	}
 
-	await writeFile(values.output, result.output);
-	if (values["debug-info"]) {
-		// The sidecar rides the artifact's full name (`foo.xex.debug.json`),
-		// so pairing is "strip the suffix" and xex/atr twins can't collide.
-		await writeFile(
-			values.output + ".debug.json",
-			JSON.stringify(result.debugInfo, null, "\t") + "\n",
+	// The program's outputs and the `-o` files must match one to one.
+	const roots = [...result.outputs.keys()];
+	const rootFor = (i: number) => (i === 0 ? "OUTPUT" : `OUTPUT${i + 1}`);
+	let mismatch = false;
+	for (let i = outputFiles.length; i < roots.length; i++) {
+		process.stderr.write(
+			`the program writes ${roots[i]} but no output file was given for it - add a ${nth(i + 1)} -o\n`,
 		);
+		mismatch = true;
 	}
+	for (let i = roots.length; i < outputFiles.length; i++) {
+		process.stderr.write(
+			`${outputFiles[i]}: nothing in the program writes ${rootFor(i)} (the ${nth(i + 1)} -o has no output segment)\n`,
+		);
+		mismatch = true;
+	}
+	if (mismatch) process.exit(1);
+
+	for (const [i, file] of outputFiles.entries()) {
+		const root = rootFor(i);
+		await writeFile(file, result.outputs.get(root)!);
+		if (values["debug-info"]) {
+			// The sidecar rides the artifact's full name (`foo.xex.debug.json`),
+			// so pairing is "strip the suffix" and xex/atr twins can't collide.
+			await writeFile(
+				file + ".debug.json",
+				JSON.stringify(result.debugInfos.get(root), null, "\t") + "\n",
+			);
+		}
+	}
+}
+
+function nth(n: number): string {
+	return n === 1 ? "first" : n === 2 ? "second" : n === 3 ? "third" : `${n}th`;
 }
 
 function extensionOf(path: string): string | undefined {

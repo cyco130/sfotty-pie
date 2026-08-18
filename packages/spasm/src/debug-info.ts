@@ -139,6 +139,9 @@ function makeTable(): {
  */
 export interface PendingDebugRecord {
 	address: bigint;
+	/** The segment the directive sits in - which output root it belongs
+	 * to is decided at render. */
+	segment: string;
 	kind: "trace" | "assert";
 	expr?: DebugExpr;
 	items: DebugItem[];
@@ -163,6 +166,7 @@ export function collectDebugRecord(
 	location: bigint,
 	moduleId: string,
 	channel: string,
+	segment: string,
 ): PendingDebugRecord {
 	const keyword = content.keywordToken;
 	const file = keyword.origin ?? moduleId;
@@ -190,6 +194,7 @@ export function collectDebugRecord(
 
 	return {
 		address: location,
+		segment,
 		kind: content.type === "dbgtrace" ? "trace" : "assert",
 		...(expr !== undefined && { expr }),
 		items,

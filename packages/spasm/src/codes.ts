@@ -166,6 +166,7 @@ export const Codes = {
 	SpreadPosition: "SP2089",
 	SpreadType: "SP2090",
 	MacroSpread: "SP4022",
+	OutputGap: "SP3063",
 	RunWithoutLoad: "SP3052",
 
 	// 6xxx - lints (warnings)

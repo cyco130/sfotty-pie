@@ -89,7 +89,14 @@ import {
 } from "./value.ts";
 
 export interface AssembleResult {
+	/** The first output file's bytes (root segment `OUTPUT`). */
 	output: Uint8Array;
+	/** Every output file's bytes, by root: `OUTPUT`, `OUTPUT2`, ... (a program
+	 * writes several by using those segments; the CLI maps them to its
+	 * `-o` files in order). */
+	outputs: Map<string, Uint8Array>;
+	/** The debug sidecar per output (`debugInfo` is `OUTPUT`'s). */
+	debugInfos: Map<string, DebugInfo>;
 	symbols: Map<string, Value>;
 	/**
 	 * Every symbol's definition site, keyed by qualified name (module NUL
@@ -496,6 +503,8 @@ function assembleModules(
 
 	const scopes = new Scopes(modules);
 	let output: number[] = [];
+	let outputs = new Map<string, number[]>();
+	let rootOf = new Map<string, string>();
 	let diagnostics: Message[] = [];
 	let debugRecords: PendingDebugRecord[] = [];
 	let bases = new Map<string, bigint>(); // segment run bases from the previous render
@@ -698,9 +707,26 @@ function assembleModules(
 				);
 			}
 		}
+		// The roots: `OUTPUT` and `OUTPUT<n>` (n >= 2, dense - a gap would
+		// mis-map a positional `-o` list).
+		const rootNames = ["OUTPUT"];
+		for (let n = 2; segments.has(`OUTPUT${n}`); n++)
+			rootNames.push(`OUTPUT${n}`);
+		for (const name of segments.keys()) {
+			const gap = /^OUTPUT(\d+)$/.exec(name);
+			if (gap && !rootNames.includes(name)) {
+				const site = firstSeen.get(name);
+				report(
+					Codes.OutputGap,
+					`Output segment "${name}" skips a number - outputs are "OUTPUT", "OUTPUT2", "OUTPUT3", ... without gaps`,
+					site?.span ?? [0, 0],
+					site?.moduleId,
+				);
+			}
+		}
 		for (const name of segments.keys()) {
 			if (
-				name === "OUTPUT" ||
+				isOutputRoot(name) ||
 				placedAt.has(name) ||
 				loadPlacedAt.has(name) || // reported above, more specifically
 				discards.has(name)
@@ -718,7 +744,7 @@ function assembleModules(
 
 		const result = render(
 			segments,
-			"OUTPUT",
+			rootNames,
 			(moduleId, name, value, kind, span) => {
 				const prior = scopes.defineLocal(moduleId, name, value, kind, span);
 				if (prior) {
@@ -795,6 +821,9 @@ function assembleModules(
 			);
 		}
 		const previous = output;
+		const previousOutputs = outputs;
+		outputs = result.outputs;
+		rootOf = result.rootOf;
 		const previousBases = bases;
 		const previousResSizes = resSizes;
 		const previousSizes = sizes;
@@ -830,6 +859,7 @@ function assembleModules(
 			!cameAlive &&
 			!scopes.changedSince(snapshot) &&
 			bytesEqual(output, previous) &&
+			outputsEqual(outputs, previousOutputs) &&
 			mapsEqual(bases, previousBases) &&
 			mapsEqual(loadBases, previousLoadBases) &&
 			variablesEqual(finalVariables, previousFinal) &&
@@ -1096,8 +1126,25 @@ function assembleModules(
 		});
 	}
 
+	// Debug records split by the root their segment rendered under.
+	const debugInfos = new Map<string, DebugInfo>();
+	for (const name of outputs.keys()) {
+		debugInfos.set(
+			name,
+			finalizeDebugInfo(
+				debugRecords.filter(
+					(record) => (rootOf.get(record.segment) ?? "OUTPUT") === name,
+				),
+				sourceFiles,
+			),
+		);
+	}
 	return {
 		output: new Uint8Array(output),
+		outputs: new Map(
+			[...outputs].map(([name, bytes]) => [name, new Uint8Array(bytes)]),
+		),
+		debugInfos,
 		symbols: scopes.resolvedFor(entryId),
 		definitions,
 		references,
@@ -1116,9 +1163,28 @@ function assembleModules(
 			]),
 		),
 		diagnostics: all,
-		debugInfo: finalizeDebugInfo(debugRecords, sourceFiles),
+		debugInfo: debugInfos.get("OUTPUT") ?? finalizeDebugInfo([], sourceFiles),
 		segments: segmentSummary,
 	};
+}
+
+/** `OUTPUT`, or `OUTPUT<n>` for n >= 2: a root segment (an output file). */
+export function isOutputRoot(name: string): boolean {
+	if (name === "OUTPUT") return true;
+	const m = /^OUTPUT(\d+)$/.exec(name);
+	return m !== null && Number(m[1]) >= 2 && !m[1]!.startsWith("0");
+}
+
+function outputsEqual(
+	a: ReadonlyMap<string, number[]>,
+	b: ReadonlyMap<string, number[]>,
+): boolean {
+	if (a.size !== b.size) return false;
+	for (const [name, bytes] of a) {
+		const other = b.get(name);
+		if (!other || !bytesEqual(bytes, other)) return false;
+	}
+	return true;
 }
 
 /**
@@ -1447,7 +1513,7 @@ function collect(
 			span: readonly [number, number],
 			file: string,
 		): string => {
-			if (name === "OUTPUT") return name;
+			if (isOutputRoot(name)) return name;
 			let mapped = name;
 			if (segmentMap) {
 				const lexical = segmentMap.entries.get(name);
@@ -1492,7 +1558,7 @@ function collect(
 		// through (`.has_segment` then answers for the plain name, which a
 		// mapped instance normally doesn't have).
 		const mapSegmentName = (name: string): string => {
-			if (name === "OUTPUT") return name;
+			if (isOutputRoot(name)) return name;
 			const lexical = segmentMap?.entries.get(name) ?? name;
 			return instanceMap?.get(lexical) ?? lexical;
 		};
@@ -2080,6 +2146,7 @@ function collect(
 								location,
 								moduleId,
 								debugChannel,
+								currentName,
 							),
 						);
 					break;

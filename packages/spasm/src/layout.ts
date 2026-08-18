@@ -127,7 +127,12 @@ type Reporter = (
 ) => void;
 
 export interface RenderResult {
+	/** The first root's (`OUTPUT`) bytes. */
 	bytes: number[];
+	/** Every root's bytes, by root name (`OUTPUT`, `OUTPUT2`, ...). */
+	outputs: Map<string, number[]>;
+	/** The root each rendered segment landed under. */
+	rootOf: Map<string, string>;
 	/** The *run* base each rendered segment landed at - where its labels
 	 * point (`.emit`, `.emplace`, `.emplace_run`). */
 	bases: Map<string, bigint>;
@@ -162,7 +167,7 @@ export interface RenderResult {
  */
 export function render(
 	segments: Map<string, Segment>,
-	rootName: string,
+	rootNames: readonly string[],
 	defineLabel: DefineLabel,
 	evaluateAt: EvaluateAt,
 	report: Reporter,
@@ -170,6 +175,9 @@ export function render(
 ): RenderResult {
 	const bases = new Map<string, bigint>();
 	const loadBases = new Map<string, bigint | null>();
+	// Which root each rendered segment landed under (an output file's).
+	const rootOf = new Map<string, string>();
+	let currentRoot = rootNames[0] ?? "OUTPUT";
 	const resSizes = new Map<string, bigint>();
 	const sizes = new Map<string, bigint>();
 	// A segment renders once per pass, when the walk first reaches either of
@@ -204,6 +212,7 @@ export function render(
 		emplaced: boolean,
 	): number[] {
 		bases.set(segment.name, baseLC);
+		rootOf.set(segment.name, currentRoot);
 		onStack.add(segment.name);
 		stackList.push(segment.name);
 
@@ -477,8 +486,24 @@ export function render(
 		return bytes;
 	}
 
-	const root = segments.get(rootName);
-	const bytes = root ? renderSegment(root, 0n, false) : [];
-	loadBases.set(rootName, 0n);
-	return { bytes, bases, loadBases, resSizes, sizes, rendered };
+	// Each root - an output file - renders as its own tree, in order, in
+	// the one pass (segments placed under a root belong to that file).
+	const outputs = new Map<string, number[]>();
+	for (const rootName of rootNames) {
+		currentRoot = rootName;
+		const root = segments.get(rootName);
+		outputs.set(rootName, root ? renderSegment(root, 0n, false) : []);
+		loadBases.set(rootName, 0n);
+	}
+	const bytes = outputs.get(rootNames[0] ?? "OUTPUT") ?? [];
+	return {
+		bytes,
+		outputs,
+		rootOf,
+		bases,
+		loadBases,
+		resSizes,
+		sizes,
+		rendered,
+	};
 }

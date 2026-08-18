@@ -64,7 +64,12 @@ const opt = (
 /** The address attributes: `.address(base, ...)`, the `:=` tail. */
 export const ADDRESS_ATTRIBUTE_PARAMS: readonly ParamSpec[] = [
 	// `size` is positional-capable: `BUF := $600, 128` is the common form.
-	opt("size", "integer", ".null", "object extent in bytes (`.null` = unknown)"),
+	opt(
+		"size",
+		"integer",
+		"1",
+		"object extent in bytes; `.null` = unknown (a copied address keeps its own)",
+	),
 	kw(
 		"addrsize",
 		"integer",

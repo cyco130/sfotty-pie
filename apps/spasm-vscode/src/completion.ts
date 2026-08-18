@@ -1,8 +1,8 @@
 import {
-	ADDRESS_ATTRIBUTES,
 	BUILTIN_NAMES,
-	SEGMENT_ATTRIBUTES,
 	DOT_KEYWORDS,
+	SIGNATURES,
+	formatSignature,
 	evaluate,
 	OPCODES,
 	parse,
@@ -38,6 +38,7 @@ export interface CompletionCandidate {
 	label: string;
 	kind: (typeof KIND)[keyof typeof KIND];
 	detail?: string;
+	documentation?: string;
 }
 
 export interface CompletionInputs {
@@ -125,30 +126,46 @@ const IMPORT_HEAD =
 // The cursor is on an attribute key: a top-level comma, then a partial word.
 const ATTRIBUTE_KEY = /,[ \t]*[A-Za-z_]?\w*$/;
 
+/** A registry entry's signature and doc, for a candidate's detail. */
+function signatureDetail(name: string): {
+	detail?: string;
+	documentation?: string;
+} {
+	const spec = SIGNATURES.get(name);
+	if (!spec) return {};
+	return { detail: formatSignature(spec), documentation: spec.doc };
+}
+
+/** The keyword-only parameters of a registry entry - what a tail offers. */
+function keywordParams(name: string) {
+	return (SIGNATURES.get(name)?.params ?? []).filter((p) => p.keywordOnly);
+}
+
 /**
- * Attribute-tail keys: after `NAME := expr,` (and inside an `.address(...)`
- * call) offer `size:`/`addrsize:`/`addrspace:`; after `.define_segment "X",`
- * offer `addrspace:`. Keys already given on the line are skipped. Returns
+ * Keyword-tail completions, from the signature registry: after `NAME :=
+ * expr,` and inside an `.address(...)` call, `.address`'s keywords; after
+ * `.define_segment "X",`, `.define_segment`'s; after `.import "x",`,
+ * `.import`'s. Keys already given on the line are skipped. Returns
  * undefined when the cursor isn't in a tail.
  */
 function attributeCompletions(
 	linePrefix: string,
 ): CompletionCandidate[] | undefined {
 	if (!ATTRIBUTE_KEY.test(linePrefix)) return undefined;
-	let keys: readonly string[];
+	let owner: string;
 	let tailStart: number;
 	const address = lastOpenCall(linePrefix, "address");
 	if (address !== -1) {
-		keys = ADDRESS_ATTRIBUTES;
+		owner = "address";
 		tailStart = address;
 	} else if (LABEL_DEFINITION.test(linePrefix)) {
-		keys = ADDRESS_ATTRIBUTES;
+		owner = "address";
 		tailStart = LABEL_DEFINITION.exec(linePrefix)![0].length;
 	} else if (DEFINE_SEGMENT.test(linePrefix)) {
-		keys = SEGMENT_ATTRIBUTES;
+		owner = "define_segment";
 		tailStart = DEFINE_SEGMENT.exec(linePrefix)![0].length;
 	} else if (IMPORT_HEAD.test(linePrefix)) {
-		keys = ["segment_map"];
+		owner = "import";
 		tailStart = IMPORT_HEAD.exec(linePrefix)![0].length;
 	} else {
 		return undefined;
@@ -159,12 +176,13 @@ function attributeCompletions(
 	if (bracketDepth(tail.slice(0, tail.lastIndexOf(","))) !== 0) {
 		return undefined;
 	}
-	return keys
-		.filter((key) => !new RegExp(`\\b${key}[ \\t]*:`).test(tail))
-		.map((key) => ({
-			label: key + ":",
+	return keywordParams(owner)
+		.filter((param) => !new RegExp(`\\b${param.name}[ \\t]*:`).test(tail))
+		.map((param) => ({
+			label: param.name + ":",
 			kind: KIND.variable,
-			detail: "attribute",
+			detail: `${param.type ?? "attribute"}${param.default === undefined ? "" : ` = ${param.default}`}`,
+			documentation: param.doc,
 		}));
 }
 
@@ -253,7 +271,11 @@ function statementCompletions(inputs: CompletionInputs): CompletionCandidate[] {
 	// expression position instead.
 	for (const keyword of DOT_KEYWORDS) {
 		if (EXPRESSION_KEYWORDS.has(keyword)) continue;
-		out.set("." + keyword, { label: "." + keyword, kind: KIND.keyword });
+		out.set("." + keyword, {
+			label: "." + keyword,
+			kind: KIND.keyword,
+			...signatureDetail(keyword),
+		});
 	}
 	for (const mnemonic of Object.keys(OPCODES)) {
 		const label = mnemonic.toLowerCase();
@@ -286,7 +308,11 @@ function expressionCompletions(
 	// The expression builtins: operand constructors/predicates, value
 	// predicates, `.segment()`, `.pop()`.
 	for (const name of BUILTIN_NAMES) {
-		out.set("." + name, { label: "." + name, kind: KIND.keyword });
+		out.set("." + name, {
+			label: "." + name,
+			kind: KIND.keyword,
+			...signatureDetail(name),
+		});
 	}
 	out.set(".segment", { label: ".segment", kind: KIND.keyword });
 	out.set(".pop", { label: ".pop", kind: KIND.keyword });

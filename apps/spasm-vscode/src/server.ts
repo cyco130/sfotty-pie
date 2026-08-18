@@ -6,6 +6,8 @@ import {
 	isEncoding,
 	isTargetName,
 	scanExports,
+	SIGNATURES,
+	formatSignature,
 	type ScannedExports,
 	type Definition,
 	type Host,
@@ -849,7 +851,7 @@ connection.onHover((params): Hover | null => {
 	if (!doc) return null;
 	const path = URI.parse(doc.uri).fsPath;
 	const hit = symbolAt(path, doc.offsetAt(params.position));
-	if (!hit) return null;
+	if (!hit) return keywordHover(doc, doc.offsetAt(params.position));
 	const definition = analysis.definitions.get(hit.symbol);
 	if (!definition) return null;
 
@@ -1109,6 +1111,39 @@ function hasTrailingComment(line: string): boolean {
 		else if (char === ";") return true;
 	}
 	return false;
+}
+
+/**
+ * Hover on a directive or builtin keyword (`.name`): its signature and one
+ * line of documentation, from spasm's signature registry - the same
+ * backbone the completions use.
+ */
+function keywordHover(doc: TextDocument, offset: number): Hover | null {
+	const text = doc.getText();
+	let start = offset;
+	while (start > 0 && /[\w]/.test(text[start - 1]!)) start--;
+	if (start === 0 || text[start - 1] !== ".") return null;
+	let end = offset;
+	while (end < text.length && /\w/.test(text[end]!)) end++;
+	const name = text.slice(start, end).toLowerCase();
+	const spec = SIGNATURES.get(name);
+	if (!spec) return null;
+	const kind =
+		spec.kind === "builtin"
+			? `builtin${spec.returns ? ` -> ${spec.returns}` : ""}`
+			: spec.kind;
+	return {
+		contents: {
+			kind: "markdown",
+			value: [
+				"```spasm",
+				formatSignature(spec),
+				"```",
+				`${spec.doc} *(${kind})*`,
+			].join("\n"),
+		},
+		range: { start: doc.positionAt(start - 1), end: doc.positionAt(end) },
+	};
 }
 
 /**

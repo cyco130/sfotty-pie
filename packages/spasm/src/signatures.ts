@@ -1,0 +1,830 @@
+// The signature registry: what every directive and builtin is called with,
+// and a line of documentation - one backbone for validation (attribute
+// tails take exactly the registry's keywords), the language server
+// (completion of keyword tails, hover on a `.keyword`), and the manual's
+// directive table. Statement macros and expression macros carry the same
+// shape on their definitions; builtins join the value world in time.
+//
+// Grammar note: a directive's *syntax* is still the parser's - `.for x :
+// list` and `.set x = v` aren't calls - so a signature here describes the
+// argument slots as the one binding rule sees them: positionals, then
+// keywords (`...` before the keyword-only ones), each with an optional
+// default and a type hint for tooling.
+
+/** A parameter of a directive or builtin, as tooling sees it. */
+export interface ParamSpec {
+	name: string;
+	/** After the `...` marker: given as `name: value` only. */
+	keywordOnly?: true;
+	/** The default, as source text; absent = required. */
+	default?: string;
+	/** A type hint for completion/hover (`"string"`, `"integer"`,
+	 * `"address"`, `"segment"`, `"list"`, `"dictionary"`, `"expression"`,
+	 * `"operand"`, `"symbol"`, `"items"`, `"any"`). */
+	type?: string;
+	doc?: string;
+}
+
+export interface SignatureSpec {
+	/** The dotted name, without the dot. */
+	name: string;
+	kind: "directive" | "builtin" | "block" | "form";
+	params: readonly ParamSpec[];
+	/** One line. */
+	doc: string;
+	/** For an expression form: what it evaluates to. */
+	returns?: string;
+}
+
+const p = (
+	name: string,
+	type: string,
+	doc?: string,
+	extra: Partial<ParamSpec> = {},
+): ParamSpec => ({ name, type, ...(doc && { doc }), ...extra });
+const kw = (
+	name: string,
+	type: string,
+	def: string,
+	doc?: string,
+): ParamSpec => ({
+	name,
+	type,
+	default: def,
+	keywordOnly: true,
+	...(doc && { doc }),
+});
+const opt = (
+	name: string,
+	type: string,
+	def: string,
+	doc?: string,
+): ParamSpec => ({ name, type, default: def, ...(doc && { doc }) });
+
+/** The address attributes: `.address(base, ...)`, the `:=` tail. */
+export const ADDRESS_ATTRIBUTE_PARAMS: readonly ParamSpec[] = [
+	kw("size", "integer", ".null", "object extent in bytes (`.null` = unknown)"),
+	kw(
+		"addrsize",
+		"integer",
+		".null",
+		"encoding width: 1 (zeropage), 2 (absolute), 3 (far); `.null` = by range",
+	),
+	kw("addrspace", "integer", "0", "address space id (`.null` = unknown)"),
+	kw("readable", "integer", "1", "access flag (0/1, `.null` = unknown)"),
+	kw("writable", "integer", "1", "access flag (0/1, `.null` = unknown)"),
+];
+
+/** The segment attributes: `.define_segment "X", ...`. */
+export const SEGMENT_ATTRIBUTE_PARAMS: readonly ParamSpec[] = [
+	kw(
+		"addrspace",
+		"integer",
+		"0",
+		"the segment's address space; labels inherit it",
+	),
+	kw("readable", "integer", "1", "access flag, inherited by labels"),
+	kw("writable", "integer", "1", "access flag, inherited by labels (0 = ROM)"),
+	kw(
+		"addrsize",
+		"integer",
+		"2",
+		"1: must render inside zero page; 2: absolute",
+	),
+];
+
+const SPECS: SignatureSpec[] = [
+	// Data and layout
+	{
+		name: "byte",
+		kind: "directive",
+		params: [p("items", "items", "integers, strings, lists (splatted)")],
+		doc: "Emit bytes.",
+	},
+	{
+		name: "word",
+		kind: "directive",
+		params: [p("items", "items")],
+		doc: "Emit 16-bit little-endian words.",
+	},
+	{
+		name: "addr",
+		kind: "directive",
+		params: [p("items", "items", "addresses (a literal adopts)")],
+		doc: "Emit 16-bit addresses (typed: integers other than literals are errors).",
+	},
+	{
+		name: "zpaddr",
+		kind: "directive",
+		params: [p("items", "items")],
+		doc: "Emit 8-bit zero-page addresses.",
+	},
+	{
+		name: "rtsaddr",
+		kind: "directive",
+		params: [p("items", "items")],
+		doc: "Emit addresses minus one (RTS-trick tables).",
+	},
+	{
+		name: "res",
+		kind: "directive",
+		params: [p("count", "integer", "evaluated at the reservation's address")],
+		doc: "Reserve `count` zero bytes (allowed in emplaced segments).",
+	},
+	{
+		name: "fill",
+		kind: "directive",
+		params: [p("count", "integer"), p("value", "integer", "a byte, -128..255")],
+		doc: "Emit `count` copies of `value` (data: not in emplaced segments).",
+	},
+	{
+		name: "org",
+		kind: "directive",
+		params: [p("address", "address")],
+		doc: "Set the location counter (the run address); writes nothing.",
+	},
+	{
+		name: "segment",
+		kind: "directive",
+		params: [
+			p("name", "segment", "a string expression, through the segment maps"),
+		],
+		doc: "Switch the current segment (statement); `.segment()` / `.segment(name)` in expressions.",
+	},
+	{
+		name: "code",
+		kind: "directive",
+		params: [],
+		doc: 'Switch to segment "CODE".',
+	},
+	{
+		name: "rodata",
+		kind: "directive",
+		params: [],
+		doc: 'Switch to segment "RODATA".',
+	},
+	{
+		name: "data",
+		kind: "directive",
+		params: [],
+		doc: 'Switch to segment "DATA".',
+	},
+	{
+		name: "bss",
+		kind: "directive",
+		params: [],
+		doc: 'Switch to segment "BSS".',
+	},
+	{
+		name: "zeropage",
+		kind: "directive",
+		params: [],
+		doc: 'Switch to segment "ZEROPAGE".',
+	},
+	{
+		name: "define_segment",
+		kind: "directive",
+		params: [p("name", "string"), ...SEGMENT_ATTRIBUTE_PARAMS],
+		doc: "Declare a segment (with inheritable attributes) without switching to it.",
+	},
+	{
+		name: "emit",
+		kind: "directive",
+		params: [p("name", "segment")],
+		doc: "Place a segment's bytes here (load and run address).",
+	},
+	{
+		name: "emplace",
+		kind: "directive",
+		params: [p("name", "segment")],
+		doc: "Reserve a segment's size here (run address; no bytes).",
+	},
+	{
+		name: "emit_load",
+		kind: "directive",
+		params: [p("name", "segment")],
+		doc: "Place a segment's bytes here (load address only; labels bind at its `.emplace_run`).",
+	},
+	{
+		name: "emplace_run",
+		kind: "directive",
+		params: [p("name", "segment")],
+		doc: "The run address of a segment whose bytes an `.emit_load` places elsewhere.",
+	},
+	{
+		name: "discard",
+		kind: "directive",
+		params: [p("name", "segment")],
+		doc: "Never place a segment; content in it is dead.",
+	},
+	{
+		name: "segment_map",
+		kind: "directive",
+		params: [
+			p("map", "dictionary", "logical name -> real name; `.null` clears"),
+		],
+		doc: "Lexical segment map: names this text uses translate through it.",
+	},
+	{
+		name: "push",
+		kind: "directive",
+		params: [p("value", "any")],
+		doc: "Push a value onto the module's value stack (`.pop()` takes it back).",
+	},
+	// Symbols and modules
+	{
+		name: "var",
+		kind: "directive",
+		params: [p("name", "symbol"), p("value", "expression")],
+		doc: "Define a settable symbol (`.set` changes it).",
+	},
+	{
+		name: "set",
+		kind: "directive",
+		params: [p("name", "symbol"), p("value", "expression")],
+		doc: "Change a settable symbol.",
+	},
+	{
+		name: "import",
+		kind: "directive",
+		params: [
+			p("specifier", "string", "relative path or bare library name"),
+			kw(
+				"segment_map",
+				"dictionary",
+				".null",
+				"instance the module under this map (a literal or a load-time expression)",
+			),
+		],
+		doc: "Import a module (splat), or `name = .import` (namespaced).",
+	},
+	{
+		name: "export",
+		kind: "directive",
+		params: [
+			p(
+				"definition",
+				"any",
+				"a definition, `name`, `name:`, `.macro`, `.var`, `.scope`, `.import`",
+			),
+		],
+		doc: "Publish a symbol, label, macro, or re-export.",
+	},
+	{
+		name: "reference",
+		kind: "directive",
+		params: [p("symbols", "symbol", "one or more")],
+		doc: "Force a use of symbols (pulls their groups into layout).",
+	},
+	{
+		name: "ignore",
+		kind: "directive",
+		params: [p("symbols", "symbol", "one or more")],
+		doc: "Silence the unused-symbol warning for these names.",
+	},
+	{
+		name: "weak",
+		kind: "form",
+		params: [p("symbol", "symbol")],
+		doc: "Weak reference: the symbol's value if its group is live by other references, else `.null` (expression prefix form).",
+	},
+	{
+		name: "operand",
+		kind: "form",
+		params: [p("operand", "operand")],
+		doc: "An operand in expression position, by the operand parser: `.operand #1`, `.operand ($80)`, `.operand table,x`.",
+	},
+	{
+		name: "library",
+		kind: "directive",
+		params: [],
+		doc: "The module lays out nothing at its root and imports no module that does.",
+	},
+	{
+		name: "group",
+		kind: "block",
+		params: [],
+		doc: "Open a group: content laid out only when something references it (`.endgroup` closes).",
+	},
+	{ name: "endgroup", kind: "block", params: [], doc: "Close a `.group`." },
+	{
+		name: "scope",
+		kind: "block",
+		params: [p("name", "symbol")],
+		doc: "Open a named scope (a little module: dictionary + macro namespace); `.endscope` closes.",
+	},
+	{ name: "endscope", kind: "block", params: [], doc: "Close a `.scope`." },
+	// Macros
+	{
+		name: "macro",
+		kind: "block",
+		params: [
+			p("name", "symbol"),
+			p(
+				"params",
+				"any",
+				"parameters: `name`, `name = default`, `.out name`, `...` before keyword-only ones",
+			),
+		],
+		doc: "Define a statement macro (`.endmacro` closes); called like an instruction with keyword arguments allowed.",
+	},
+	{ name: "endmacro", kind: "block", params: [], doc: "Close a `.macro`." },
+	{
+		name: "out",
+		kind: "form",
+		params: [],
+		doc: "In a macro parameter list: the parameter names a symbol the body defines for the caller.",
+	},
+	// Conditionals and loops
+	{
+		name: "if",
+		kind: "block",
+		params: [p("condition", "expression")],
+		doc: "Conditional assembly, re-decided each pass; arms are emit-only. `.elseif`/`.else`/`.endif`.",
+	},
+	{
+		name: "elseif",
+		kind: "block",
+		params: [p("condition", "expression")],
+		doc: "Another arm of an `.if`.",
+	},
+	{
+		name: "else",
+		kind: "block",
+		params: [],
+		doc: "The final arm of an `.if`.",
+	},
+	{ name: "endif", kind: "block", params: [], doc: "Close an `.if`." },
+	{
+		name: "for",
+		kind: "block",
+		params: [p("name", "symbol"), p("list", "list", "`.for name : list`")],
+		doc: "Iterate a body over a list's elements (`.endfor` closes).",
+	},
+	{ name: "endfor", kind: "block", params: [], doc: "Close a `.for`." },
+	{
+		name: "repeat",
+		kind: "block",
+		params: [p("count", "integer")],
+		doc: "Repeat a body `count` times (`.endrepeat` closes).",
+	},
+	{ name: "endrepeat", kind: "block", params: [], doc: "Close a `.repeat`." },
+	// Diagnostics
+	{
+		name: "error",
+		kind: "directive",
+		params: [
+			p("message", "string"),
+			opt(
+				"anchor",
+				"expression",
+				"-",
+				"location only: where to report (a macro parameter attributes to the caller's argument)",
+			),
+		],
+		doc: "Report an error (converged pass); `.error(message, anchor)` in expressions.",
+	},
+	{
+		name: "warning",
+		kind: "directive",
+		params: [p("message", "string"), opt("anchor", "expression", "-")],
+		doc: "Report a warning; `.warning(message, anchor)` in expressions evaluates to `.null`.",
+	},
+	{
+		name: "assert",
+		kind: "directive",
+		params: [
+			p("condition", "expression"),
+			opt("message", "string", "-"),
+			opt("anchor", "expression", "-"),
+		],
+		doc: "Error unless the condition holds (converged pass).",
+	},
+	// Debug directives
+	{
+		name: "dbgtrace",
+		kind: "directive",
+		params: [
+			p(
+				"items",
+				"items",
+				"strings, run-time expressions, `.dump(...)`, `.dump_text(...)`",
+			),
+		],
+		doc: "A trace record at this address (debug sidecar; prints under an emulator with `-g`).",
+	},
+	{
+		name: "dbgassert",
+		kind: "directive",
+		params: [
+			p("condition", "expression", "run-time expression"),
+			p("items", "items", "announcement items"),
+		],
+		doc: "A run-time assertion record at this address.",
+	},
+	{
+		name: "dbgchannel",
+		kind: "directive",
+		params: [p("name", "string", "colon hierarchy; `!` prefix pins it on")],
+		doc: "Set the debug channel for the records that follow; `.dbgchannel()` reads it.",
+	},
+	{
+		name: "cpu",
+		kind: "form",
+		params: [],
+		doc: "Run-time CPU state in debug expressions: `.cpu::a/x/y/s/p/pc`, flags `n/z/c/v/d/i/b`, conditions `eq/ne/cs/cc/mi/pl/vs/vc`.",
+	},
+	{
+		name: "target",
+		kind: "form",
+		params: [],
+		doc: "The build target: `.target::name`, `.target::cpu`, `.target::encoding`.",
+	},
+	// Builtins - values
+	{ name: "null", kind: "form", params: [], doc: "The null value." },
+	{
+		name: "pop",
+		kind: "builtin",
+		params: [],
+		doc: "Take the top of the module's value stack.",
+		returns: "any",
+	},
+	{
+		name: "address",
+		kind: "builtin",
+		params: [p("base", "integer | address"), ...ADDRESS_ATTRIBUTE_PARAMS],
+		doc: "Construct an address (or copy one with attributes overridden).",
+		returns: "address",
+	},
+	{
+		name: "zeropage",
+		kind: "builtin",
+		params: [p("value", "address")],
+		doc: "Mark an address zero-page (addrsize 1).",
+		returns: "address",
+	},
+	{
+		name: "absolute",
+		kind: "builtin",
+		params: [p("value", "address")],
+		doc: "Mark an address absolute (addrsize 2).",
+		returns: "address",
+	},
+	{
+		name: "integer",
+		kind: "builtin",
+		params: [p("value", "integer | address")],
+		doc: "Lower an address to its integer base.",
+		returns: "integer",
+	},
+	{
+		name: "sizeof",
+		kind: "builtin",
+		params: [p("value", "address")],
+		doc: "An address's size (a label's run, `size:`, a segment's `::run`).",
+		returns: "integer",
+	},
+	{
+		name: "attributes",
+		kind: "builtin",
+		params: [p("value", "address")],
+		doc: "An address's attributes as a dictionary (`::size`, `::addrsize`, `::addrspace`, `::readable`, `::writable`).",
+		returns: "dictionary",
+	},
+	{
+		name: "is_integer",
+		kind: "builtin",
+		params: [p("value", "any")],
+		doc: "1 if the value is an integer.",
+		returns: "integer",
+	},
+	{
+		name: "is_string",
+		kind: "builtin",
+		params: [p("value", "any")],
+		doc: "1 if the value is a string.",
+		returns: "integer",
+	},
+	{
+		name: "is_address",
+		kind: "builtin",
+		params: [p("value", "any")],
+		doc: "1 if the value is an address.",
+		returns: "integer",
+	},
+	{
+		name: "is_zeropage",
+		kind: "builtin",
+		params: [p("value", "address")],
+		doc: "1 if the address is marked or resolves zero-page.",
+		returns: "integer",
+	},
+	{
+		name: "is_absolute",
+		kind: "builtin",
+		params: [p("value", "address")],
+		doc: "1 if the address is marked or resolves absolute.",
+		returns: "integer",
+	},
+	{
+		name: "is_dictionary",
+		kind: "builtin",
+		params: [p("value", "any")],
+		doc: "1 if the value is a dictionary.",
+		returns: "integer",
+	},
+	{
+		name: "is_list",
+		kind: "builtin",
+		params: [p("value", "any")],
+		doc: "1 if the value is a list.",
+		returns: "integer",
+	},
+	{
+		name: "is_function",
+		kind: "builtin",
+		params: [p("value", "any")],
+		doc: "1 if the value is a function (an expression macro).",
+		returns: "integer",
+	},
+	{
+		name: "is_null",
+		kind: "builtin",
+		params: [p("value", "any")],
+		doc: "1 if the value is `.null`.",
+		returns: "integer",
+	},
+	{
+		name: "is_operand",
+		kind: "builtin",
+		params: [p("value", "any")],
+		doc: "1 if the value is a shaped operand.",
+		returns: "integer",
+	},
+	{
+		name: "length",
+		kind: "builtin",
+		params: [
+			p("value", "list | string"),
+			opt(
+				"encoding",
+				"string",
+				"target's",
+				"for a string: the byte count in this encoding",
+			),
+		],
+		doc: "A list's element count, or a string's encoded byte count.",
+		returns: "integer",
+	},
+	{
+		name: "encode",
+		kind: "builtin",
+		params: [p("text", "string"), opt("encoding", "string", "target's")],
+		doc: "A string's bytes in an encoding, as a list.",
+		returns: "list",
+	},
+	{
+		name: "has_key",
+		kind: "builtin",
+		params: [p("aggregate", "dictionary | list"), p("key", "string | integer")],
+		doc: "1 if the dictionary has the key / the list the index.",
+		returns: "integer",
+	},
+	{
+		name: "contains",
+		kind: "builtin",
+		params: [p("aggregate", "dictionary | list"), p("value", "any")],
+		doc: "1 if a dictionary has the key / a list the element.",
+		returns: "integer",
+	},
+	{
+		name: "from_entries",
+		kind: "builtin",
+		params: [p("entries", "list", '`{ key: "name", value: v }` entries')],
+		doc: "A dictionary from key/value entries (the inverse of `.entries`).",
+		returns: "dictionary",
+	},
+	{
+		name: "entries",
+		kind: "builtin",
+		params: [p("dictionary", "dictionary")],
+		doc: "A dictionary's `{ key, value }` entries as a list.",
+		returns: "list",
+	},
+	{
+		name: "slice",
+		kind: "builtin",
+		params: [
+			p("list", "list"),
+			opt("start", "integer", "0", "negative counts from the end"),
+			kw("end", "integer", ".null", "exclusive; negative from the end"),
+			kw("count", "integer", ".null", "instead of `end:`"),
+		],
+		doc: "A sub-list; bounds clamp.",
+		returns: "list",
+	},
+	{
+		name: "range",
+		kind: "builtin",
+		params: [p("first", "integer"), p("last", "integer", "inclusive")],
+		doc: "The integers first..last (empty when first > last).",
+		returns: "list",
+	},
+	{
+		name: "map",
+		kind: "builtin",
+		params: [p("list", "list"), p("function", "function")],
+		doc: "Apply a function to each element.",
+		returns: "list",
+	},
+	{
+		name: "filter",
+		kind: "builtin",
+		params: [p("list", "list"), p("predicate", "function")],
+		doc: "The elements the predicate accepts.",
+		returns: "list",
+	},
+	{
+		name: "reduce",
+		kind: "builtin",
+		params: [
+			p("list", "list"),
+			p("function", "function", "(accumulator, element)"),
+			p("initial", "any"),
+		],
+		doc: "Fold a list.",
+		returns: "any",
+	},
+	{
+		name: "sum",
+		kind: "builtin",
+		params: [p("list", "list", "integers")],
+		doc: "The integers of a list added up.",
+		returns: "integer",
+	},
+	{
+		name: "crc32",
+		kind: "builtin",
+		params: [p("bytes", "list | string")],
+		doc: "IEEE CRC-32 of a byte list or a string's encoded bytes.",
+		returns: "integer",
+	},
+	{
+		name: "str",
+		kind: "builtin",
+		params: [
+			p("value", "integer | address"),
+			opt("base", "integer", "10", "2..36"),
+			opt("min_length", "integer", "0", "left zero-padding"),
+		],
+		doc: "An integer or address as text.",
+		returns: "string",
+	},
+	{
+		name: "hex",
+		kind: "builtin",
+		params: [
+			p("value", "integer | address"),
+			opt("min_length", "integer", "even", "0 = no padding"),
+		],
+		doc: "Hexadecimal text, padded to an even length by default.",
+		returns: "string",
+	},
+	{
+		name: "has_segment",
+		kind: "builtin",
+		params: [p("name", "string")],
+		doc: "1 if a segment of that name exists (through the segment maps).",
+		returns: "integer",
+	},
+	{
+		name: "final",
+		kind: "form",
+		params: [p("variable", "symbol", "a settable symbol")],
+		doc: "A settable symbol's converged (final) value - looking ahead past later `.set`s.",
+	},
+	{
+		name: "operand_value",
+		kind: "builtin",
+		params: [p("operand", "operand")],
+		doc: "The value inside a shaped operand (untyped, like a literal).",
+		returns: "any",
+	},
+	{
+		name: "addressing_mode_name",
+		kind: "builtin",
+		params: [p("operand", "operand")],
+		doc: 'The mode an operand selects ("immediate", "absolute,X", ...).',
+		returns: "string",
+	},
+	// Operand constructors and predicates
+	...(["a", "x", "y"] as const).map(
+		(r): SignatureSpec => ({
+			name: `${r}_operand`,
+			kind: "builtin",
+			params: [],
+			doc: `The bare register operand \`${r}\`.`,
+			returns: "operand",
+		}),
+	),
+	...(
+		[
+			"immediate",
+			"x_indexed",
+			"y_indexed",
+			"indirect",
+			"x_indexed_indirect",
+			"indirect_y_indexed",
+		] as const
+	).map(
+		(shape): SignatureSpec => ({
+			name: `${shape}_operand`,
+			kind: "builtin",
+			params: [p("value", "integer | address")],
+			doc: `A ${shape.replace(/_/g, " ")} operand with that value.`,
+			returns: "operand",
+		}),
+	),
+	...(
+		[
+			"a",
+			"x",
+			"y",
+			"immediate",
+			"x_indexed",
+			"y_indexed",
+			"indirect",
+			"x_indexed_indirect",
+			"indirect_y_indexed",
+			"simple",
+		] as const
+	).map(
+		(shape): SignatureSpec => ({
+			name: `is_${shape}_operand`,
+			kind: "builtin",
+			params: [p("value", "any")],
+			doc: `1 if the value is a ${shape.replace(/_/g, " ")} operand.`,
+			returns: "integer",
+		}),
+	),
+	// Run-time terms
+	{
+		name: "peek",
+		kind: "builtin",
+		params: [p("address", "expression")],
+		doc: "Debug expressions: the byte at an address at run time.",
+		returns: "integer",
+	},
+	{
+		name: "dpeek",
+		kind: "builtin",
+		params: [p("address", "expression")],
+		doc: "Debug expressions: the word at an address at run time.",
+		returns: "integer",
+	},
+	{
+		name: "dump",
+		kind: "builtin",
+		params: [
+			p("address", "address"),
+			opt("size", "integer", ".sizeof(address)"),
+		],
+		doc: "A `.dbgtrace` item: a hex dump of memory at run time.",
+		returns: "item",
+	},
+	{
+		name: "dump_text",
+		kind: "builtin",
+		params: [
+			p("address", "address"),
+			opt("size", "integer", ".sizeof(address)"),
+		],
+		doc: "A `.dbgtrace` item: memory as quoted text at run time.",
+		returns: "item",
+	},
+];
+
+/** The registry, by dotted name (without the dot). */
+export const SIGNATURES: ReadonlyMap<string, SignatureSpec> = new Map(
+	SPECS.map((spec) => [spec.name, spec]),
+);
+
+/** Render a signature the way hover shows it: `.name a, b = 1, ..., c: 2`. */
+export function formatSignature(spec: SignatureSpec): string {
+	const parts: string[] = [];
+	let keywordOnly = false;
+	for (const param of spec.params) {
+		if (param.keywordOnly && !keywordOnly) {
+			keywordOnly = true;
+			parts.push("...");
+		}
+		parts.push(
+			param.default === undefined
+				? param.name
+				: `${param.name} = ${param.default}`,
+		);
+	}
+	const args = parts.join(", ");
+	if (spec.kind === "builtin") return `.${spec.name}(${args})`;
+	return args ? `.${spec.name} ${args}` : `.${spec.name}`;
+}

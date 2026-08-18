@@ -5,6 +5,14 @@ export type { Message, MessageNote } from "./parser.ts";
 export { SEP, type Definition, type SymbolKind } from "./symbols.ts";
 export type { ModuleScope, Reference } from "./scopes.ts";
 export { DOT_KEYWORDS } from "./lexer.ts";
+export {
+	SIGNATURES,
+	ADDRESS_ATTRIBUTE_PARAMS,
+	SEGMENT_ATTRIBUTE_PARAMS,
+	formatSignature,
+	type ParamSpec,
+	type SignatureSpec,
+} from "./signatures.ts";
 export { scanExports, type ScannedExports } from "./scan-exports.ts";
 export { BUILTIN_NAMES } from "./parser.ts";
 export {

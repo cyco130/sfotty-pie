@@ -532,12 +532,11 @@ function formatItems(
 			current += item;
 			continue;
 		}
-		if (Array.isArray(item) && item[0] === "dump") {
-			if (current) {
-				lines.push(current);
-				current = "";
-			}
-			const [, addressExpr, sizeExpr] = item;
+		if (
+			Array.isArray(item) &&
+			(item[0] === "dump" || item[0] === "dump_text")
+		) {
+			const [kind, addressExpr, sizeExpr] = item;
 			const address =
 				typeof addressExpr === "string" || addressExpr === undefined
 					? 0
@@ -546,6 +545,17 @@ function formatItems(
 				typeof sizeExpr === "string" || sizeExpr === undefined
 					? 0
 					: Number(evaluateDebugExpr(sizeExpr, target));
+			if (kind === "dump_text") {
+				// Inline, quoted: the bytes as text.
+				const bytes: number[] = [];
+				for (let i = 0; i < size; i++) bytes.push(peek(target, address + i));
+				current += `"${formatText(bytes, target.glyphs)}"`;
+				continue;
+			}
+			if (current) {
+				lines.push(current);
+				current = "";
+			}
 			lines.push(
 				...hexdumpLines((a) => peek(target, a), address, size, target.glyphs),
 			);
@@ -555,6 +565,31 @@ function formatItems(
 	}
 	if (current) lines.push(current);
 	return lines;
+}
+
+/**
+ * Bytes as text for a `.dump_text` item: through the target's glyph table
+ * when it has one (an Atari's ATASCII - controls are graphics glyphs there,
+ * high-bit bytes render as their base glyph), else printable ASCII verbatim
+ * with C-style escapes for the rest (`\n`, `\t`, `\"`, `\\`, `\xNN`).
+ */
+export function formatText(bytes: readonly number[], glyphs?: string): string {
+	let out = "";
+	for (const byte of bytes) {
+		if (glyphs !== undefined) {
+			out += glyphs[byte & 0x7f] ?? ".";
+			continue;
+		}
+		if (byte >= 0x20 && byte < 0x7f && byte !== 0x22 && byte !== 0x5c) {
+			out += String.fromCharCode(byte);
+		} else if (byte === 0x0a) out += "\\n";
+		else if (byte === 0x0d) out += "\\r";
+		else if (byte === 0x09) out += "\\t";
+		else if (byte === 0x22) out += '\\"';
+		else if (byte === 0x5c) out += "\\\\";
+		else out += "\\x" + byte.toString(16).padStart(2, "0");
+	}
+	return out;
 }
 
 /** Glyph per byte value $00-$7F for hexdump text columns: printable ASCII,

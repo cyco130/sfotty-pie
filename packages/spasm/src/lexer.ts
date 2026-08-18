@@ -152,6 +152,7 @@ export const DOT_KEYWORDS = [
 	"peek",
 	"dpeek",
 	"dump",
+	"dump_text",
 	"cpu",
 	"target",
 ] as const;

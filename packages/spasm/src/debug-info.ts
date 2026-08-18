@@ -234,7 +234,8 @@ export function finalizeDebugInfo(
 
 /**
  * Fold one debug item: a literal string passes through, `.dump(addr[, size])`
- * is legal here (and only here) - the size defaults to the address's own
+ * and `.dump_text(addr[, size])` (the bytes as a hex block / as a quoted
+ * string) are legal here (and only here) - the size defaults to the address's own
  * (`.sizeof(addr)`: a `size:` attribute, a label's auto-run size, a
  * segment's `::run`) when the address is static and sized - anything else
  * folds as an expression.
@@ -245,11 +246,15 @@ function foldDebugItem(
 ): DebugItem | undefined {
 	const { env } = ctx;
 	const inner = unwrapGroups(expr);
-	if (inner.type === "builtin-call" && inner.nameToken.type === "dump") {
+	if (
+		inner.type === "builtin-call" &&
+		(inner.nameToken.type === "dump" || inner.nameToken.type === "dump_text")
+	) {
+		const kind = inner.nameToken.type;
 		if (inner.args.length < 1 || inner.args.length > 2) {
 			env.report(
 				Codes.BuiltinArity,
-				"`.dump` takes an address and an optional size",
+				`\`.${kind}\` takes an address and an optional size`,
 				getExpressionLocation(inner),
 				inner.nameToken.origin,
 			);
@@ -276,8 +281,8 @@ function foldDebugItem(
 				env.report(
 					Codes.DumpSize,
 					value === undefined
-						? "`.dump` needs a size for a run-time address - `.dump(addr, count)`"
-						: "`.dump` needs a size: the address has none - `.dump(addr, count)`, or an address with `size:` / a label's run",
+						? `\`.${kind}\` needs a size for a run-time address - \`.${kind}(addr, count)\``
+						: `\`.${kind}\` needs a size: the address has none - \`.${kind}(addr, count)\`, or an address with \`size:\` / a label's run`,
 					getExpressionLocation(addressExpr),
 					getExpressionOrigin(addressExpr),
 				);
@@ -285,7 +290,7 @@ function foldDebugItem(
 			}
 			size = constant(address.size);
 		}
-		return ["dump", foldDebugExpr(addressExpr, ctx), size];
+		return [kind, foldDebugExpr(addressExpr, ctx), size];
 	}
 
 	if (!containsRuntime(expr, ctx)) {
@@ -443,10 +448,10 @@ function foldDebugExpr(expr: Expression, ctx: FoldContext): DebugExpr {
 				}
 				return [name, foldDebugExpr(expr.args[0]!, ctx)];
 			}
-			if (name === "dump") {
+			if (name === "dump" || name === "dump_text") {
 				env.report(
 					Codes.DumpPosition,
-					"`.dump` is a whole trace item, not a value - it can't appear inside an expression",
+					`\`.${name}\` is a whole trace item, not a value - it can't appear inside an expression`,
 					getExpressionLocation(expr),
 					expr.nameToken.origin,
 				);
@@ -620,6 +625,7 @@ function containsRuntime(expr: Expression, ctx: FoldContext): boolean {
 				expr.nameToken.type === "peek" ||
 				expr.nameToken.type === "dpeek" ||
 				expr.nameToken.type === "dump" ||
+				expr.nameToken.type === "dump_text" ||
 				expr.args.some(inner)
 			);
 		case "grouped-expression":

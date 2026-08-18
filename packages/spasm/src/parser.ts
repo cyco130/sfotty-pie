@@ -1344,6 +1344,7 @@ class Parser {
 			case "peek":
 			case "dpeek":
 			case "dump":
+			case "dump_text":
 			case "addressing_mode_name":
 			case "operand_value": {
 				this.#consume();
@@ -2662,6 +2663,7 @@ export const BUILTIN_NAMES = [
 	"peek",
 	"dpeek",
 	"dump",
+	"dump_text",
 ] as const;
 
 export type BuiltinName = (typeof BUILTIN_NAMES)[number];

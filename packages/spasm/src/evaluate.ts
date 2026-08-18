@@ -762,7 +762,12 @@ function evaluateBuiltin(
 	const origin = expr.nameToken.origin;
 	// The memory-access builtins are runtime terms like the register
 	// expressions above - same staging error outside `.dbg*` directives.
-	if (name === "peek" || name === "dpeek" || name === "dump") {
+	if (
+		name === "peek" ||
+		name === "dpeek" ||
+		name === "dump" ||
+		name === "dump_text"
+	) {
 		env.report(
 			Codes.RuntimeOnlyTerm,
 			`\`.${name}\` is only available inside \`.dbgtrace\`/\`.dbgassert\``,

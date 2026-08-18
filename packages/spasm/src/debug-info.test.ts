@@ -105,6 +105,22 @@ describe(".dbgtrace", () => {
 		);
 	});
 
+	test(".dump_text is .dump's text twin", () => {
+		const { messages, debug } = asm(
+			"msg := $0400, size: 5\n.org $0600\n.dbgtrace .dump_text(msg), .dump_text($500, 2)\nrts\n",
+		);
+		expect(messages).toEqual([]);
+		expect(debug.records[0]!.items).toEqual([
+			["dump_text", 0x0400, 5],
+			["dump_text", 0x0500, 2],
+		]);
+		expect(
+			asm(".org $0600\n.dbgtrace .dump_text($400, 1) + 1\nrts\n").messages,
+		).toEqual([
+			"`.dump_text` is a whole trace item, not a value - it can't appear inside an expression",
+		]);
+	});
+
 	test(".dump inside an expression is rejected", () => {
 		const { messages } = asm(".org $0600\n.dbgtrace .dump($400, 1) + 1\nrts\n");
 		expect(messages).toEqual([

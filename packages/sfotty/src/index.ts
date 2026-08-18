@@ -13,6 +13,7 @@ export {
 	attachDebugInfo,
 	evaluateDebugExpr,
 	formatDebugValue,
+	formatText,
 	hexdumpLines,
 	parseDebugInfo,
 	type DebugController,

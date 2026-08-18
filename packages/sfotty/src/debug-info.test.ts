@@ -3,6 +3,7 @@ import { Sfotty } from "./sfotty.ts";
 import {
 	attachDebugInfo,
 	evaluateDebugExpr,
+	formatText,
 	hexdumpLines,
 	parseDebugInfo,
 	type DebugInfo,
@@ -122,6 +123,38 @@ describe("debug-info runtime", () => {
 		expect(hexdumpLines(m.peek, 0x200, 2, "xy".padEnd(0x80, "z"))).toEqual([
 			"0200  41 42                                            |zz|",
 		]);
+	});
+
+	test("dump_text items render inline as quoted text; escapes without a glyph table", () => {
+		const m = new FlatMachine();
+		m.ram.set([0x48, 0x69, 0x0a, 0x22, 0x5c, 0x01, 0x9b], 0x300);
+		const info: DebugInfo = {
+			version: 1,
+			files: ["t.spasm"],
+			channels: [],
+			records: [
+				{
+					address: 0x400,
+					kind: "trace",
+					items: ["s=", ["dump_text", 0x300, 7], " done"],
+					file: 0,
+					line: 1,
+					text: "",
+				},
+			],
+		};
+		const log: string[] = [];
+		const c = attachDebugInfo(m, info, (message) => log.push(message));
+		c.traces("*");
+		m.fire(0x400);
+		expect(log).toEqual(['dbg t.spasm:1: s="Hi\\n\\"\\\\\\x01\\x9b" done']);
+		// With a glyph table (an Atari's ATASCII), bytes map through it.
+		expect(
+			formatText(
+				[0x41, 0x9b],
+				"xy".padEnd(0x1b, "z") + "!" + "".padEnd(0x80 - 0x1c, "-"),
+			),
+		).toBe("-!");
 	});
 
 	test("parseDebugInfo rejects bad shapes", () => {

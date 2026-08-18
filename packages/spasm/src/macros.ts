@@ -1784,8 +1784,19 @@ function substituteExpr(
 				),
 			};
 		case "operand-literal":
-			// Only ever synthesized from an already-substituted call-site
-			// operand - nothing left to substitute.
+			// Written as `.operand ...` in a body: its operand substitutes like
+			// an instruction's. Synthesized from an already-substituted
+			// call-site operand: nothing left to substitute.
+			if (expr.operandToken) {
+				return {
+					...expr,
+					operandToken: {
+						...expr.operandToken,
+						origin: expr.operandToken.origin ?? origin,
+					},
+					operand: substituteOperand(expr.operand, subst, origin, report),
+				};
+			}
 			return expr;
 		case "dbgchannel-expression":
 			return {

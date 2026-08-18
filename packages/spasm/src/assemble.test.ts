@@ -3998,6 +3998,29 @@ describe("concatenation", () => {
 	});
 });
 
+describe(".operand", () => {
+	test("introduces an operand in expression position, by the operand parser", () => {
+		const r = asm(
+			"imm = .operand #1\nind = .operand ($80)\nidx = .operand $600,x\nplain = .operand $1234\n" +
+				".byte .is_immediate_operand(imm), .is_indirect_operand(ind), .is_x_indexed_operand(idx), .is_simple_operand(plain), .operand_value(imm), <plain\n" +
+				"\tlda imm\n\tsta idx\n",
+		);
+		expect(r.messages).toEqual([]);
+		expect(r.bytes).toEqual([
+			1, 1, 1, 1, 1, 0x34, 0xa9, 0x01, 0x9d, 0x00, 0x06,
+		]);
+	});
+
+	test("substitutes inside macro bodies; needs an operand", () => {
+		expect(
+			asm(".macro shove v\n\tsta .operand v,y\n.endmacro\nshove $6000\n").bytes,
+		).toEqual([0x99, 0x00, 0x60]);
+		expect(asm("v = .operand\n").messages[0]).toContain(
+			"operand after `.operand` expected",
+		);
+	});
+});
+
 describe("comparison aliases", () => {
 	test("== is = and <> is != in comparisons", () => {
 		const r = asm(

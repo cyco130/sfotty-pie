@@ -142,6 +142,7 @@ export const DOT_KEYWORDS = [
 	"endgroup",
 	"library",
 	"weak",
+	"operand",
 	"segment_map",
 	"emit_load",
 	"emplace_run",

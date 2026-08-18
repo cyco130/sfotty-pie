@@ -197,7 +197,7 @@ Operands, data values, and the right-hand sides of definitions are all expressio
 | ---------- | ----------------------------- | --------------------------------------- |
 | 1 (lowest) | `\|\|`                        | logical OR                              |
 | 2          | `&&`                          | logical AND                             |
-| 3          | `=` `!=` `<` `>`              | comparison (note: equality is `=`)      |
+| 3          | `=` `!=` `<` `>` `<=` `>=`    | comparison (`==` and `<>` are aliases)  |
 | 4          | `+` `-` `\|`                  | additive, bitwise OR                    |
 | 5          | `*` `/` `%` `&` `^` `<<` `>>` | multiplicative, bitwise AND/XOR, shifts |
 
@@ -205,7 +205,7 @@ Prefix operators bind tighter than any binary operator: `+` `-` (sign), `<` (low
 
 Notes:
 
-- **Equality is `=`, not `==`** (ca65-style). It is unambiguous: an identifier followed by `=` at the start of a statement is a definition; `=` anywhere in expression position is equality.
+- **Equality is `=`** (ca65-style). It is unambiguous: an identifier followed by `=` at the start of a statement is a definition; `=` anywhere in expression position is equality. `==` and `<>` are accepted as aliases of `=` and `!=` in comparisons - `==` never assigns (`foo == 3` as a statement is an error, not a definition).
 - Comparison and logical operators yield `1` or `0`. Any nonzero value is truthy. `&&` and `||` short-circuit, so `0 && whatever` resolves even while `whatever` is still an unresolved forward reference.
 - `<expr` and `>expr` take the low and high byte of a value - the standard idiom for address halves: `lda #<message` / `ldx #>message`.
 - `~` is an arbitrary-precision complement: `~$0C` is `-$0D` as an unbounded integer, and truncating it to a byte yields the expected `$F3`.

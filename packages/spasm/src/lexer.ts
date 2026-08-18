@@ -226,6 +226,10 @@ const REGEXES = [
 	[/\|\|/, "||"],
 	[/&&/, "&&"],
 	[/!=/, "!="],
+	// `==` and `<>` are aliases of `=` and `!=` in comparisons (the parser
+	// normalizes them); `==` is never an assignment.
+	[/==/, "=="],
+	[/<>/, "<>"],
 	[/:=/, ":="],
 	[/::/, "::"],
 	[/<</, "<<"],

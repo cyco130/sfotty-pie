@@ -3998,6 +3998,22 @@ describe("concatenation", () => {
 	});
 });
 
+describe("comparison aliases", () => {
+	test("== is = and <> is != in comparisons", () => {
+		const r = asm(
+			".byte 1 == 1, 1 <> 2, 2 <> 2, 3 == 4, (1 == 1) + 1\n.if 5 <> 5\n.byte 9\n.endif\n",
+		);
+		expect(r.messages).toEqual([]);
+		expect(r.bytes).toEqual([1, 1, 0, 0, 2]);
+	});
+
+	test("== is not an assignment", () => {
+		expect(asm("foo == 3\n").messages[0]).toContain(
+			"`=` (an assignment; `==` only compares)",
+		);
+	});
+});
+
 describe(".fill", () => {
 	test("writes the byte value; the count and value evaluate at the spot", () => {
 		const r = asm(

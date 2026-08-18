@@ -174,6 +174,11 @@ class Parser {
 
 				// `=` defines a constant, `:=` defines a label (an address).
 				const operator = this.#token;
+				if (operator.type === "==") {
+					throw new ParseError(operator, [
+						"`=` (an assignment; `==` only compares)",
+					]);
+				}
 				if (operator.type === "=" || operator.type === ":=") {
 					this.#consume();
 					// `name = .import "m"` - a namespaced import: the module's
@@ -1517,6 +1522,12 @@ class Parser {
 			case "<=":
 			case ">=":
 				return this.#infix(this.#token, precedence, 4, head);
+			// Aliases: `==` is `=` (comparison only - never assignment), `<>`
+			// is `!=`. Normalized here so everything downstream sees one op.
+			case "==":
+				return this.#infix({ ...this.#token, type: "=" }, precedence, 4, head);
+			case "<>":
+				return this.#infix({ ...this.#token, type: "!=" }, precedence, 4, head);
 
 			// `|` sits with the additive operators, `& ^ << >>` with the
 			// multiplicative ones - the ca65 split.

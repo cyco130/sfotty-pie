@@ -6,15 +6,16 @@ import { join, resolve } from "node:path";
 import { assemble } from "@sfotty-pie/spasm";
 import { createFileHost } from "@sfotty-pie/spasm/file-host";
 
-// The standard filesystem host: relative imports resolve against the
-// importing file, bare ones through the standard library (generic target -
-// the same view the CLI has without `-t`).
-const host = createFileHost();
+// The atari target (matching spasm.jsonc, so the language server's view is
+// the same): ATASCII strings, `atari/...` libraries, and the default output
+// - the game `.export start:` and gets the xex format applied.
+const options = { target: "atari" } as const;
+const host = createFileHost(options);
 
 /** Assemble the game, throwing on assembly errors. */
 export async function buildGame(): Promise<Uint8Array> {
 	const entry = resolve(import.meta.dirname, "src/main.spasm");
-	const result = await assemble(entry, host);
+	const result = await assemble(entry, host, options);
 	const useColor = process.stderr.isTTY && !process.env.NO_COLOR;
 	const rendered = result.diagnostics.map(
 		(d) =>

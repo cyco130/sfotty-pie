@@ -305,6 +305,7 @@ function expressionCompletions(
 	addEnclosingMacroParams(out, inputs);
 	addExpressionMacroParams(out, inputs);
 	addKeywordArgs(out, inputs);
+	addCallKeywordArgs(out, inputs);
 	// The expression builtins: operand constructors/predicates, value
 	// predicates, `.segment()`, `.pop()`.
 	for (const name of BUILTIN_NAMES) {
@@ -378,6 +379,104 @@ function addKeywordArgs(
 		if (new RegExp(`\\b${name}[ \\t]*:`).test(inputs.linePrefix)) continue;
 		out.set(name + ":", { label: name + ":", kind: KIND.variable });
 	}
+}
+
+/**
+ * Inside the innermost open call `(...)` on the line - a builtin's
+ * (`.dump_text(...`) or an expression macro's (`F(...`, `ns::F(...`) - offer
+ * its parameters as keyword arguments (`until:`), from the signature
+ * registry or the function's own parameter definitions, skipping ones
+ * already given by name. Everything with a signature, one mechanism.
+ */
+function addCallKeywordArgs(
+	out: Map<string, CompletionCandidate>,
+	inputs: CompletionInputs,
+): void {
+	const call = innermostOpenCall(inputs.linePrefix);
+	if (!call) return;
+	const given = inputs.linePrefix.slice(call.argsStart);
+	const offer = (name: string, detail?: string, documentation?: string) => {
+		if (new RegExp(`\\b${name}[ \\t]*:`).test(given)) return;
+		out.set(name + ":", {
+			label: name + ":",
+			kind: KIND.variable,
+			...(detail && { detail }),
+			...(documentation && { documentation }),
+		});
+	};
+	if (call.callee.startsWith(".")) {
+		const spec = SIGNATURES.get(call.callee.slice(1).toLowerCase());
+		if (!spec || spec.kind !== "builtin") return;
+		for (const param of spec.params) {
+			offer(
+				param.name,
+				`${param.type ?? ""}${param.default === undefined ? "" : ` = ${param.default}`}`.trim(),
+				param.doc,
+			);
+		}
+		return;
+	}
+	// A user function: its params are symbols under its name.
+	const key = resolveSymbolKey(inputs, call.callee);
+	if (key === undefined) return;
+	const prefix = key + "\0";
+	for (const [symbol, definition] of inputs.definitions) {
+		if (definition.kind !== "parameter" || !symbol.startsWith(prefix)) {
+			continue;
+		}
+		const name = symbol.slice(prefix.length);
+		if (name.includes("\0")) continue;
+		offer(name);
+	}
+}
+
+/** The innermost `(` still open on the line, and the callee written before
+ * it (`.name`, `name`, or `ns::name`); undefined when not inside a call. */
+function innermostOpenCall(
+	linePrefix: string,
+): { callee: string; argsStart: number } | undefined {
+	const stack: number[] = [];
+	for (let i = 0; i < linePrefix.length; i++) {
+		const char = linePrefix[i];
+		if (char === "(" || char === "{" || char === "[") stack.push(i);
+		else if (char === ")" || char === "}" || char === "]") stack.pop();
+	}
+	while (stack.length) {
+		const at = stack.pop()!;
+		if (linePrefix[at] !== "(") return undefined; // inside a list/dict, not a call
+		const head = /(\.?@?[A-Za-z_]\w*(?:::@?[A-Za-z_]\w*)*)[ \t]*$/.exec(
+			linePrefix.slice(0, at),
+		);
+		if (head) return { callee: head[1]!, argsStart: at + 1 };
+		return undefined; // `(` of grouping, not a call
+	}
+	return undefined;
+}
+
+/** A symbol's qualified key: own, splat-exported, or `ns::name`. */
+function resolveSymbolKey(
+	inputs: CompletionInputs,
+	head: string,
+): string | undefined {
+	const scope = inputs.moduleScopes.get(inputs.path);
+	const sep = head.indexOf("::");
+	if (sep !== -1) {
+		const bound = scope?.bindings.get(head.slice(0, sep));
+		const name = head.slice(sep + 2);
+		if (bound && inputs.moduleScopes.get(bound)?.exports.has(name)) {
+			return bound + "\0" + name;
+		}
+		return undefined;
+	}
+	if (inputs.definitions.has(inputs.path + "\0" + head)) {
+		return inputs.path + "\0" + head;
+	}
+	for (const importId of scope?.splats ?? []) {
+		if (inputs.moduleScopes.get(importId)?.exports.has(head)) {
+			return importId + "\0" + head;
+		}
+	}
+	return undefined;
 }
 
 /** Dot keywords that are expression builtins, not statements. */

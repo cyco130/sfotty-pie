@@ -101,6 +101,8 @@ A backslash at the end of a line continues the statement onto the next line. Tra
 - String literals use double quotes: `"Hello"`. They are single-line, with the C-style escapes `\\`, `\"`, `\'`, `\n`, `\t`, `\r`, and `\0`. Strings encode to UTF-8 bytes with no terminator; `.byte "HI"` emits exactly two bytes, and a message supplies its own terminator (`.byte "HI", 0`).
 - Character literals use single quotes: `'A'` is the number 65. A character literal is a single byte in the target encoding (currently UTF-8), so `'ü'`, which encodes to two bytes, is an error.
 
+Integers and addresses render as text with `.str(value, base = 10, min_length = 0)`: the digits in `base` (2-36), left-padded with zeros to `min_length` (a negative integer keeps its `-`); `.hex(value, min_length?)` is base 16 with `min_length` defaulting to the even length at or above the digits - `.hex(1)` is `"01"`, `.hex($123)` is `"0123"` - and an explicit `0` drops the padding. For messages and generated names (`.error "overflow at $" + .hex(*)`); the run-time memory reader `.dump_text` is a different thing.
+
 ## Symbols: constants and labels
 
 Symbols are introduced three ways:

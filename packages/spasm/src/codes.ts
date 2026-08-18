@@ -162,6 +162,7 @@ export const Codes = {
 	ByteListType: "SP2085",
 	FillRequiresByte: "SP2086",
 	DumpSize: "SP2087",
+	StrArgument: "SP2088",
 	RunWithoutLoad: "SP3052",
 
 	// 6xxx - lints (warnings)

@@ -3998,6 +3998,31 @@ describe("concatenation", () => {
 	});
 });
 
+describe(".str and .hex", () => {
+	test("stringify integers and addresses; base, min_length, hex's even default", () => {
+		const r = asm(
+			'lbl := $123\n.byte .str(255), "|", .str(255, 16), "|", .str(5, 2, 8), "|", .str(-42), "|", ' +
+				'.hex(1), "|", .hex($123), "|", .hex($123, 0), "|", .hex(lbl), "|", .hex(255, 4), "|", .str(35, 36)\n',
+		);
+		expect(r.messages).toEqual([]);
+		expect(String.fromCharCode(...r.bytes)).toBe(
+			"255|ff|00000101|-42|01|0123|123|0123|00ff|z",
+		);
+	});
+
+	test("argument checks", () => {
+		expect(asm('.byte .str("x")\n').messages).toEqual([
+			"`.str` takes an integer or an address, not a string",
+		]);
+		expect(asm(".byte .str(1, 40)\n").messages).toEqual([
+			"`.str` base must be an integer from 2 to 36",
+		]);
+		expect(asm(".byte .hex(1, 2, 3)\n").messages).toEqual([
+			"`.hex` takes 1-2 arguments, got 3",
+		]);
+	});
+});
+
 describe(".operand", () => {
 	test("introduces an operand in expression position, by the operand parser", () => {
 		const r = asm(

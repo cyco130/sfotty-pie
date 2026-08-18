@@ -1333,6 +1333,8 @@ class Parser {
 			case "from_entries":
 			case "sum":
 			case "crc32":
+			case "str":
+			case "hex":
 			case "has_segment":
 			case "final":
 			case "slice":
@@ -2652,6 +2654,8 @@ export const BUILTIN_NAMES = [
 	"from_entries",
 	"sum",
 	"crc32",
+	"str",
+	"hex",
 	"has_segment",
 	"final",
 	"slice",

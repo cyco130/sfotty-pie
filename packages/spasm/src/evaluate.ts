@@ -1355,6 +1355,82 @@ function evaluateBuiltin(
 	// $FFFFFFFF) of the bytes: a list's integers ($00-$FF each) or a string's
 	// encoded bytes. Native folds - a checksum over an image is exactly what
 	// `.reduce` through an expression macro shouldn't be asked to do.
+	// `.str(value, base = 10, min_length = 0)`: an integer or address as
+	// text, in `base` (2..36), zero-padded on the left to `min_length`; a
+	// negative integer gets a leading `-`. `.hex(value, min_length?)`: base
+	// 16, `min_length` defaulting to the even length at or above the digits
+	// (`.hex(1)` = "01", `.hex($123)` = "0123"); an explicit 0 drops the
+	// padding. Assembly-time stringification - `.dump_text` is the run-time
+	// memory reader, unrelated.
+	if (name === "str" || name === "hex") {
+		const maxArgs = name === "str" ? 3 : 2;
+		if (expr.args.length < 1 || expr.args.length > maxArgs) {
+			env.report(
+				Codes.BuiltinArity,
+				`\`.${name}\` takes 1-${maxArgs} arguments, got ${expr.args.length}`,
+				span,
+				origin,
+			);
+			return undefined;
+		}
+		const value = evaluate(expr.args[0]!, env);
+		if (value === undefined) return undefined;
+		let number: bigint;
+		if (typeof value === "bigint") number = value;
+		else if (isAddressValue(value)) number = value.base;
+		else {
+			env.report(
+				Codes.StrArgument,
+				`\`.${name}\` takes an integer or an address, not ${aKind(value)}`,
+				getExpressionLocation(expr.args[0]!),
+				origin,
+			);
+			return undefined;
+		}
+		const integerArg = (
+			index: number,
+			what: string,
+			low: bigint,
+			high: bigint,
+		): bigint | undefined | null => {
+			const arg = expr.args[index];
+			if (arg === undefined) return null; // absent
+			const v = evaluate(arg, env);
+			if (v === undefined) return undefined;
+			if (typeof v !== "bigint" || v < low || v > high) {
+				env.report(
+					Codes.StrArgument,
+					`\`.${name}\` ${what} must be an integer from ${low} to ${high}`,
+					getExpressionLocation(arg),
+					origin,
+				);
+				return undefined;
+			}
+			return v;
+		};
+		let base = 16n;
+		if (name === "str") {
+			const b = integerArg(1, "base", 2n, 36n);
+			if (b === undefined) return undefined;
+			if (b !== null) base = b;
+			else base = 10n;
+		}
+		const minLength = integerArg(
+			name === "str" ? 2 : 1,
+			"min_length",
+			0n,
+			65536n,
+		);
+		if (minLength === undefined) return undefined;
+		const negative = number < 0n;
+		let digits = (negative ? -number : number).toString(Number(base));
+		let pad = 0;
+		if (minLength !== null) pad = Number(minLength);
+		else if (name === "hex") pad = digits.length + (digits.length % 2);
+		if (digits.length < pad) digits = digits.padStart(pad, "0");
+		return (negative ? "-" : "") + digits;
+	}
+
 	if (name === "sum" || name === "crc32") {
 		if (expr.args.length !== 1) {
 			env.report(

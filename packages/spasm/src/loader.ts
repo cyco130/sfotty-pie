@@ -107,6 +107,17 @@ function staticSegmentMap(
 	let ok = true;
 	for (const attribute of attributes) {
 		const key = attribute.key;
+		if (key === undefined) {
+			report(
+				diagnostics,
+				Codes.UnknownAttributeKey,
+				getExpressionLocation(attribute.value),
+				'`.import` takes keyword attributes only - "segment_map"',
+				moduleId,
+			);
+			ok = false;
+			continue;
+		}
 		if (key.text !== "segment_map") {
 			report(
 				diagnostics,

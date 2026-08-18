@@ -35,10 +35,10 @@ describe("the signature registry", () => {
 			".str(value, base = 10, min_length = 0)",
 		);
 		expect(formatSignature(SIGNATURES.get("slice")!)).toBe(
-			".slice(list, start = 0, ..., end = .null, count = .null)",
+			".slice(list, start = 0, .kwonly end = .null, count = .null)",
 		);
 		expect(formatSignature(SIGNATURES.get("define_segment")!)).toBe(
-			".define_segment name, ..., addrspace = 0, readable = 1, writable = 1, addrsize = 2",
+			".define_segment name, .kwonly addrspace = 0, readable = 1, writable = 1, addrsize = 2",
 		);
 		expect(formatSignature(SIGNATURES.get("code")!)).toBe(".code");
 	});

@@ -1315,7 +1315,18 @@ describe("placement attributes", () => {
 
 	test("unknown keys are rejected, so adding keys later stays additive", () => {
 		expect(asm("B := 1, foo: 2\n").messages[0]).toContain(
-			'The attribute tail has no parameter "foo" - "size", "addrsize", "addrspace", "readable", "writable"',
+			'The `:=` tail has no parameter "foo" - "size", "addrsize", "addrspace", "readable", "writable"',
+		);
+	});
+
+	test("size may be positional; the rest are keyword-only", () => {
+		const r = asm(
+			"BUF := $600, 128\nV := $700, 2, addrspace: 1\n.byte .sizeof(BUF), .sizeof(V), .attributes(V)::addrspace\n",
+		);
+		expect(r.messages).toEqual([]);
+		expect(r.bytes).toEqual([128, 2, 1]);
+		expect(asm("W := 1, 2, 3\n").messages[0]).toContain(
+			"The `:=` tail takes 1 positional argument(s) - the rest are keyword-only (addrsize, addrspace, readable, writable)",
 		);
 	});
 
@@ -4056,23 +4067,23 @@ describe("keyword arguments and keyword-only parameters", () => {
 		]);
 	});
 
-	test("`...` makes the parameters after it keyword-only, for functions and macros", () => {
+	test("`.kwonly` makes that and the parameters after it keyword-only, for functions and macros", () => {
 		const r = asm(
-			"F(list, start = 0, ..., end = 3) = list[start] + list[end]\n" +
+			"F(list, start = 0, .kwonly end = 3) = list[start] + list[end]\n" +
 				"T = { 1, 2, 3, 4 }\n.byte F(T), F(T, 1), F(T, end: 1), F(T, 1, end: 2)\n" +
-				".macro m base, ..., step = 1\n\t.byte base + step\n.endmacro\n" +
+				".macro m base, .kwonly step = 1\n\t.byte base + step\n.endmacro\n" +
 				"m 5\nm 5, step: 3\n",
 		);
 		expect(r.messages).toEqual([]);
 		expect(r.bytes).toEqual([1 + 4, 2 + 4, 1 + 2, 2 + 3, 6, 8]);
 		expect(
-			asm("F(list, ..., end = 3) = end\n.byte F(1, 2)\n").messages,
+			asm("F(list, .kwonly end = 3) = end\n.byte F(1, 2)\n").messages,
 		).toEqual([
 			'"F" takes 1 positional argument(s) - the rest are keyword-only (end)',
 		]);
 		expect(
 			asm(
-				".macro m base, ..., step = 1\n\t.byte base + step\n.endmacro\nm 5, 3\n",
+				".macro m base, .kwonly step = 1\n\t.byte base + step\n.endmacro\nm 5, 3\n",
 			).messages,
 		).toEqual([
 			'Macro "m" takes 1 positional argument(s) - the rest are keyword-only (step)',
@@ -4084,9 +4095,11 @@ describe("keyword arguments and keyword-only parameters", () => {
 			asm(".macro m p = 1, q\n\t.byte p\n.endmacro\nm q: 1\n").messages,
 		).toContain('Parameter "q" without a default follows one with a default');
 		// A required keyword-only after defaulted positionals is fine.
-		expect(asm("F(p = 1, ..., q) = p + q\n.byte F(q: 2)\n").bytes).toEqual([3]);
+		expect(asm("F(p = 1, .kwonly q) = p + q\n.byte F(q: 2)\n").bytes).toEqual([
+			3,
+		]);
 		expect(
-			asm("F(p, ..., q = 1, r) = p\n.byte F(1, r: 2)\n").messages,
+			asm("F(p, .kwonly q = 1, r) = p\n.byte F(1, r: 2)\n").messages,
 		).toContain('Parameter "r" without a default follows one with a default');
 	});
 });
@@ -4095,7 +4108,7 @@ describe("spreads", () => {
 	test("functions: ...rest collects the positional overflow; ...list / ...dict expand at the call", () => {
 		const r = asm(
 			"F(first, ...rest) = first * 100 + .length(rest)\nT = { 1, 2, 3 }\nD = { min_length: 4 }\n" +
-				"G(v, ..., min_length = 0) = .str(v, min_length: min_length)\n" +
+				"G(v, .kwonly min_length = 0) = .str(v, min_length: min_length)\n" +
 				".byte F(1), F(1, 2, 3), F(...T), F(rest: T, first: 2), F(1, ...T)\n" +
 				'.byte .str(...{ 5, 2 }), "|", .str(5, ...D), "|", G(7, ...D), "|", .hex(...{ 255 })\n',
 		);
@@ -4109,7 +4122,7 @@ describe("spreads", () => {
 			"`...` spreads a list or a dictionary, not an integer",
 		]);
 		expect(
-			asm("F(p = 0, ..., q = 0) = 0\n.byte F(...{ q: 1 }, ...{ 2 })\n")
+			asm("F(p = 0, .kwonly q = 0) = 0\n.byte F(...{ q: 1 }, ...{ 2 })\n")
 				.messages,
 		).toEqual(["A positional argument cannot follow a keyword argument"]);
 		expect(asm("F(...r) = 0\n.byte F(1, r: { 2 })\n").messages).toEqual([

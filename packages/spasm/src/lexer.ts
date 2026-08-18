@@ -54,6 +54,7 @@ export const DOT_KEYWORDS = [
 	"import",
 	"export",
 	"out",
+	"kwonly",
 	"res",
 	"code",
 	"rodata",

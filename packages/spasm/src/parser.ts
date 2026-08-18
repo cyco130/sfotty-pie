@@ -675,35 +675,38 @@ class Parser {
 				while (
 					this.#token.type === "identifier" ||
 					this.#token.type === "out" ||
+					this.#token.type === "kwonly" ||
 					this.#token.type === "..."
 				) {
-					// `...` - everything after is keyword-only; `...name` - the
-					// spread parameter, collecting the positional overflow as a
-					// list (and everything after it is keyword-only too).
+					// `...name` - the spread parameter, collecting the positional
+					// overflow as a list; everything after it is keyword-only.
 					if (this.#token.type === "...") {
 						if (keywordOnly) {
 							throw new ParseError(this.#token, [
-								"a parameter (one `...` per list)",
+								"a parameter (the spread parameter comes before the keyword-only ones)",
 							]);
 						}
 						keywordOnly = true;
 						this.#consume();
-						const spreadName = this.#token as Token;
-						if (spreadName.type === "identifier") {
-							this.#consume();
-							params.push({
-								outToken: null,
-								nameToken: spreadName,
-								spread: true,
-							});
-						}
+						const spreadName = this.#expect("identifier");
+						params.push({
+							outToken: null,
+							nameToken: spreadName,
+							spread: true,
+						});
 						if ((this.#token.type as TokenType) !== ",") break;
 						this.#consume();
 						continue;
 					}
+					// `.kwonly name` - this parameter and everything after it are
+					// keyword-only (repeating the marker is harmless).
+					if (this.#token.type === "kwonly") {
+						keywordOnly = true;
+						this.#consume();
+					}
 					let outToken: Token<"out"> | null = null;
-					if (this.#token.type === "out") {
-						outToken = this.#token;
+					if ((this.#token.type as TokenType) === "out") {
+						outToken = this.#token as Token<"out">;
 						this.#consume();
 					}
 					const nameTokenParam = this.#expect("identifier");
@@ -1695,21 +1698,29 @@ class Parser {
 		this.#consume(); // the "("
 		const params: FunctionParam[] = [];
 		let keywordOnly = false;
-		while (this.#token.type === "identifier" || this.#token.type === "...") {
+		while (
+			this.#token.type === "identifier" ||
+			this.#token.type === "kwonly" ||
+			this.#token.type === "..."
+		) {
 			if (this.#token.type === "...") {
 				if (keywordOnly) return null;
 				keywordOnly = true;
 				this.#consume();
 				const spreadName = this.#token as Token;
-				if (spreadName.type === "identifier") {
-					this.#consume();
-					params.push({ nameToken: spreadName, spread: true });
-				}
+				if (spreadName.type !== "identifier") return null;
+				this.#consume();
+				params.push({ nameToken: spreadName, spread: true });
 				if ((this.#token.type as TokenType) !== ",") break;
 				this.#consume();
 				continue;
 			}
-			const nameToken = this.#token;
+			if (this.#token.type === "kwonly") {
+				keywordOnly = true;
+				this.#consume();
+				if ((this.#token.type as TokenType) !== "identifier") return null;
+			}
+			const nameToken = this.#token as Token<"identifier">;
 			this.#consume();
 			// `name = expr` - a default argument.
 			let defaultExpression: Expression | undefined;
@@ -1753,7 +1764,9 @@ class Parser {
 			identifier,
 			operatorToken,
 			expression,
-			attributes: this.#attributeTail(),
+			// `:=`'s tail is `.address`'s parameter list: `size` positional
+			// (`BUF := $600, 128`), the rest keyword-only.
+			attributes: this.#attributeTail(operatorToken.type === ":="),
 			params,
 		};
 	}
@@ -1773,10 +1786,18 @@ class Parser {
 		return this.#expression(1);
 	}
 
-	#attributeTail(): Attribute[] {
+	#attributeTail(allowPositional = false): Attribute[] {
 		const attributes: Attribute[] = [];
 		while (this.#token.type === ",") {
 			this.#consume();
+			const first = this.#token as Token;
+			if (
+				allowPositional &&
+				!(first.type === "identifier" && this.#lookahead.type === ":")
+			) {
+				attributes.push({ value: this.#expression(1) });
+				continue;
+			}
 			const key = this.#expect("identifier");
 			const colonToken = this.#expect(":");
 			attributes.push({ key, colonToken, value: this.#expression(1) });
@@ -2506,9 +2527,11 @@ export interface DbgChannelExpression {
  * (`X := $0300, size: 2`, the address constructor's keywords) or a
  * `.define_segment`'s (`.define_segment "BANK2", addrspace: 2`).
  */
+/** One item of an attribute tail: `key: value`, or (where the tail allows
+ * positionals - the `:=` tail's `size`) a bare `value`. */
 export interface Attribute {
-	key: Token<"identifier">;
-	colonToken: Token<":">;
+	key?: Token<"identifier">;
+	colonToken?: Token<":">;
 	value: Expression;
 }
 

@@ -7,13 +7,11 @@ import {
 } from "./debug-info.ts";
 import { encodeInstruction } from "./encode.ts";
 import {
-	ADDRESS_ATTRIBUTES,
 	aKind,
 	allLiterals,
 	constructAddress,
 	evaluate,
 	evaluateAddressAttributes,
-	isAddressAttributeKey,
 	SEGMENT_ATTRIBUTES,
 	type AddressAttributeKey,
 	type EvalEnv,
@@ -60,6 +58,7 @@ import {
 } from "./parser.ts";
 import type { SubstitutionSite, Token } from "./lexer.ts";
 import { bindArguments, defaultOrderViolation } from "./signature.ts";
+import { ADDRESS_ATTRIBUTE_PARAMS } from "./signatures.ts";
 import {
 	exportSites,
 	exportedMacroParams,
@@ -1703,8 +1702,8 @@ function collect(
 						scope,
 					);
 					for (const attribute of content.attributes) {
-						const key = attribute.key.text;
-						if (!isSegmentAttributeKey(key)) continue;
+						const key = attribute.key?.text;
+						if (key === undefined || !isSegmentAttributeKey(key)) continue;
 						const evaluated = evaluateAddressAttributes(
 							new Map([[key, attribute.value]]),
 							env,
@@ -3238,11 +3237,13 @@ function defineAssignmentInner(
 			);
 		}
 		if (assignment.attributes.length) {
-			const key = assignment.attributes[0]!.key;
+			const first = assignment.attributes[0]!;
 			report(
 				Codes.OnlyLabelsHaveAttributes,
 				"Only labels have attributes - use `:=` for an address",
-				[key.start, key.end],
+				first.key
+					? [first.key.start, first.key.end]
+					: getExpressionLocation(first.value),
 				definitionModule,
 			);
 		}
@@ -3288,14 +3289,14 @@ function defineAssignmentInner(
 			);
 			value = undefined;
 		} else {
-			// The tail's keys are the constructor's keywords, evaluated by the
-			// same table (shape errors are `checkAttributes`' job).
+			// The tail is `.address`'s parameter list (`size` positional, the
+			// rest keyword-only), bound by the shared binder; shape errors are
+			// `checkAttributes`' job, so a failed binding just leaves the
+			// attributes unset here.
 			const given = new Map<AddressAttributeKey, Expression>();
-			for (const attribute of assignment.attributes) {
-				const key = attribute.key.text;
-				if (isAddressAttributeKey(key) && !given.has(key)) {
-					given.set(key, attribute.value);
-				}
+			const bound = bindAddressTail(assignment.attributes, () => {});
+			if (bound) {
+				for (const [key, expr] of bound) given.set(key, expr);
 			}
 			const attributes = evaluateAddressAttributes(
 				given,
@@ -3343,13 +3344,54 @@ function checkAttributes(
 			report(
 				Codes.OnlyLabelsHaveAttributes,
 				"Only labels have attributes - use `:=` for an address",
-				[first.key.start, first.key.end],
+				first.key
+					? [first.key.start, first.key.end]
+					: getExpressionLocation(first.value),
 				file,
 			);
 		}
 		return;
 	}
-	checkAttributeKeys(assignment.attributes, ADDRESS_ATTRIBUTES, report, file);
+	bindAddressTail(assignment.attributes, (code, message, span) =>
+		report(code, message, span, file),
+	);
+}
+
+/** Bind a `:=` tail against `.address`'s parameters (all but `base`): a
+ * positional `size`, then keywords. Returns the given attributes by name. */
+function bindAddressTail(
+	attributes: readonly Attribute[],
+	report: (
+		code: string,
+		message: string,
+		span: readonly [number, number],
+	) => void,
+): Map<AddressAttributeKey, Expression> | undefined {
+	const params = ADDRESS_ATTRIBUTE_PARAMS;
+	const provided = bindArguments(
+		params.map((p) => ({
+			name: p.name,
+			hasDefault: true,
+			keywordOnly: p.keywordOnly === true,
+		})),
+		attributes.map((attribute) => ({
+			value: attribute.value,
+			name: attribute.key,
+			span: attribute.key
+				? ([attribute.key.start, attribute.key.end] as const)
+				: getExpressionLocation(attribute.value),
+		})),
+		"The `:=` tail",
+		[0, 0],
+		report,
+	);
+	if (!provided) return undefined;
+	const given = new Map<AddressAttributeKey, Expression>();
+	params.forEach((param, i) => {
+		const expr = provided[i];
+		if (expr !== undefined) given.set(param.name as AddressAttributeKey, expr);
+	});
+	return given;
 }
 
 function isSegmentAttributeKey(key: string): key is SegmentAttributeKey {
@@ -3406,7 +3448,9 @@ function checkAttributeKeys(
 		attributes.map((attribute) => ({
 			value: attribute.value,
 			name: attribute.key,
-			span: [attribute.key.start, attribute.key.end] as const,
+			span: attribute.key
+				? ([attribute.key.start, attribute.key.end] as const)
+				: getExpressionLocation(attribute.value),
 		})),
 		"The attribute tail",
 		[0, 0],

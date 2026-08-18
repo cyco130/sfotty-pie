@@ -8,13 +8,13 @@
 // Grammar note: a directive's *syntax* is still the parser's - `.for x :
 // list` and `.set x = v` aren't calls - so a signature here describes the
 // argument slots as the one binding rule sees them: positionals, then
-// keywords (`...` before the keyword-only ones), each with an optional
+// keywords (`.kwonly` before the keyword-only ones), each with an optional
 // default and a type hint for tooling.
 
 /** A parameter of a directive or builtin, as tooling sees it. */
 export interface ParamSpec {
 	name: string;
-	/** After the `...` marker: given as `name: value` only. */
+	/** After the `.kwonly` marker: given as `name: value` only. */
 	keywordOnly?: true;
 	/** The default, as source text; absent = required. */
 	default?: string;
@@ -63,7 +63,8 @@ const opt = (
 
 /** The address attributes: `.address(base, ...)`, the `:=` tail. */
 export const ADDRESS_ATTRIBUTE_PARAMS: readonly ParamSpec[] = [
-	kw("size", "integer", ".null", "object extent in bytes (`.null` = unknown)"),
+	// `size` is positional-capable: `BUF := $600, 128` is the common form.
+	opt("size", "integer", ".null", "object extent in bytes (`.null` = unknown)"),
 	kw(
 		"addrsize",
 		"integer",
@@ -323,7 +324,7 @@ const SPECS: SignatureSpec[] = [
 			p(
 				"params",
 				"any",
-				"parameters: `name`, `name = default`, `.out name`, `...` before keyword-only ones",
+				"parameters: `name`, `name = default`, `.out name`, `.kwonly name` (this and the rest keyword-only), `...name` (the positional overflow, as a list)",
 			),
 		],
 		doc: "Define a statement macro (`.endmacro` closes); called like an instruction with keyword arguments allowed.",
@@ -334,6 +335,12 @@ const SPECS: SignatureSpec[] = [
 		kind: "form",
 		params: [],
 		doc: "In a macro parameter list: the parameter names a symbol the body defines for the caller.",
+	},
+	{
+		name: "kwonly",
+		kind: "form",
+		params: [],
+		doc: "In a parameter list (macro or expression macro): this parameter and every one after it are keyword-only.",
 	},
 	// Conditionals and loops
 	{
@@ -814,15 +821,16 @@ export function formatSignature(spec: SignatureSpec): string {
 	const parts: string[] = [];
 	let keywordOnly = false;
 	for (const param of spec.params) {
-		if (param.keywordOnly && !keywordOnly) {
-			keywordOnly = true;
-			parts.push("...");
-		}
-		parts.push(
+		const shown =
 			param.default === undefined
 				? param.name
-				: `${param.name} = ${param.default}`,
-		);
+				: `${param.name} = ${param.default}`;
+		if (param.keywordOnly && !keywordOnly) {
+			keywordOnly = true;
+			parts.push(`.kwonly ${shown}`);
+		} else {
+			parts.push(shown);
+		}
 	}
 	const args = parts.join(", ");
 	if (spec.kind === "builtin") return `.${spec.name}(${args})`;

@@ -6,6 +6,26 @@ What exists today: an `assemble()` API (single source string, or a multi-module 
 
 The assembly language itself is documented in the [language manual](./manual.md).
 
+## CLI
+
+```sh
+spasm INPUT -o OUTPUT [-o OUTPUT2]... [options]
+```
+
+| Option                | Description                                                                                                                                                               |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `-o FILE`             | An output file. Repeated, the files map to the program's `OUTPUT`, `OUTPUT2`, ... segments in order (the counts must match).                                              |
+| `-t TARGET`           | The target: `generic`, `atari`, `sfotty`. With a single output, inferred from an extension that belongs to one target (`.xex`/`.car`/`.atr` -> atari, `.sp65` -> sfotty). |
+| `--format FORMAT`     | The default output's format for an entry that lays nothing out itself (else the output extension, else the target's default). An error if the entry lays itself out.      |
+| `-g`, `--debug-info`  | Write a debug sidecar next to each output (`FILE.debug.json`).                                                                                                            |
+| `--encoding ENCODING` | The default text encoding (`utf8`, `atari`, `antic`).                                                                                                                     |
+| `--lib PATH`          | A library directory for bare imports (repeatable; searched before the standard library).                                                                                  |
+| `--no-std-lib`        | Don't search the shipped standard library.                                                                                                                                |
+| `--create-dep FILE`   | Write a Make dependency rule: the outputs (and sidecars) depend on every source file the build read, standard library included.                                           |
+| `--dep-target NAME`   | Use `NAME` as the rule's target instead of the output files.                                                                                                              |
+
+Exit codes: `0`, `1` for assembly errors (nothing is written), `2` for a usage error.
+
 > Contributors: see [design.md](./design.md) for how it works internally.
 
 ## License and credits

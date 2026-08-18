@@ -120,6 +120,9 @@ export interface AssembleResult {
 	/** Every segment of the converged pass: declared attributes and where it
 	 * landed (what `.segment(name)` reads), for tooling. */
 	segments: Map<string, SegmentInfo>;
+	/** Every source file the build read, by path, in load order (the entry
+	 * first; library modules included) - what the outputs depend on. */
+	sources: string[];
 }
 
 type Reporter = (
@@ -1165,6 +1168,10 @@ function assembleModules(
 		diagnostics: all,
 		debugInfo: debugInfos.get("OUTPUT") ?? finalizeDebugInfo([], sourceFiles),
 		segments: segmentSummary,
+		// (Synthetic modules - the default output's wrapper - are no files.)
+		sources: [
+			...new Set(loaded.map((m) => m.path).filter((p) => !p.includes("\0"))),
+		],
 	};
 }
 

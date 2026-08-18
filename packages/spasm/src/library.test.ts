@@ -32,6 +32,7 @@ async function build(
 		diagnostics: result.diagnostics,
 		bytes: [...result.output],
 		debug: result.debugInfo,
+		sources: result.sources,
 		source,
 	};
 }
@@ -584,4 +585,15 @@ test("spasm/segments: init_cold/warm/segments do exactly the format's work", asy
 	);
 	expect(xex.messages).toEqual([]);
 	expect(xex.bytes.slice(6, 8)).toEqual([0x60, 0x01]); // rts, then DATA
+});
+
+test("result.sources lists every file read (no synthetic modules)", async () => {
+	const r = await build(
+		'.import "spasm/mem"\n.code\n.export start:\n\trts\n',
+		"atari",
+	);
+	const names = r.sources;
+	expect(names.some((p) => p.endsWith("/spasm/mem.spasm"))).toBe(true);
+	expect(names.some((p) => p.endsWith("/atari/output/xex.spasm"))).toBe(true);
+	expect(names.every((p) => !p.includes("\0"))).toBe(true);
 });

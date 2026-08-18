@@ -25,6 +25,8 @@ async function main(): Promise<void> {
 			lib: { type: "string", multiple: true },
 			"no-std-lib": { type: "boolean" },
 			format: { type: "string" },
+			"create-dep": { type: "string" },
+			"dep-target": { type: "string" },
 		},
 		allowPositionals: true,
 	});
@@ -35,7 +37,7 @@ async function main(): Promise<void> {
 	const outputFiles = values.output ?? [];
 	if (!input || extra.length > 0 || outputFiles.length === 0) {
 		process.stderr.write(
-			"usage: spasm INPUT_FILE -o OUTPUT_FILE [-o OUTPUT2_FILE]... [-g] [-t TARGET] [--format FORMAT] [--encoding ENCODING] [--lib PATH]... [--no-std-lib]\n",
+			"usage: spasm INPUT_FILE -o OUTPUT_FILE [-o OUTPUT2_FILE]... [-g] [-t TARGET] [--format FORMAT] [--encoding ENCODING] [--lib PATH]... [--no-std-lib] [--create-dep FILE] [--dep-target NAME]\n",
 		);
 		process.exit(2);
 	}
@@ -141,9 +143,11 @@ async function main(): Promise<void> {
 	}
 	if (mismatch) process.exit(1);
 
+	const written: string[] = [];
 	for (const [i, file] of outputFiles.entries()) {
 		const root = rootFor(i);
 		await writeFile(file, result.outputs.get(root)!);
+		written.push(file);
 		if (values["debug-info"]) {
 			// The sidecar rides the artifact's full name (`foo.xex.debug.json`),
 			// so pairing is "strip the suffix" and xex/atr twins can't collide.
@@ -151,8 +155,42 @@ async function main(): Promise<void> {
 				file + ".debug.json",
 				JSON.stringify(result.debugInfos.get(root), null, "\t") + "\n",
 			);
+			written.push(file + ".debug.json");
 		}
 	}
+
+	// `--create-dep FILE`: a Make rule - the outputs depend on every source
+	// read (ca65's names: `--create-dep`, `--dep-target`).
+	if (values["create-dep"] !== undefined) {
+		const targets =
+			values["dep-target"] !== undefined ? [values["dep-target"]] : written;
+		const sources = result.sources.map((p) => {
+			const rel = relative(process.cwd(), p);
+			return rel.length < p.length && !rel.startsWith("..") ? rel : p;
+		});
+		await writeFile(values["create-dep"], makeRule(targets, sources));
+	}
+}
+
+/** Escape a path for a Make rule: spaces, `#`, `$`, and colons. */
+function makeEscape(path: string): string {
+	return path
+		.replace(/\$/g, "$$$$")
+		.replace(/#/g, "\\#")
+		.replace(/ /g, "\\ ")
+		.replace(/:/g, "\\:");
+}
+
+/** `targets: sources`, one source per continued line. */
+function makeRule(
+	targets: readonly string[],
+	sources: readonly string[],
+): string {
+	return (
+		`${targets.map(makeEscape).join(" ")}:${sources
+			.map((s) => ` \\\n  ${makeEscape(s)}`)
+			.join("")}` + "\n"
+	);
 }
 
 function nth(n: number): string {

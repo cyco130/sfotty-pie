@@ -1,10 +1,13 @@
 import { Codes } from "./codes.ts";
 import { bindArguments, type Actual } from "./signature.ts";
+import { SIGNATURES } from "./signatures.ts";
 import type { Token } from "./lexer.ts";
 import {
 	getExpressionLocation,
 	getExpressionOrigin,
 	mixedSources,
+	type BuiltinCall,
+	type BuiltinName,
 	type Expression,
 	type InfixExpression,
 	type MemberExpression,
@@ -20,6 +23,7 @@ import {
 	isEqual,
 	NULL,
 	type AddressValue,
+	type BuiltinFunctionValue,
 	type DictValue,
 	type FunctionValue,
 	type ListValue,
@@ -372,6 +376,12 @@ export function evaluate(expr: Expression, env: EvalEnv): Value | undefined {
 		}
 		case "null-literal":
 			return NULL;
+		case "builtin-reference":
+			// A builtin as a value: interned per name, so identity comparisons
+			// (convergence, `=`) hold across passes.
+			return builtinFunction(expr.nameToken.type);
+		case "value-literal":
+			return expr.value;
 		// Runtime terms: the emulator's business, meaningless at assembly
 		// time. The `.dbg*` directives never route their expressions through
 		// here (they fold, see debug-info.ts), so reaching one is a staging
@@ -654,6 +664,118 @@ function applyPositional(
 	);
 }
 
+/**
+ * Rewrite a builtin call with keyword arguments into positional order per
+ * the registry signature. Returns undefined after reporting (unknown or
+ * duplicate keyword, positional after keyword, a skipped optional whose
+ * default isn't a literal).
+ */
+function normalizeBuiltinKeywords(
+	expr: BuiltinCall,
+	env: EvalEnv,
+	span: readonly [number, number],
+	origin: string | undefined,
+): BuiltinCall | undefined {
+	const spec = SIGNATURES.get(expr.nameToken.type);
+	if (!spec || spec.kind !== "builtin") {
+		const named = expr.argNames.find((argName) => argName !== undefined)!;
+		env.report(
+			Codes.BuiltinKeywords,
+			`\`.${expr.nameToken.type}\` takes no keyword arguments`,
+			[named.start, named.end],
+			origin,
+		);
+		return undefined;
+	}
+	const provided = bindArguments(
+		spec.params.map((p) => ({
+			name: p.name,
+			hasDefault: p.default !== undefined,
+			keywordOnly: p.keywordOnly === true,
+		})),
+		expr.args.map((arg, i) => ({
+			value: arg,
+			name: expr.argNames[i] ?? undefined,
+			span: getExpressionLocation(arg),
+		})),
+		`\`.${expr.nameToken.type}\``,
+		span,
+		(code, message, reportSpan) =>
+			env.report(code, message, reportSpan, origin),
+	);
+	if (!provided) return undefined;
+	// Positional order; trailing absences drop off (the builtin's own
+	// defaults), a middle absence takes the registry default when literal.
+	let last = provided.length - 1;
+	while (last >= 0 && provided[last] === undefined) last--;
+	const args: Expression[] = [];
+	for (let i = 0; i <= last; i++) {
+		const given = provided[i];
+		if (given !== undefined) {
+			args.push(given);
+			continue;
+		}
+		const text = spec.params[i]!.default ?? "";
+		const literal = literalDefault(text, span, origin);
+		if (!literal) {
+			env.report(
+				Codes.MissingArg,
+				`\`.${expr.nameToken.type}\`: give "${spec.params[i]!.name}" too when a later argument is given by keyword (its default, ${text || "none"}, isn't a literal)`,
+				span,
+				origin,
+			);
+			return undefined;
+		}
+		args.push(literal);
+	}
+	return { ...expr, args, argNames: args.map(() => undefined) };
+}
+
+/** A registry default as an expression: an integer or `.null`. */
+function literalDefault(
+	text: string,
+	span: readonly [number, number],
+	origin: string | undefined,
+): Expression | undefined {
+	const token = { start: span[0], end: span[1], origin };
+	if (text === ".null") {
+		return {
+			type: "null-literal",
+			nullToken: { ...token, type: "null", text: ".null" },
+		};
+	}
+	if (/^-?\d+$/.test(text)) {
+		const negative = text.startsWith("-");
+		const digits: Expression = {
+			...token,
+			type: "decimal",
+			text: negative ? text.slice(1) : text,
+		} as Expression;
+		return negative
+			? {
+					type: "prefix-expression",
+					operator: { ...token, type: "-", text: "-" },
+					expression: digits,
+				}
+			: digits;
+	}
+	if (/^\$[0-9a-fA-F]+$/.test(text)) {
+		return { ...token, type: "hexadecimal", text } as Expression;
+	}
+	return undefined;
+}
+
+/** The builtin function values, one per name (identity matters). */
+const BUILTIN_FUNCTIONS = new Map<string, BuiltinFunctionValue>();
+export function builtinFunction(name: string): BuiltinFunctionValue {
+	let value = BUILTIN_FUNCTIONS.get(name);
+	if (!value) {
+		value = { type: "function", builtin: name };
+		BUILTIN_FUNCTIONS.set(name, value);
+	}
+	return value;
+}
+
 function applyFunction(
 	fn: FunctionValue,
 	actuals: readonly Actual<ArgumentPayload>[],
@@ -662,6 +784,34 @@ function applyFunction(
 	display: string,
 	applicationFile?: string,
 ): Value | undefined {
+	if (fn.builtin !== undefined) {
+		// A builtin applied through a value: the arguments are values
+		// already, so hand the builtin a synthetic call whose arguments are
+		// value literals (their spans kept for diagnostics) - the builtin's
+		// own arity/type checks and keyword handling apply unchanged.
+		const nameToken = {
+			type: fn.builtin,
+			text: "." + fn.builtin,
+			start: span[0],
+			end: span[1],
+			origin: applicationFile,
+		} as Token<BuiltinName>;
+		const call: BuiltinCall = {
+			type: "builtin-call",
+			nameToken,
+			openingBracketToken: { ...nameToken, type: "(", text: "(" },
+			args: actuals.map((actual) => ({
+				type: "value-literal",
+				value: actual.value.value,
+				start: actual.span[0],
+				end: actual.span[1],
+				origin: actual.value.site?.file,
+			})),
+			argNames: actuals.map((actual) => actual.name),
+			closingBracketToken: { ...nameToken, type: ")", text: ")" },
+		};
+		return evaluate(call, env);
+	}
 	const provided = bindArguments(
 		fn.params.map((name, i) => ({
 			name,
@@ -805,20 +955,19 @@ function evaluateBuiltin(
 		);
 		return undefined;
 	}
-	// Keyword arguments (`name: value`) - `.slice` and `.address` are the
-	// consumers; everywhere else a keyword is an error, not a silent
-	// positional.
-	if (name !== "slice" && name !== "address") {
-		const named = expr.argNames.find((argName) => argName !== undefined);
-		if (named !== undefined) {
-			env.report(
-				Codes.BuiltinKeywords,
-				`\`.${name}\` takes no keyword arguments`,
-				[named.start, named.end],
-				origin,
-			);
-			return undefined;
-		}
+	// Keyword arguments (`name: value`): `.slice` and `.address` handle
+	// their own; every other builtin binds them by its registry signature -
+	// the one binding rule - into positional order (argument *expressions*
+	// are reordered, so laziness holds; a skipped optional in the middle
+	// takes its registry default when that is a literal).
+	if (
+		name !== "slice" &&
+		name !== "address" &&
+		expr.argNames.some((argName) => argName !== undefined)
+	) {
+		const normalized = normalizeBuiltinKeywords(expr, env, span, origin);
+		if (!normalized) return undefined;
+		return evaluate(normalized, env);
 	}
 
 	// `.slice(list, start?)` with keyword-only `start:`/`end:`/`count:`.

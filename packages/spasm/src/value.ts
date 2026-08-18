@@ -6,8 +6,23 @@ import type { Expression } from "./parser.ts";
  * (`D = DOUBLE`). The value is interned per definition site so it stays
  * identity-stable across passes (the fixpoint compares values with `!==`).
  */
-export interface FunctionValue {
+/**
+ * A function value: an expression macro (`F(v) = ...`), or a builtin
+ * referenced bare (`my_str = .str`) - both apply with `(...)`, both are
+ * `.is_function`, both pass to `.map` and friends. A builtin carries only
+ * its name; its parameters and behavior are the builtin's own.
+ */
+export type FunctionValue = UserFunctionValue | BuiltinFunctionValue;
+
+export interface BuiltinFunctionValue {
 	type: "function";
+	builtin: string;
+	params?: undefined;
+}
+
+export interface UserFunctionValue {
+	type: "function";
+	builtin?: undefined;
 	params: readonly string[];
 	/** Per-param default expressions (trailing only); `undefined` = required.
 	 * Evaluated in the defining module's scope, like the body. */

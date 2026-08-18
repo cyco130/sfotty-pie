@@ -3956,9 +3956,48 @@ describe(".slice", () => {
 		]);
 	});
 
-	test("keyword arguments on other builtins are rejected", () => {
+	test("keyword arguments on every builtin bind by its signature", () => {
+		const r = asm(
+			'.byte .str(5, min_length: 3), "|", .hex(300, min_length: 0), "|", .length("hi", encoding: "atari"), "|", .str(value: 7, base: 2)\n',
+		);
+		expect(r.messages).toEqual([]);
+		expect(String.fromCharCode(...r.bytes)).toBe("005|12c|\x02|111");
 		expect(asm(".byte .length(v: 1)\n").messages).toEqual([
-			"`.length` takes no keyword arguments",
+			'`.length` has no parameter "v"',
+		]);
+		expect(asm(".byte .str(1, min_length: 2, 3)\n").messages).toEqual([
+			"A positional argument cannot follow a keyword argument",
+		]);
+	});
+});
+
+describe("builtins as values", () => {
+	test("a bare builtin name is a function value: storable, comparable, applicable, mappable", () => {
+		const r = asm(
+			"my_str = .str\nh = .hex\nT = { 1, 2, 300 }\nS = .sizeof\nb := $600, size: 7\n" +
+				".byte .is_function(my_str), .is_function(.hex), my_str = .str, my_str = h\n" +
+				'.byte my_str(13), "|", h($1234), "|", my_str(5, min_length: 3), "|"\n' +
+				".byte .map(T, .hex)[2], .length(.map(T, my_str)), S(b)\n" +
+				".macro m f\n\t.byte f(255)\n.endmacro\nm .hex\n",
+		);
+		expect(r.messages).toEqual([]);
+		expect(String.fromCharCode(...r.bytes)).toBe(
+			"\x01\x01\x01\x0013|1234|005|012c\x03\x07ff",
+		);
+	});
+
+	test("special forms are not values; a function is still not data", () => {
+		expect(asm("f = .error\n").messages[0]).toContain("expected");
+		expect(asm(".byte .str\n").messages).toEqual([
+			"A function is not data - apply it with `(...)`",
+		]);
+		expect(asm("f = .final\n").messages[0]).toContain("expected");
+	});
+
+	test("a builtin through a value can't take run-time arguments in a debug expression", () => {
+		const r = asm("h = .hex\n.org $600\n.dbgtrace h(.cpu::a)\nrts\n");
+		expect(r.messages).toEqual([
+			"`.hex` applied through a value can't take run-time arguments",
 		]);
 	});
 });

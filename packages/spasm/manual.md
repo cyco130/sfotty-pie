@@ -642,7 +642,9 @@ DOUBLE(v) = 2 * v
 	lda #DOUBLE(2)        ; assembles as lda #4
 ```
 
-They live in the symbol namespace: the parameter list on the left-hand side is what makes the definition a function rather than a constant, so `FOO` and `FOO(v)` cannot coexist. Parameters and arguments follow the [one binding rule](#macros): defaults (`F(v, scale = 1)`), keywords at the call (`F(2, scale: 3)`), `...` for keyword-only parameters. Application is any identifier (or `::` path) hugging a parenthesized argument list; argument count must match.
+They live in the symbol namespace: the parameter list on the left-hand side is what makes the definition a function rather than a constant, so `FOO` and `FOO(v)` cannot coexist. Parameters and arguments follow the [one binding rule](#macros): defaults (`F(v, scale = 1)`), keywords at the call (`F(2, scale: 3)`), `...` for keyword-only parameters.
+
+**Builtins are functions too.** A bare builtin name is a function value - `my_str = .str`, then `my_str(13)`; `.map(T, .hex)`; a macro parameter can carry one (`m .hex` with `f(255)` in the body); `.is_function(.str)` is 1 and `my_str = .str` compares equal. Their parameters are the ones the [signature registry](#directive-reference) lists, so keywords work on every builtin by name (`.str(5, min_length: 3)`, `.length(s, encoding: "atari")`). The exceptions are the _special forms_, which need their argument expressions rather than values and are not values themselves: `.error`/`.warning` (an unevaluated anchor), `.final` (a symbol's identity), the run-time terms `.peek`/`.dpeek`/`.dump`/`.dump_text`, and `.pop` (a side effect); a builtin applied through a value cannot take run-time arguments in a debug expression either. Application is any identifier (or `::` path) hugging a parenthesized argument list; argument count must match.
 
 Semantics:
 

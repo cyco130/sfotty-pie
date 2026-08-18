@@ -500,6 +500,18 @@ function foldApplication(
 		);
 		return 0;
 	}
+	if (fn.builtin !== undefined) {
+		// A builtin through a value has no body to inline; with static
+		// arguments the whole call folded to a constant before reaching
+		// here, so what's left has run-time terms it can't take.
+		env.report(
+			Codes.RuntimeInStaticConstruct,
+			`\`.${fn.builtin}\` applied through a value can't take run-time arguments`,
+			getExpressionLocation(expr),
+			getExpressionOrigin(expr),
+		);
+		return 0;
+	}
 	const depth = (ctx.depth ?? 0) + 1;
 	if (depth > MAX_INLINE_DEPTH) {
 		env.report(
@@ -620,7 +632,12 @@ function containsRuntime(expr: Expression, ctx: FoldContext): boolean {
 				report: () => {},
 				strict: false,
 			});
-			if (typeof fn !== "object" || fn === null || fn.type !== "function") {
+			if (
+				typeof fn !== "object" ||
+				fn === null ||
+				fn.type !== "function" ||
+				fn.builtin !== undefined
+			) {
 				return false;
 			}
 			// The body's own runtime terms (a bare param there is covered by

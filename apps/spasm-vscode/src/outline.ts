@@ -306,5 +306,6 @@ export function formatValue(value: Value | undefined): string | undefined {
 				return `(${inner}),y`;
 		}
 	}
+	if (value.builtin !== undefined) return `.${value.builtin} - builtin`;
 	return `(${value.params.join(", ")}) - expression macro`;
 }

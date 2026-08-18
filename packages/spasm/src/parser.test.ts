@@ -53,6 +53,10 @@ function expr(e: Expression): string {
 			return `.target::${e.member.text}`;
 		case "weak-expression":
 			return `.weak ${expr(e.expression)}`;
+		case "builtin-reference":
+			return `.${e.nameToken.type}`;
+		case "value-literal":
+			return "<value>";
 		default:
 			return e.text;
 	}

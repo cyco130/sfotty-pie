@@ -1366,6 +1366,18 @@ class Parser {
 			case "addressing_mode_name":
 			case "operand_value": {
 				this.#consume();
+				// A bare builtin name is the builtin as a *value* - a function
+				// to store, pass to `.map`, apply later. The special forms
+				// (`.error`, `.final`, the run-time terms, ...) stay calls.
+				if (
+					(this.#token.type as TokenType) !== "(" &&
+					VALUE_BUILTINS.has(token.type)
+				) {
+					return this.#postfixTails(
+						{ type: "builtin-reference", nameToken: token },
+						false,
+					);
+				}
 				const openingBracketToken = this.#expect("(");
 				const args: Expression[] = [];
 				const argNames: (Token<"identifier"> | undefined)[] = [];
@@ -1880,6 +1892,10 @@ export function getExpressionLocation(
 			return getOperandLocation(expression.operand);
 		case "null-literal":
 			return [expression.nullToken.start, expression.nullToken.end];
+		case "builtin-reference":
+			return [expression.nameToken.start, expression.nameToken.end];
+		case "value-literal":
+			return [expression.start, expression.end];
 		case "cpu-expression":
 			return [expression.cpuToken.start, expression.member.end];
 		case "register-expression":
@@ -2035,6 +2051,10 @@ export function getExpressionAnchorToken(
 			return expression.popToken;
 		case "builtin-call":
 			return expression.nameToken;
+		case "builtin-reference":
+			return expression.nameToken;
+		case "value-literal":
+			return undefined;
 		case "null-literal":
 			return expression.nullToken;
 		case "cpu-expression":
@@ -2716,12 +2736,57 @@ export const BUILTIN_NAMES = [
 
 export type BuiltinName = (typeof BUILTIN_NAMES)[number];
 
+/** The builtins that are plain functions of their argument values - the
+ * ones a bare `.name` denotes as a value. The rest are special forms:
+ * `.error`/`.warning` (an unevaluated anchor), `.final` (a symbol's
+ * identity), the run-time terms (`.peek`, `.dpeek`, `.dump`, `.dump_text`),
+ * and `.pop` (a side effect). */
+export const VALUE_BUILTINS: ReadonlySet<string> = new Set(
+	BUILTIN_NAMES.filter(
+		(name) =>
+			![
+				"error",
+				"warning",
+				"final",
+				"peek",
+				"dpeek",
+				"dump",
+				"dump_text",
+				"pop",
+			].includes(name),
+	),
+);
+
 /**
  * A builtin call (`.immediate_operand(3)`, `.slice(list, start: 3)`).
  * `argNames` parallels `args`: the keyword token for a `name: value`
  * argument, `undefined` for a positional one. Most builtins reject keyword
  * arguments; `.slice` is the first customer.
  */
+/**
+ * A builtin named bare (`.str`, `.hex`): evaluates to a builtin function
+ * value. Only the value builtins (`VALUE_BUILTINS`); special forms need
+ * their argument expressions and can't be values.
+ */
+export interface BuiltinReference {
+	type: "builtin-reference";
+	nameToken: Token<BuiltinName | "error" | "warning">;
+}
+
+/**
+ * An already-evaluated value in expression position - synthesized when a
+ * builtin is applied through a function value (the arguments were
+ * evaluated by the call), never parsed. `span`/`origin` are the argument's,
+ * for diagnostics.
+ */
+export interface ValueLiteral {
+	type: "value-literal";
+	value: import("./value.ts").Value | undefined;
+	start: number;
+	end: number;
+	origin?: string;
+}
+
 export interface BuiltinCall {
 	type: "builtin-call";
 	/** A value builtin, or `.error`/`.warning` - the directives' expression
@@ -2849,6 +2914,8 @@ export type Expression =
 	| Token<"string">
 	| Token<"character">
 	| Token<"*">
+	| BuiltinReference
+	| ValueLiteral
 	| IntegerLiteral
 	| GroupedExpression
 	| WeakExpression

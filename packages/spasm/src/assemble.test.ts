@@ -4091,6 +4091,56 @@ describe("keyword arguments and keyword-only parameters", () => {
 	});
 });
 
+describe("spreads", () => {
+	test("functions: ...rest collects the positional overflow; ...list / ...dict expand at the call", () => {
+		const r = asm(
+			"F(first, ...rest) = first * 100 + .length(rest)\nT = { 1, 2, 3 }\nD = { min_length: 4 }\n" +
+				"G(v, ..., min_length = 0) = .str(v, min_length: min_length)\n" +
+				".byte F(1), F(1, 2, 3), F(...T), F(rest: T, first: 2), F(1, ...T)\n" +
+				'.byte .str(...{ 5, 2 }), "|", .str(5, ...D), "|", G(7, ...D), "|", .hex(...{ 255 })\n',
+		);
+		expect(r.messages).toEqual([]);
+		expect(r.bytes.slice(0, 5)).toEqual([100, 102, 102, 203, 103]);
+		expect(String.fromCharCode(...r.bytes.slice(5))).toBe("101|0005|0007|ff");
+	});
+
+	test("spread errors: not a list/dict, positional after keyword, rest given twice, misplaced ...", () => {
+		expect(asm("F(...r) = 0\n.byte F(...5)\n").messages).toEqual([
+			"`...` spreads a list or a dictionary, not an integer",
+		]);
+		expect(
+			asm("F(p = 0, ..., q = 0) = 0\n.byte F(...{ q: 1 }, ...{ 2 })\n")
+				.messages,
+		).toEqual(["A positional argument cannot follow a keyword argument"]);
+		expect(asm("F(...r) = 0\n.byte F(1, r: { 2 })\n").messages).toEqual([
+			'Argument "r" is already given',
+		]);
+		// `...` outside an argument list is a parse error (it's an argument
+		// form, not an expression).
+		expect(asm("v = ...{ 1 }\n").messages[0]).toContain("expected");
+	});
+
+	test("macros: ...rest is a list literal of the operands; forwarding by spread; literal spreads", () => {
+		const r = asm(
+			".macro inner a_, ...more, tag = 0\n\t.byte a_ + tag, .length(more)\n\t.for op : more\n\t\t.byte op\n\t.endfor\n.endmacro\n" +
+				".macro outer ...all\n\tinner ...all\n\tinner ...all, tag: 10\n\tinner ...{ 9 }, ...{ tag: 1 }\n.endmacro\n" +
+				"outer 1, 2, 3\n" +
+				".macro shapes ...ops\n\t.byte .length(ops), .is_immediate_operand(ops[0])\n\tlda ops[0]\n\tsta ops[1]\n.endmacro\n" +
+				"shapes #5, $600\n",
+		);
+		expect(r.messages).toEqual([]);
+		expect(r.bytes).toEqual([
+			1, 2, 2, 3, 11, 2, 2, 3, 10, 0, 2, 1, 0xa9, 0x05, 0x8d, 0x00, 0x06,
+		]);
+		// A spread of a symbol at a macro call can't be expanded (static).
+		expect(
+			asm("T = { 1 }\n.macro m ...r\n.endmacro\nm ...T\n").messages,
+		).toEqual([
+			"A spread in a macro call must be a list or dictionary literal - macro expansion is static (a spread parameter forwards as one: `inner ...rest`)",
+		]);
+	});
+});
+
 describe(".str and .hex", () => {
 	test("stringify integers and addresses; base, min_length, hex's even default", () => {
 		const r = asm(

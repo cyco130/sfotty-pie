@@ -677,7 +677,9 @@ class Parser {
 					this.#token.type === "out" ||
 					this.#token.type === "..."
 				) {
-					// `...` - everything after is keyword-only.
+					// `...` - everything after is keyword-only; `...name` - the
+					// spread parameter, collecting the positional overflow as a
+					// list (and everything after it is keyword-only too).
 					if (this.#token.type === "...") {
 						if (keywordOnly) {
 							throw new ParseError(this.#token, [
@@ -686,6 +688,15 @@ class Parser {
 						}
 						keywordOnly = true;
 						this.#consume();
+						const spreadName = this.#token as Token;
+						if (spreadName.type === "identifier") {
+							this.#consume();
+							params.push({
+								outToken: null,
+								nameToken: spreadName,
+								spread: true,
+							});
+						}
 						if ((this.#token.type as TokenType) !== ",") break;
 						this.#consume();
 						continue;
@@ -866,6 +877,21 @@ class Parser {
 					type: "immediate-operand",
 					hashToken,
 					expression,
+				};
+			}
+
+			// `...expr` - a spread argument (a macro call's): a simple operand
+			// carrying the spread; the macro binder expands it.
+			case "...": {
+				const spreadToken = token;
+				this.#consume();
+				return {
+					type: "simple-operand",
+					expression: {
+						type: "spread-expression",
+						spreadToken,
+						expression: this.#expression(1),
+					},
 				};
 			}
 
@@ -1396,7 +1422,7 @@ class Parser {
 						} else {
 							argNames.push(undefined);
 						}
-						args.push(this.#expression(1));
+						args.push(this.#argument());
 						if ((this.#token.type as TokenType) === ",") {
 							this.#consume();
 							continue;
@@ -1527,7 +1553,7 @@ class Parser {
 						} else {
 							argNames.push(undefined);
 						}
-						args.push(this.#expression(1));
+						args.push(this.#argument());
 						if ((this.#token.type as TokenType) === ",") {
 							this.#consume();
 							continue;
@@ -1674,6 +1700,11 @@ class Parser {
 				if (keywordOnly) return null;
 				keywordOnly = true;
 				this.#consume();
+				const spreadName = this.#token as Token;
+				if (spreadName.type === "identifier") {
+					this.#consume();
+					params.push({ nameToken: spreadName, spread: true });
+				}
 				if ((this.#token.type as TokenType) !== ",") break;
 				this.#consume();
 				continue;
@@ -1728,6 +1759,20 @@ class Parser {
 	}
 
 	// An attribute tail: `, key: value, ...` after a statement's main operand.
+	// An argument: an expression, or `...expr` (a spread).
+	#argument(): Expression {
+		if (this.#token.type === "...") {
+			const spreadToken = this.#token;
+			this.#consume();
+			return {
+				type: "spread-expression",
+				spreadToken,
+				expression: this.#expression(1),
+			};
+		}
+		return this.#expression(1);
+	}
+
 	#attributeTail(): Attribute[] {
 		const attributes: Attribute[] = [];
 		while (this.#token.type === ",") {
@@ -1927,6 +1972,11 @@ export function getExpressionLocation(
 				expression.operator.start,
 				getExpressionLocation(expression.expression)[1],
 			];
+		case "spread-expression":
+			return [
+				expression.spreadToken.start,
+				getExpressionLocation(expression.expression)[1],
+			];
 		case "weak-expression":
 			return [
 				expression.weakToken.start,
@@ -2034,6 +2084,7 @@ export function getExpressionAnchorToken(
 		case "grouped-expression":
 		case "prefix-expression":
 		case "weak-expression":
+		case "spread-expression":
 			return getExpressionAnchorToken(expression.expression);
 		case "dict-literal":
 			return expression.openingBraceToken;
@@ -2100,6 +2151,7 @@ export function forEachIdentifier(
 		case "grouped-expression":
 		case "prefix-expression":
 		case "weak-expression":
+		case "spread-expression":
 			forEachIdentifier(expression.expression, visit);
 			return;
 		case "conditional-expression":
@@ -2492,6 +2544,8 @@ export interface FunctionParam {
 	defaultExpression?: Expression;
 	/** After the `...` marker: keyword-only. */
 	keywordOnly?: true;
+	/** `...name`: the spread parameter (positional overflow as a list). */
+	spread?: true;
 }
 
 /**
@@ -2899,6 +2953,9 @@ export interface MacroParam {
 	defaultOperand?: Operand;
 	/** After the `...` marker: keyword-only. */
 	keywordOnly?: true;
+	/** `...name`: the spread parameter - the positional overflow, as a
+	 * list (implicitly defaulting to an empty one). */
+	spread?: true;
 }
 
 export interface Macro {
@@ -2916,6 +2973,7 @@ export type Expression =
 	| Token<"*">
 	| BuiltinReference
 	| ValueLiteral
+	| SpreadExpression
 	| IntegerLiteral
 	| GroupedExpression
 	| WeakExpression
@@ -3075,6 +3133,18 @@ export interface PrefixExpression {
 
 /** `.weak sym`: the symbol's value if its group is live by other
  * references, else `.null`; never a reference that pulls. */
+/**
+ * `...expr` in an argument list - a spread: a list's elements join the
+ * positionals, a dictionary's entries the keywords, as if written out. Only
+ * legal as a whole argument (a call's, a builtin's, a macro call's operand);
+ * evaluated anywhere else it is an error.
+ */
+export interface SpreadExpression {
+	type: "spread-expression";
+	spreadToken: Token<"...">;
+	expression: Expression;
+}
+
 export interface WeakExpression {
 	type: "weak-expression";
 	weakToken: Token<"weak">;

@@ -55,6 +55,8 @@ function expr(e: Expression): string {
 			return `.weak ${expr(e.expression)}`;
 		case "builtin-reference":
 			return `.${e.nameToken.type}`;
+		case "spread-expression":
+			return `...${expr(e.expression)}`;
 		case "value-literal":
 			return "<value>";
 		default:

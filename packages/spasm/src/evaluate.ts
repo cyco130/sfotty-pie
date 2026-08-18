@@ -380,6 +380,14 @@ export function evaluate(expr: Expression, env: EvalEnv): Value | undefined {
 			// A builtin as a value: interned per name, so identity comparisons
 			// (convergence, `=`) hold across passes.
 			return builtinFunction(expr.nameToken.type);
+		case "spread-expression":
+			env.report(
+				Codes.SpreadPosition,
+				"`...` spreads an argument - it can only appear as a whole argument of a call",
+				getExpressionLocation(expr),
+				expr.spreadToken.origin,
+			);
+			return undefined;
 		case "value-literal":
 			return expr.value;
 		// Runtime terms: the emulator's business, meaningless at assembly
@@ -485,21 +493,14 @@ export function evaluate(expr: Expression, env: EvalEnv): Value | undefined {
 				);
 				return undefined;
 			}
-			// Eager arguments, evaluated in the caller's scope; keywords bind
-			// by name (the shared binder).
+			// Eager arguments, evaluated in the caller's scope; spreads expand
+			// (a list's elements as positionals, a dictionary's entries as
+			// keywords); keywords bind by name (the shared binder).
+			const actuals = evaluateActuals(expr.args, expr.argNames, env);
+			if (!actuals) return undefined;
 			return applyFunction(
 				fn,
-				expr.args.map((arg, i) => ({
-					value: {
-						value: evaluate(arg, env),
-						site: {
-							span: getExpressionLocation(arg),
-							file: getExpressionOrigin(arg) ?? env.moduleId,
-						},
-					},
-					name: expr.argNames?.[i] ?? undefined,
-					span: getExpressionLocation(arg),
-				})),
+				actuals,
 				env,
 				getExpressionLocation(expr),
 				calleeName(expr.callee),
@@ -645,6 +646,58 @@ export function evaluate(expr: Expression, env: EvalEnv): Value | undefined {
 interface ArgumentPayload {
 	value: Value | undefined;
 	site?: { span: readonly [number, number]; file?: string };
+}
+
+/**
+ * Evaluate a call's argument expressions into actuals, expanding spreads:
+ * `...list` contributes its elements as positionals, `...dict` its entries
+ * as keywords (in dictionary order); a spread of anything else is an error.
+ * An unresolved spread makes the whole call unresolved.
+ */
+function evaluateActuals(
+	args: readonly Expression[],
+	argNames: readonly (Token<"identifier"> | undefined)[] | undefined,
+	env: EvalEnv,
+): Actual<ArgumentPayload>[] | undefined {
+	const actuals: Actual<ArgumentPayload>[] = [];
+	for (const [i, arg] of args.entries()) {
+		const span = getExpressionLocation(arg);
+		const file = getExpressionOrigin(arg) ?? env.moduleId;
+		if (arg.type === "spread-expression") {
+			const spread = evaluate(arg.expression, env);
+			if (spread === undefined) return undefined;
+			const items = listEntries(spread);
+			if (items !== undefined) {
+				for (const item of items) {
+					actuals.push({ value: { value: item, site: { span, file } }, span });
+				}
+				continue;
+			}
+			if (typeof spread === "object" && spread.type === "dict") {
+				for (const [key, item] of spread.entries) {
+					actuals.push({
+						value: { value: item, site: { span, file } },
+						name: { ...arg.spreadToken, type: "identifier", text: key },
+						span,
+					});
+				}
+				continue;
+			}
+			env.report(
+				Codes.SpreadType,
+				`\`...\` spreads a list or a dictionary, not ${aKind(spread)}`,
+				span,
+				file,
+			);
+			return undefined;
+		}
+		actuals.push({
+			value: { value: evaluate(arg, env), site: { span, file } },
+			name: argNames?.[i] ?? undefined,
+			span,
+		});
+	}
+	return actuals;
 }
 
 /** Apply with positional values only (the list builtins' callbacks). */
@@ -817,12 +870,19 @@ function applyFunction(
 			name,
 			hasDefault: fn.defaults[i] !== undefined,
 			keywordOnly: fn.keywordOnly[i] === true,
+			spread: fn.spread[i] === true,
 		})),
 		actuals,
 		display,
 		span,
 		(code, message, reportSpan) =>
 			env.report(code, message, reportSpan, applicationFile),
+		(items) => ({
+			value: {
+				type: "list" as const,
+				entries: items.map((item) => item.value),
+			},
+		}),
 	);
 	if (!provided) return undefined;
 	const depth = (env.depth ?? 0) + 1;
@@ -954,6 +1014,27 @@ function evaluateBuiltin(
 			origin,
 		);
 		return undefined;
+	}
+	// Spread arguments (`...list`, `...dict`): expand to value literals, then
+	// carry on as a plain call (the special forms above never get here with
+	// spreads - they take expressions, and a spread has none to give).
+	if (expr.args.some((arg) => arg.type === "spread-expression")) {
+		const actuals = evaluateActuals(expr.args, expr.argNames, env);
+		if (!actuals) return undefined;
+		return evaluate(
+			{
+				...expr,
+				args: actuals.map((actual) => ({
+					type: "value-literal" as const,
+					value: actual.value.value,
+					start: actual.span[0],
+					end: actual.span[1],
+					origin: actual.value.site?.file,
+				})),
+				argNames: actuals.map((actual) => actual.name),
+			},
+			env,
+		);
 	}
 	// Keyword arguments (`name: value`): `.slice` and `.address` handle
 	// their own; every other builtin binds them by its registry signature -
@@ -2760,6 +2841,20 @@ export function allLiterals(expr: Expression): boolean {
 			// position: `sta .operand_value(dst) + 1,y` re-shapes a place,
 			// `lda #<.operand_value(src)` reads it as a number.
 			return expr.nameToken.type === "operand_value";
+		case "index-expression": {
+			// `rest[i]` where `rest` is a spread parameter: the list literal
+			// of the operands the caller wrote, spliced in - a literal item
+			// there is as untyped as it was at the call.
+			let object = expr.object;
+			while (object.type === "grouped-expression") object = object.expression;
+			let index = expr.index;
+			while (index.type === "grouped-expression") index = index.expression;
+			if (object.type !== "list-literal" || index.type !== "decimal") {
+				return false;
+			}
+			const item = object.items[Number(index.text.replace(/_/g, ""))]?.[0];
+			return item !== undefined && allLiterals(item);
+		}
 		default:
 			return false;
 	}

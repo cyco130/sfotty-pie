@@ -7,9 +7,10 @@
 // list may hold a `...` marker after which parameters are keyword-only
 // (they can't be filled positionally). Within each of the two groups
 // (positional-capable, keyword-only) a parameter without a default may not
-// follow one with a default - middle defaults are banned. (Spread
-// parameters - `...rest` collecting the positional overflow - are designed
-// but not built.)
+// follow one with a default - middle defaults are banned. A `...name`
+// spread parameter collects the positional overflow as a list (nameable by
+// keyword to pass a list directly; implicitly empty); parameters after it
+// are keyword-only.
 //
 // Actuals: a positional prefix, then keywords (`name: value`); a positional
 // after a keyword is an error. Positionals bind left to right onto the
@@ -27,6 +28,9 @@ export interface Formal {
 	hasDefault: boolean;
 	/** After the `...` marker: fillable by keyword only. */
 	keywordOnly: boolean;
+	/** `...name`: collects the positional overflow (as a list); nameable by
+	 * keyword to pass a list directly; implicitly defaults to empty. */
+	spread?: boolean;
 }
 
 /** An actual argument: the payload, and the keyword when given as one. */
@@ -55,10 +59,17 @@ export function bindArguments<T>(
 	what: string,
 	callSpan: readonly [number, number],
 	report: BindReporter,
+	/** Folds the positional overflow into the spread parameter's payload;
+	 * required when a formal is a spread. */
+	makeList?: (items: T[]) => T,
 ): (T | undefined)[] | undefined {
 	const provided: (T | undefined)[] = formals.map(() => undefined);
 	const index = new Map(formals.map((f, i) => [f.name, i] as const));
-	const positionalCount = formals.filter((f) => !f.keywordOnly).length;
+	const spreadAt = formals.findIndex((f) => f.spread === true);
+	const overflow: T[] = [];
+	// Positional-capable = before the spread (or all non-keyword-only).
+	const positionalCount =
+		spreadAt >= 0 ? spreadAt : formals.filter((f) => !f.keywordOnly).length;
 	let positional = 0;
 	let sawKeyword = false;
 	for (const actual of actuals) {
@@ -70,6 +81,10 @@ export function bindArguments<T>(
 					actual.span,
 				);
 				return undefined;
+			}
+			if (positional >= positionalCount && spreadAt >= 0) {
+				overflow.push(actual.value);
+				continue;
 			}
 			if (positional >= positionalCount) {
 				report(
@@ -99,7 +114,7 @@ export function bindArguments<T>(
 			);
 			return undefined;
 		}
-		if (provided[at] !== undefined) {
+		if (provided[at] !== undefined || (at === spreadAt && overflow.length)) {
 			report(
 				Codes.DuplicateArg,
 				`Argument "${actual.name.text}" is already given`,
@@ -108,6 +123,9 @@ export function bindArguments<T>(
 			return undefined;
 		}
 		provided[at] = actual.value;
+	}
+	if (spreadAt >= 0 && provided[spreadAt] === undefined) {
+		provided[spreadAt] = makeList!(overflow);
 	}
 	for (const [i, formal] of formals.entries()) {
 		if (provided[i] === undefined && !formal.hasDefault) {
@@ -135,6 +153,7 @@ export function defaultOrderViolation(formals: readonly Formal[]): number {
 			group = formal.keywordOnly;
 			sawDefault = false;
 		}
+		if (formal.spread) continue; // implicit default; its own thing
 		if (formal.hasDefault) sawDefault = true;
 		else if (sawDefault) return i;
 	}

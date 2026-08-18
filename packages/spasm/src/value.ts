@@ -29,6 +29,8 @@ export interface UserFunctionValue {
 	defaults: readonly (Expression | undefined)[];
 	/** Per-param: keyword-only (after the `...` marker). */
 	keywordOnly: readonly boolean[];
+	/** Per-param: the spread parameter (`...name`). */
+	spread: readonly boolean[];
 	body: Expression;
 	/** The module the body's free names resolve in (lexical hygiene). */
 	moduleId: string;

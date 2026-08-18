@@ -506,6 +506,8 @@ Definitions are top-level only (not inside another macro body) and take a parame
 
 **Arguments bind by one rule everywhere** - macros, [expression macros](#expression-macros), and (in time) builtins and directives share it. A call is a positional prefix followed by keywords, `name: value`; a positional after a keyword is an error. Positionals fill the parameters left to right, keywords name any parameter not yet filled (an unknown or already-filled name is an error), and what's left takes its default - a parameter is `name = default` (an operand for a macro, an expression for an expression macro; a default may refer to earlier parameters and resolves in the defining module) - or is a missing-argument error. Defaults are trailing: a parameter without one may not follow one with one. A `...` in the parameter list makes everything after it **keyword-only** - `.macro copy src, dst, ..., unroll = 0` is called `copy a, b` or `copy a, b, unroll: 1`, never `copy a, b, 1` (the same trailing-defaults rule applies within the keyword-only group).
 
+**Spreads.** A `...name` parameter collects the positional overflow as a list (`.macro log first, ...rest` - `rest` is `{ ... }` of what followed `first`, empty if nothing did; it can also be given directly by keyword, `rest: T`), and parameters after it are keyword-only. At a call, `...list` spreads a list's elements as positionals and `...dict` a dictionary's entries as keywords, bound exactly as if written out - so `...dict, ...list` is a positional-after-keyword error like any other. Expression macros and builtins take spreads of any list/dictionary value (`F(1, ...T)`, `.str(5, ...{ min_length: 4 })`); a macro call's spread must be a list or dictionary _literal_ by expansion time, since macro expansion is static - which is what a spread parameter is after substitution, so forwarding works: `inner ...rest`, `inner ...rest, tag: 1`. In a macro body `rest` is a list literal of the operands the caller wrote (shaped ones as operand values): `.length(rest)`, `rest[0]` (a literal there stays as untyped as at the call, so `lda rest[0]` is fine), `.for op : rest`.
+
 **Arguments are whole operands, shape included.** The operand-list rule: a comma followed by a register name (`,x` / `,y`) binds to the preceding operand as its index suffix; any other comma separates operands. So this passes exactly two arguments, both indirect-indexed:
 
 ```
@@ -777,7 +779,7 @@ Spasm's syntax is still evolving. Notable planned constructs that do **not** exi
 - Backtick-quoted symbol names (for names that collide with `a`/`x`/`y` or aren't valid identifiers).
 - Operand size assertions (`lda .word addr` to force absolute).
 - Further segment attributes on `.define_segment` (`kind:`, `executable:`) and relocation (`.reloc`, `.startof`, `.endof`).
-- Spread arguments (`...list` / `...dict` at a call, a `...rest` parameter collecting the positional overflow) and typed parameters.
+- Typed parameters (`name: <type> = default`) driving completion and checks.
 - Named/aliased import forms (`.import "m": a, b`) and inline `.namespace` blocks.
 - Target-specific string encodings (ATASCII, screen codes) - strings are UTF-8 passthrough for now.
 

@@ -1,11 +1,16 @@
 import { Codes } from "./codes.ts";
-import { bindArguments, defaultOrderViolation } from "./signature.ts";
+import {
+	bindArguments,
+	defaultOrderViolation,
+	type Actual,
+} from "./signature.ts";
 import type { Token } from "./lexer.ts";
 import type { LoadedModule } from "./loader.ts";
 import {
 	ANONYMOUS_LABEL,
 	forEachIdentifier,
 	getExpressionAnchorToken,
+	getExpressionLocation,
 	getOperandLocation,
 	getOperandPunctuationTokens,
 	type Expression,
@@ -764,23 +769,89 @@ function matchArguments(
 	macro: Macro,
 	report: Reporter,
 	file: string,
+	/** A static shape check of an unexpanded body: a spread of a not-yet-
+	 * substituted parameter can't be judged - give up silently. */
+	staticCheck = false,
 ): (Operand | undefined)[] | undefined {
+	// Spread arguments: macro expansion is static, so a spread must be a
+	// list or dictionary *literal* by the time the call is matched - which
+	// a spread parameter forwarded as `inner ...rest` is, after
+	// substitution. A list's items become positional operands, a
+	// dictionary's entries keyword ones.
+	const actuals: Actual<Operand>[] = [];
+	for (const [i, operand] of call.operands.entries()) {
+		const spread =
+			operand.type === "simple-operand" &&
+			operand.expression.type === "spread-expression"
+				? operand.expression
+				: undefined;
+		if (!spread) {
+			actuals.push({
+				value: operand,
+				name: call.argNames?.[i] ?? undefined,
+				span: getOperandLocation(operand),
+			});
+			continue;
+		}
+		let inner = spread.expression;
+		while (inner.type === "grouped-expression") inner = inner.expression;
+		if (inner.type === "list-literal") {
+			for (const [item] of inner.items) {
+				actuals.push({
+					value: operandOfExpression(item),
+					span: getExpressionLocation(item),
+				});
+			}
+			continue;
+		}
+		if (inner.type === "dict-literal") {
+			for (const entry of inner.entries) {
+				actuals.push({
+					value: operandOfExpression(entry.value),
+					name: entry.key,
+					span: getExpressionLocation(entry.value),
+				});
+			}
+			continue;
+		}
+		if (staticCheck) return undefined;
+		report(
+			Codes.MacroSpread,
+			"A spread in a macro call must be a list or dictionary literal - macro expansion is static (a spread parameter forwards as one: `inner ...rest`)",
+			getExpressionLocation(spread),
+			file,
+		);
+		return undefined;
+	}
 	// The shared binder: positional prefix, then keywords (`aux1: #4`), onto
-	// the formals - see signature.ts for the rules and the diagnostics.
+	// the formals - see signature.ts for the rules and the diagnostics. The
+	// spread parameter's overflow becomes a list literal of the operands
+	// (shaped ones as operand literals), a simple operand the body uses as
+	// a value: `.length(rest)`, `.for op : rest`, `inner ...rest`.
 	const provided = bindArguments(
 		macro.params.map((p) => ({
 			name: p.nameToken.text,
 			hasDefault: p.defaultOperand !== undefined,
 			keywordOnly: p.keywordOnly === true,
+			spread: p.spread === true,
 		})),
-		call.operands.map((operand, i) => ({
-			value: operand,
-			name: call.argNames?.[i] ?? undefined,
-			span: getOperandLocation(operand),
-		})),
+		actuals,
 		`Macro "${macro.nameToken.text}"`,
 		tokenSpan(call.mnemonic),
 		(code, message, span) => report(code, message, span, file),
+		(items): Operand => {
+			const at = tokenSpan(call.mnemonic);
+			const token = { start: at[0], end: at[1], origin: call.mnemonic.origin };
+			return {
+				type: "simple-operand",
+				expression: {
+					type: "list-literal",
+					openingBraceToken: { ...token, type: "{", text: "{" },
+					items: items.map((item) => [expressionOfOperand(item), undefined]),
+					closingBraceToken: { ...token, type: "}", text: "}" },
+				} as Expression,
+			};
+		},
 	);
 	if (!provided) return undefined;
 
@@ -815,6 +886,22 @@ function matchArguments(
 		}
 	}
 	return provided;
+}
+
+/** An operand as an expression: a simple one is its expression, a shaped
+ * one an operand literal (the value the body sees). */
+function expressionOfOperand(operand: Operand): Expression {
+	if (operand.type === "simple-operand") return operand.expression;
+	return { type: "operand-literal", operand: structuredClone(operand) };
+}
+
+/** The inverse, for a spread's items: an operand literal is its operand,
+ * anything else a simple operand. */
+function operandOfExpression(expression: Expression): Operand {
+	let inner = expression;
+	while (inner.type === "grouped-expression") inner = inner.expression;
+	if (inner.type === "operand-literal") return structuredClone(inner.operand);
+	return { type: "simple-operand", expression };
 }
 
 /** Fill a matched call's gaps from the defaults, substituted like body text:
@@ -1665,6 +1752,7 @@ function substituteExpr(
 		}
 		case "prefix-expression":
 		case "weak-expression":
+		case "spread-expression":
 			return {
 				...expr,
 				expression: substituteExpr(
@@ -1911,6 +1999,7 @@ function validateBody(
 			name: p.nameToken.text,
 			hasDefault: p.defaultOperand !== undefined,
 			keywordOnly: p.keywordOnly === true,
+			spread: p.spread === true,
 		})),
 	);
 	if (bad >= 0) {
@@ -1940,6 +2029,7 @@ function validateBody(
 			case "prefix-expression":
 			case "grouped-expression":
 			case "weak-expression":
+			case "spread-expression":
 				check(expr.expression);
 				break;
 			case "infix-expression":
@@ -2022,7 +2112,7 @@ function validateBody(
 					// future expansion.
 					const nested = findMacro(content);
 					if (nested) {
-						matchArguments(content, nested.macro, report, file);
+						matchArguments(content, nested.macro, report, file, true);
 						break;
 					}
 					// A namespaced call that resolves nowhere is reported by the
@@ -2367,6 +2457,7 @@ export function visitExpression(
 		case "grouped-expression":
 		case "prefix-expression":
 		case "weak-expression":
+		case "spread-expression":
 			visitExpression(expr.expression, visit);
 			break;
 		case "infix-expression":

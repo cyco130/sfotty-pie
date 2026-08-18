@@ -163,6 +163,9 @@ export const Codes = {
 	FillRequiresByte: "SP2086",
 	DumpSize: "SP2087",
 	StrArgument: "SP2088",
+	SpreadPosition: "SP2089",
+	SpreadType: "SP2090",
+	MacroSpread: "SP4022",
 	RunWithoutLoad: "SP3052",
 
 	// 6xxx - lints (warnings)

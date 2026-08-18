@@ -524,11 +524,21 @@ function foldApplication(
 	}
 	// Bind like a plain application (the shared binder: positionals, then
 	// keywords by name), but to argument *expressions*.
+	if (expr.args.some((arg) => arg.type === "spread-expression")) {
+		env.report(
+			Codes.SpreadPosition,
+			"A spread argument can't be inlined into a debug expression - spell the arguments out",
+			getExpressionLocation(expr),
+			getExpressionOrigin(expr),
+		);
+		return 0;
+	}
 	const provided = bindArguments(
 		fn.params.map((name, i) => ({
 			name,
 			hasDefault: fn.defaults[i] !== undefined,
 			keywordOnly: fn.keywordOnly[i] === true,
+			spread: fn.spread[i] === true,
 		})),
 		expr.args.map((arg, i) => ({
 			value: arg,
@@ -539,6 +549,21 @@ function foldApplication(
 		getExpressionLocation(expr),
 		(code, message, span) =>
 			env.report(code, message, span, getExpressionOrigin(expr)),
+		// The rest parameter: a list literal of the overflow expressions.
+		(items): Expression => {
+			const at = getExpressionLocation(expr);
+			const token = {
+				start: at[0],
+				end: at[1],
+				origin: getExpressionOrigin(expr),
+			};
+			return {
+				type: "list-literal",
+				openingBraceToken: { ...token, type: "{", text: "{" },
+				items: items.map((item) => [item, undefined]),
+				closingBraceToken: { ...token, type: "}", text: "}" },
+			} as Expression;
+		},
 	);
 	if (!provided) return 0;
 	// The body's context: params bound to argument expressions (in the

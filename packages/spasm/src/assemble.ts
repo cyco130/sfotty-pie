@@ -3160,6 +3160,7 @@ function defineAssignmentInner(
 				params: assignment.params.map((p) => p.nameToken.text),
 				defaults: assignment.params.map((p) => p.defaultExpression),
 				keywordOnly: assignment.params.map((p) => p.keywordOnly === true),
+				spread: assignment.params.map((p) => p.spread === true),
 				body: assignment.expression,
 				moduleId,
 			};
@@ -3172,6 +3173,7 @@ function defineAssignmentInner(
 				name: p.nameToken.text,
 				hasDefault: p.defaultExpression !== undefined,
 				keywordOnly: p.keywordOnly === true,
+				spread: p.spread === true,
 			})),
 		);
 		if (badDefault >= 0) {

@@ -86,6 +86,25 @@ describe(".dbgtrace", () => {
 		expect(debug.records[0]!.items).toEqual([["dump", 0x0400, 16]]);
 	});
 
+	test(".dump's size defaults to the address's own", () => {
+		const { messages, debug } = asm(
+			"buf := $0400, size: 16\n.org $0600\ntbl: .byte 1, 2, 3\nend:\n" +
+				".dbgtrace .dump(buf), .dump(tbl), .dump(buf + 2, 3)\nrts\n",
+		);
+		expect(messages).toEqual([]);
+		expect(debug.records[0]!.items).toEqual([
+			["dump", 0x0400, 16],
+			["dump", 0x0600, 3],
+			["dump", 0x0402, 3],
+		]);
+		expect(asm(".org $0600\n.dbgtrace .dump($700)\nrts\n").messages).toEqual([
+			"`.dump` needs a size: the address has none - `.dump(addr, count)`, or an address with `size:` / a label's run",
+		]);
+		expect(asm(".org $0600\n.dbgtrace .dump(.cpu::x)\nrts\n").messages).toEqual(
+			["`.dump` needs a size for a run-time address - `.dump(addr, count)`"],
+		);
+	});
+
 	test(".dump inside an expression is rejected", () => {
 		const { messages } = asm(".org $0600\n.dbgtrace .dump($400, 1) + 1\nrts\n");
 		expect(messages).toEqual([

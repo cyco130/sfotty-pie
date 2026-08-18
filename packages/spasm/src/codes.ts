@@ -161,6 +161,7 @@ export const Codes = {
 	FormatIgnored: "SP3056",
 	ByteListType: "SP2085",
 	FillRequiresByte: "SP2086",
+	DumpSize: "SP2087",
 	RunWithoutLoad: "SP3052",
 
 	// 6xxx - lints (warnings)

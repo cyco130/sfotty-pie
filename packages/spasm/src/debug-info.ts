@@ -233,8 +233,11 @@ export function finalizeDebugInfo(
 }
 
 /**
- * Fold one debug item: a literal string passes through, `.dump(addr, size)`
- * is legal here (and only here), anything else folds as an expression.
+ * Fold one debug item: a literal string passes through, `.dump(addr[, size])`
+ * is legal here (and only here) - the size defaults to the address's own
+ * (`.sizeof(addr)`: a `size:` attribute, a label's auto-run size, a
+ * segment's `::run`) when the address is static and sized - anything else
+ * folds as an expression.
  */
 function foldDebugItem(
 	expr: Expression,
@@ -243,20 +246,46 @@ function foldDebugItem(
 	const { env } = ctx;
 	const inner = unwrapGroups(expr);
 	if (inner.type === "builtin-call" && inner.nameToken.type === "dump") {
-		if (inner.args.length !== 2) {
+		if (inner.args.length < 1 || inner.args.length > 2) {
 			env.report(
 				Codes.BuiltinArity,
-				"`.dump` takes 2 arguments (address, size)",
+				"`.dump` takes an address and an optional size",
 				getExpressionLocation(inner),
 				inner.nameToken.origin,
 			);
 			return undefined;
 		}
-		return [
-			"dump",
-			foldDebugExpr(inner.args[0]!, ctx),
-			foldDebugExpr(inner.args[1]!, ctx),
-		];
+		const addressExpr = inner.args[0]!;
+		const sizeExpr = inner.args[1];
+		let size: DebugExpr;
+		if (sizeExpr !== undefined) {
+			size = foldDebugExpr(sizeExpr, ctx);
+		} else {
+			// No size: the address's own, when it is static and has one.
+			const value = containsRuntime(addressExpr, ctx)
+				? undefined
+				: evaluate(addressExpr, env);
+			if (value === undefined && !containsRuntime(addressExpr, ctx)) {
+				return undefined; // unresolved; strict-reported
+			}
+			const address =
+				typeof value === "object" && value.type === "address"
+					? value
+					: undefined;
+			if (address === undefined || address.size === null) {
+				env.report(
+					Codes.DumpSize,
+					value === undefined
+						? "`.dump` needs a size for a run-time address - `.dump(addr, count)`"
+						: "`.dump` needs a size: the address has none - `.dump(addr, count)`, or an address with `size:` / a label's run",
+					getExpressionLocation(addressExpr),
+					getExpressionOrigin(addressExpr),
+				);
+				return undefined;
+			}
+			size = constant(address.size);
+		}
+		return ["dump", foldDebugExpr(addressExpr, ctx), size];
 	}
 
 	if (!containsRuntime(expr, ctx)) {

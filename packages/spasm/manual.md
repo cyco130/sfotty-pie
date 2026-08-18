@@ -504,6 +504,8 @@ A macro is a named statement sequence, expanded at each call site before assembl
 
 Definitions are top-level only (not inside another macro body) and take a parameter list (the commas between parameters are optional). A call is written like an instruction: the macro's name in mnemonic position followed by operands.
 
+**Arguments bind by one rule everywhere** - macros, [expression macros](#expression-macros), and (in time) builtins and directives share it. A call is a positional prefix followed by keywords, `name: value`; a positional after a keyword is an error. Positionals fill the parameters left to right, keywords name any parameter not yet filled (an unknown or already-filled name is an error), and what's left takes its default - a parameter is `name = default` (an operand for a macro, an expression for an expression macro; a default may refer to earlier parameters and resolves in the defining module) - or is a missing-argument error. Defaults are trailing: a parameter without one may not follow one with one. A `...` in the parameter list makes everything after it **keyword-only** - `.macro copy src, dst, ..., unroll = 0` is called `copy a, b` or `copy a, b, unroll: 1`, never `copy a, b, 1` (the same trailing-defaults rule applies within the keyword-only group).
+
 **Arguments are whole operands, shape included.** The operand-list rule: a comma followed by a register name (`,x` / `,y`) binds to the preceding operand as its index suffix; any other comma separates operands. So this passes exactly two arguments, both indirect-indexed:
 
 ```
@@ -640,7 +642,7 @@ DOUBLE(v) = 2 * v
 	lda #DOUBLE(2)        ; assembles as lda #4
 ```
 
-They live in the symbol namespace: the parameter list on the left-hand side is what makes the definition a function rather than a constant, so `FOO` and `FOO(v)` cannot coexist. Application is any identifier (or `::` path) hugging a parenthesized argument list; argument count must match.
+They live in the symbol namespace: the parameter list on the left-hand side is what makes the definition a function rather than a constant, so `FOO` and `FOO(v)` cannot coexist. Parameters and arguments follow the [one binding rule](#macros): defaults (`F(v, scale = 1)`), keywords at the call (`F(2, scale: 3)`), `...` for keyword-only parameters. Application is any identifier (or `::` path) hugging a parenthesized argument list; argument count must match.
 
 Semantics:
 
@@ -773,7 +775,7 @@ Spasm's syntax is still evolving. Notable planned constructs that do **not** exi
 - Backtick-quoted symbol names (for names that collide with `a`/`x`/`y` or aren't valid identifiers).
 - Operand size assertions (`lda .word addr` to force absolute).
 - Further segment attributes on `.define_segment` (`kind:`, `executable:`) and relocation (`.reloc`, `.startof`, `.endof`).
-- Keyword arguments and parameter defaults for macros, and operand introspection (`.mode()`, `.value()`).
+- Spread arguments (`...list` / `...dict` at a call, a `...rest` parameter collecting the positional overflow) and typed parameters.
 - Named/aliased import forms (`.import "m": a, b`) and inline `.namespace` blocks.
 - Target-specific string encodings (ATASCII, screen codes) - strings are UTF-8 passthrough for now.
 

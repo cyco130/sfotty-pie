@@ -185,6 +185,10 @@ const REGEXES = [
 	[/\\[ \t]*(?:;[^\n\r]*)?(?:\n|\r\n?)/, "whitespace"],
 	[/;[^\n\r]*/, "comment"],
 
+	// `...` - the keyword-only marker in parameter lists (and, one day, the
+	// spread). Before the keywords, which start with a single dot.
+	[/\.\.\./, "..."],
+
 	// Keywords
 	...DOT_KEYWORDS.map(
 		(keyword) =>

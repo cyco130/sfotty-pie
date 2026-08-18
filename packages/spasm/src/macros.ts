@@ -1,4 +1,5 @@
 import { Codes } from "./codes.ts";
+import { bindArguments, defaultOrderViolation } from "./signature.ts";
 import type { Token } from "./lexer.ts";
 import type { LoadedModule } from "./loader.ts";
 import {
@@ -764,61 +765,24 @@ function matchArguments(
 	report: Reporter,
 	file: string,
 ): (Operand | undefined)[] | undefined {
-	// Split positional prefix from keyword arguments (`aux1: #4`); a
-	// positional after a keyword is ambiguous and rejected.
-	const provided: (Operand | undefined)[] = macro.params.map(() => undefined);
-	const paramIndex = new Map(
-		macro.params.map((p, i) => [p.nameToken.text, i] as const),
+	// The shared binder: positional prefix, then keywords (`aux1: #4`), onto
+	// the formals - see signature.ts for the rules and the diagnostics.
+	const provided = bindArguments(
+		macro.params.map((p) => ({
+			name: p.nameToken.text,
+			hasDefault: p.defaultOperand !== undefined,
+			keywordOnly: p.keywordOnly === true,
+		})),
+		call.operands.map((operand, i) => ({
+			value: operand,
+			name: call.argNames?.[i] ?? undefined,
+			span: getOperandLocation(operand),
+		})),
+		`Macro "${macro.nameToken.text}"`,
+		tokenSpan(call.mnemonic),
+		(code, message, span) => report(code, message, span, file),
 	);
-	let positional = 0;
-	let sawKeyword = false;
-	for (let i = 0; i < call.operands.length; i++) {
-		const arg = call.operands[i]!;
-		const name = call.argNames?.[i];
-		if (!name) {
-			if (sawKeyword) {
-				report(
-					Codes.PositionalAfterKeyword,
-					"A positional argument cannot follow a keyword argument",
-					getOperandLocation(arg),
-					file,
-				);
-				return undefined;
-			}
-			if (positional >= macro.params.length) {
-				report(
-					Codes.MacroArity,
-					`Macro "${macro.nameToken.text}" takes ${macro.params.length} argument(s)`,
-					getOperandLocation(arg),
-					file,
-				);
-				return undefined;
-			}
-			provided[positional++] = arg;
-			continue;
-		}
-		sawKeyword = true;
-		const index = paramIndex.get(name.text);
-		if (index === undefined) {
-			report(
-				Codes.UnknownKeywordArg,
-				`Macro "${macro.nameToken.text}" has no parameter "${name.text}"`,
-				tokenSpan(name),
-				file,
-			);
-			return undefined;
-		}
-		if (provided[index] !== undefined) {
-			report(
-				Codes.DuplicateArg,
-				`Argument "${name.text}" is already given`,
-				tokenSpan(name),
-				file,
-			);
-			return undefined;
-		}
-		provided[index] = arg;
-	}
+	if (!provided) return undefined;
 
 	// Every param must end up with an argument or a default; `.out` args
 	// must be plain identifiers whichever way they arrived.
@@ -1940,6 +1904,24 @@ function validateBody(
 	report: Reporter,
 	file: string,
 ): void {
+	// Defaults are trailing within each group (positional, keyword-only):
+	// a parameter without one may not follow one with one.
+	const bad = defaultOrderViolation(
+		macro.params.map((p) => ({
+			name: p.nameToken.text,
+			hasDefault: p.defaultOperand !== undefined,
+			keywordOnly: p.keywordOnly === true,
+		})),
+	);
+	if (bad >= 0) {
+		const param = macro.params[bad]!;
+		report(
+			Codes.DefaultParamOrder,
+			`Parameter "${param.nameToken.text}" without a default follows one with a default`,
+			tokenSpan(param.nameToken),
+			file,
+		);
+	}
 	const bound = localNames(macro.body);
 	for (const param of macro.params) bound.add(param.nameToken.text);
 

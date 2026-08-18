@@ -671,10 +671,25 @@ class Parser {
 				this.#consume();
 				const nameToken = this.#expect("identifier");
 				const params: MacroParam[] = [];
+				let keywordOnly = false;
 				while (
 					this.#token.type === "identifier" ||
-					this.#token.type === "out"
+					this.#token.type === "out" ||
+					this.#token.type === "..."
 				) {
+					// `...` - everything after is keyword-only.
+					if (this.#token.type === "...") {
+						if (keywordOnly) {
+							throw new ParseError(this.#token, [
+								"a parameter (one `...` per list)",
+							]);
+						}
+						keywordOnly = true;
+						this.#consume();
+						if ((this.#token.type as TokenType) !== ",") break;
+						this.#consume();
+						continue;
+					}
 					let outToken: Token<"out"> | null = null;
 					if (this.#token.type === "out") {
 						outToken = this.#token;
@@ -696,6 +711,7 @@ class Parser {
 						outToken,
 						nameToken: nameTokenParam,
 						defaultOperand,
+						...(keywordOnly && { keywordOnly: true as const }),
 					});
 					// Commas are required between params (a trailing one before
 					// the newline is tolerated, like everywhere else).
@@ -1485,8 +1501,20 @@ class Parser {
 				const openingBracketToken = this.#token;
 				this.#consume();
 				const args: Expression[] = [];
+				const argNames: (Token<"identifier"> | undefined)[] = [];
+				let sawName = false;
 				if ((this.#token.type as TokenType) !== ")") {
 					for (;;) {
+						// `name: value` - a keyword argument.
+						const first = this.#token as Token;
+						if (first.type === "identifier" && this.#lookahead.type === ":") {
+							argNames.push(first);
+							sawName = true;
+							this.#consume();
+							this.#consume();
+						} else {
+							argNames.push(undefined);
+						}
 						args.push(this.#expression(1));
 						if ((this.#token.type as TokenType) === ",") {
 							this.#consume();
@@ -1501,6 +1529,7 @@ class Parser {
 					callee: head,
 					openingBracketToken,
 					args,
+					argNames: sawName ? argNames : undefined,
 					closingBracketToken,
 				};
 			} else if (this.#token.type === "[") {
@@ -1627,7 +1656,16 @@ class Parser {
 	} | null {
 		this.#consume(); // the "("
 		const params: FunctionParam[] = [];
-		while (this.#token.type === "identifier") {
+		let keywordOnly = false;
+		while (this.#token.type === "identifier" || this.#token.type === "...") {
+			if (this.#token.type === "...") {
+				if (keywordOnly) return null;
+				keywordOnly = true;
+				this.#consume();
+				if ((this.#token.type as TokenType) !== ",") break;
+				this.#consume();
+				continue;
+			}
 			const nameToken = this.#token;
 			this.#consume();
 			// `name = expr` - a default argument.
@@ -1641,7 +1679,11 @@ class Parser {
 					throw error;
 				}
 			}
-			params.push({ nameToken, defaultExpression });
+			params.push({
+				nameToken,
+				defaultExpression,
+				...(keywordOnly && { keywordOnly: true as const }),
+			});
 			// Commas are required between params, matching macro params.
 			if ((this.#token.type as TokenType) !== ",") break;
 			this.#consume();
@@ -2428,6 +2470,8 @@ export interface SetDirective {
 export interface FunctionParam {
 	nameToken: Token<"identifier">;
 	defaultExpression?: Expression;
+	/** After the `...` marker: keyword-only. */
+	keywordOnly?: true;
 }
 
 /**
@@ -2788,6 +2832,8 @@ export interface MacroParam {
 	/** `name = operand` - the default argument, definition-side (its free
 	 * names resolve in the defining module). Trailing params only. */
 	defaultOperand?: Operand;
+	/** After the `...` marker: keyword-only. */
+	keywordOnly?: true;
 }
 
 export interface Macro {
@@ -2906,6 +2952,9 @@ export interface CallExpression {
 	callee: Expression;
 	openingBracketToken: Token<"(">;
 	args: Expression[];
+	/** Per argument, its keyword (`name: value`) or undefined; absent when
+	 * every argument is positional. */
+	argNames?: (Token<"identifier"> | undefined)[];
 	closingBracketToken: Token<")">;
 }
 

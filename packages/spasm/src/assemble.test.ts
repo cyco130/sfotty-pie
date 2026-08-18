@@ -1560,7 +1560,7 @@ describe("expression macros (function-valued symbols)", () => {
 
 	test("arity and non-function calls are errors", () => {
 		expect(asm("DOUBLE(v) = 2 * v\n.byte DOUBLE(1, 2)\n").messages).toContain(
-			'"DOUBLE" expects 1 argument(s), got 2',
+			'"DOUBLE" takes 1 positional argument(s)',
 		);
 		expect(asm("K = 5\n.byte K(2)\n").messages).toContain(
 			'"K" is not a function',
@@ -3171,9 +3171,9 @@ describe("default arguments", () => {
 		expect(loc(result.symbols.get("RES"))).toBe(101n);
 	});
 
-	test("function arity reports a range", () => {
+	test("a missing required function argument is reported by name", () => {
 		expect(asm("F(p, q = 1) = p\nRES = F()\n\tnop\n").messages).toContain(
-			'"F" expects 1-2 argument(s), got 0',
+			'"F" is missing the argument "p"',
 		);
 	});
 
@@ -3995,6 +3995,60 @@ describe("concatenation", () => {
 
 	test("numeric + is untouched", () => {
 		expect(asm(".byte 2 + 3\n").bytes).toEqual([5]);
+	});
+});
+
+describe("keyword arguments and keyword-only parameters", () => {
+	test("functions take keywords by name; positional after keyword is an error", () => {
+		const r = asm(
+			"F(p, q = 10, r = 100) = p + q * 2 + r * 3\n" +
+				".byte F(1, r: 0), F(q: 0, p: 2, r: 1), F(1, 2, 3)\n",
+		);
+		expect(r.messages).toEqual([]);
+		expect(r.bytes).toEqual([1 + 20, 2 + 3, 1 + 4 + 9]);
+		expect(asm("F(p, q = 1) = p\n.byte F(q: 1, 2)\n").messages).toEqual([
+			"A positional argument cannot follow a keyword argument",
+		]);
+		expect(asm("F(p) = p\n.byte F(1, p: 2)\n").messages).toEqual([
+			'Argument "p" is already given',
+		]);
+		expect(asm("F(p) = p\n.byte F(z: 2)\n").messages).toEqual([
+			'"F" has no parameter "z"',
+		]);
+	});
+
+	test("`...` makes the parameters after it keyword-only, for functions and macros", () => {
+		const r = asm(
+			"F(list, start = 0, ..., end = 3) = list[start] + list[end]\n" +
+				"T = { 1, 2, 3, 4 }\n.byte F(T), F(T, 1), F(T, end: 1), F(T, 1, end: 2)\n" +
+				".macro m base, ..., step = 1\n\t.byte base + step\n.endmacro\n" +
+				"m 5\nm 5, step: 3\n",
+		);
+		expect(r.messages).toEqual([]);
+		expect(r.bytes).toEqual([1 + 4, 2 + 4, 1 + 2, 2 + 3, 6, 8]);
+		expect(
+			asm("F(list, ..., end = 3) = end\n.byte F(1, 2)\n").messages,
+		).toEqual([
+			'"F" takes 1 positional argument(s) - the rest are keyword-only (end)',
+		]);
+		expect(
+			asm(
+				".macro m base, ..., step = 1\n\t.byte base + step\n.endmacro\nm 5, 3\n",
+			).messages,
+		).toEqual([
+			'Macro "m" takes 1 positional argument(s) - the rest are keyword-only (step)',
+		]);
+	});
+
+	test("defaults must be trailing within each group; macros too", () => {
+		expect(
+			asm(".macro m p = 1, q\n\t.byte p\n.endmacro\nm q: 1\n").messages,
+		).toContain('Parameter "q" without a default follows one with a default');
+		// A required keyword-only after defaulted positionals is fine.
+		expect(asm("F(p = 1, ..., q) = p + q\n.byte F(q: 2)\n").bytes).toEqual([3]);
+		expect(
+			asm("F(p, ..., q = 1, r) = p\n.byte F(1, r: 2)\n").messages,
+		).toContain('Parameter "r" without a default follows one with a default');
 	});
 });
 
@@ -6324,7 +6378,7 @@ describe("never-expanded macro bodies: static checks", () => {
 		).toEqual(['Macro "two" is missing the argument "a_"']);
 		expect(
 			asm(src + ".macro m\n\ttwo 1, 2, 3\n.endmacro\n.ignore m\n").messages,
-		).toEqual(['Macro "two" takes 2 argument(s)']);
+		).toEqual(['Macro "two" takes 2 positional argument(s)']);
 		expect(
 			asm(src + ".macro m\n\ttwo 1, c_: 2\n.endmacro\n.ignore m\n").messages,
 		).toEqual(['Macro "two" has no parameter "c_"']);

@@ -1,4 +1,5 @@
 import { Codes } from "./codes.ts";
+import { bindArguments, type Actual } from "./signature.ts";
 import type { Token } from "./lexer.ts";
 import {
 	getExpressionLocation,
@@ -474,18 +475,25 @@ export function evaluate(expr: Expression, env: EvalEnv): Value | undefined {
 				);
 				return undefined;
 			}
-			// Eager arguments, evaluated in the caller's scope.
+			// Eager arguments, evaluated in the caller's scope; keywords bind
+			// by name (the shared binder).
 			return applyFunction(
 				fn,
-				expr.args.map((arg) => evaluate(arg, env)),
+				expr.args.map((arg, i) => ({
+					value: {
+						value: evaluate(arg, env),
+						site: {
+							span: getExpressionLocation(arg),
+							file: getExpressionOrigin(arg) ?? env.moduleId,
+						},
+					},
+					name: expr.argNames?.[i] ?? undefined,
+					span: getExpressionLocation(arg),
+				})),
 				env,
 				getExpressionLocation(expr),
 				calleeName(expr.callee),
 				getExpressionOrigin(expr) ?? env.moduleId,
-				expr.args.map((arg) => ({
-					span: getExpressionLocation(arg),
-					file: getExpressionOrigin(arg) ?? env.moduleId,
-				})),
 			);
 		}
 		case "list-literal": {
@@ -622,31 +630,51 @@ export function evaluate(expr: Expression, env: EvalEnv): Value | undefined {
  * hygiene), and a default may reference earlier params (bindings fill left
  * to right). `display` names the callee in diagnostics.
  */
-function applyFunction(
+/** An actual argument's payload for `applyFunction`: the value (possibly
+ * unresolved) and where it was written. */
+interface ArgumentPayload {
+	value: Value | undefined;
+	site?: { span: readonly [number, number]; file?: string };
+}
+
+/** Apply with positional values only (the list builtins' callbacks). */
+function applyPositional(
 	fn: FunctionValue,
 	args: readonly (Value | undefined)[],
 	env: EvalEnv,
 	span: readonly [number, number],
 	display: string,
-	applicationFile?: string,
-	argumentSites: readonly {
-		span: readonly [number, number];
-		file?: string;
-	}[] = [],
 ): Value | undefined {
-	const required = fn.defaults.filter((d) => d === undefined).length;
-	if (args.length < required || args.length > fn.params.length) {
-		const expected =
-			required === fn.params.length
-				? `${fn.params.length}`
-				: `${required}-${fn.params.length}`;
-		env.report(
-			Codes.FunctionArity,
-			`${display} expects ${expected} argument(s), got ${args.length}`,
-			span,
-		);
-		return undefined;
-	}
+	return applyFunction(
+		fn,
+		args.map((value) => ({ value: { value }, span })),
+		env,
+		span,
+		display,
+	);
+}
+
+function applyFunction(
+	fn: FunctionValue,
+	actuals: readonly Actual<ArgumentPayload>[],
+	env: EvalEnv,
+	span: readonly [number, number],
+	display: string,
+	applicationFile?: string,
+): Value | undefined {
+	const provided = bindArguments(
+		fn.params.map((name, i) => ({
+			name,
+			hasDefault: fn.defaults[i] !== undefined,
+			keywordOnly: fn.keywordOnly[i] === true,
+		})),
+		actuals,
+		display,
+		span,
+		(code, message, reportSpan) =>
+			env.report(code, message, reportSpan, applicationFile),
+	);
+	if (!provided) return undefined;
 	const depth = (env.depth ?? 0) + 1;
 	if (depth > MAX_APPLICATION_DEPTH) {
 		env.report(
@@ -664,7 +692,7 @@ function applyFunction(
 		{ span: readonly [number, number]; file?: string }
 	>();
 	fn.params.forEach((param, i) => {
-		const site = argumentSites[i];
+		const site = provided[i]?.site;
 		if (site) sites.set(param, site);
 	});
 	const inner: EvalEnv = {
@@ -707,9 +735,10 @@ function applyFunction(
 		target: env.target,
 	};
 	fn.params.forEach((param, i) => {
+		const given = provided[i];
 		bindings.set(
 			param,
-			i < args.length ? args[i] : evaluate(fn.defaults[i]!, inner),
+			given !== undefined ? given.value : evaluate(fn.defaults[i]!, inner),
 		);
 	});
 	return evaluate(fn.body, inner);
@@ -1104,7 +1133,7 @@ function evaluateBuiltin(
 				entries: entries.map((element) =>
 					element === undefined
 						? undefined
-						: applyFunction(fnValue, [element], env, span, display),
+						: applyPositional(fnValue, [element], env, span, display),
 				),
 			};
 		}
@@ -1113,7 +1142,7 @@ function evaluateBuiltin(
 			const kept: (Value | undefined)[] = [];
 			for (const element of entries) {
 				if (element === undefined) return undefined;
-				const verdict = applyFunction(fnValue, [element], env, span, display);
+				const verdict = applyPositional(fnValue, [element], env, span, display);
 				if (verdict === undefined) return undefined;
 				const numeric = asNumber(verdict, expr.args[1]!, env);
 				if (numeric === undefined) return undefined;
@@ -1144,7 +1173,7 @@ function evaluateBuiltin(
 		for (let i = first; i < entries.length; i++) {
 			const element = entries[i];
 			if (element === undefined) return undefined;
-			accumulator = applyFunction(
+			accumulator = applyPositional(
 				fnValue,
 				[accumulator, element],
 				env,

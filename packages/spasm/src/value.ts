@@ -12,6 +12,8 @@ export interface FunctionValue {
 	/** Per-param default expressions (trailing only); `undefined` = required.
 	 * Evaluated in the defining module's scope, like the body. */
 	defaults: readonly (Expression | undefined)[];
+	/** Per-param: keyword-only (after the `...` marker). */
+	keywordOnly: readonly boolean[];
 	body: Expression;
 	/** The module the body's free names resolve in (lexical hygiene). */
 	moduleId: string;

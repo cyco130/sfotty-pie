@@ -1,4 +1,5 @@
 import { Codes } from "./codes.ts";
+import { bindArguments } from "./signature.ts";
 import { evaluate, type EvalEnv } from "./evaluate.ts";
 import type { Value } from "./value.ts";
 import {
@@ -509,16 +510,25 @@ function foldApplication(
 		);
 		return 0;
 	}
-	const required = fn.defaults.filter((d) => d === undefined).length;
-	if (expr.args.length < required || expr.args.length > fn.params.length) {
-		env.report(
-			Codes.FunctionArity,
-			`Expected ${required === fn.params.length ? required : `${required}-${fn.params.length}`} argument(s), got ${expr.args.length}`,
-			getExpressionLocation(expr),
-			getExpressionOrigin(expr),
-		);
-		return 0;
-	}
+	// Bind like a plain application (the shared binder: positionals, then
+	// keywords by name), but to argument *expressions*.
+	const provided = bindArguments(
+		fn.params.map((name, i) => ({
+			name,
+			hasDefault: fn.defaults[i] !== undefined,
+			keywordOnly: fn.keywordOnly[i] === true,
+		})),
+		expr.args.map((arg, i) => ({
+			value: arg,
+			name: expr.argNames?.[i] ?? undefined,
+			span: getExpressionLocation(arg),
+		})),
+		"The expression macro",
+		getExpressionLocation(expr),
+		(code, message, span) =>
+			env.report(code, message, span, getExpressionOrigin(expr)),
+	);
+	if (!provided) return 0;
 	// The body's context: params bound to argument expressions (in the
 	// caller's context) or defaults (in the body's own), and a static env
 	// that resolves params to their values and everything else in the
@@ -526,7 +536,7 @@ function foldApplication(
 	const bodyCtx: FoldContext = { env, depth };
 	const params = new Map<string, { expr: Expression; ctx: FoldContext }>();
 	fn.params.forEach((param, i) => {
-		const arg = expr.args[i];
+		const arg = provided[i];
 		if (arg) params.set(param, { expr: arg, ctx });
 		else if (fn.defaults[i]) {
 			params.set(param, { expr: fn.defaults[i]!, ctx: bodyCtx });

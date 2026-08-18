@@ -59,6 +59,7 @@ import {
 	getExpressionAnchorToken,
 } from "./parser.ts";
 import type { SubstitutionSite, Token } from "./lexer.ts";
+import { defaultOrderViolation } from "./signature.ts";
 import {
 	exportSites,
 	exportedMacroParams,
@@ -3158,24 +3159,29 @@ function defineAssignmentInner(
 				type: "function",
 				params: assignment.params.map((p) => p.nameToken.text),
 				defaults: assignment.params.map((p) => p.defaultExpression),
+				keywordOnly: assignment.params.map((p) => p.keywordOnly === true),
 				body: assignment.expression,
 				moduleId,
 			};
 			functionValues.set(assignment, fn);
 		}
-		// A defaulted param can only be followed by defaulted params -
-		// positional call sites would be ambiguous otherwise.
-		let sawDefault = false;
-		for (const param of assignment.params) {
-			if (param.defaultExpression) sawDefault = true;
-			else if (sawDefault) {
-				report(
-					Codes.DefaultParamOrder,
-					`Parameter "${param.nameToken.text}" without a default follows one with a default`,
-					[param.nameToken.start, param.nameToken.end],
-					definitionModule,
-				);
-			}
+		// A defaulted param can only be followed by defaulted params (within
+		// its group) - positional call sites would be ambiguous otherwise.
+		const badDefault = defaultOrderViolation(
+			assignment.params.map((p) => ({
+				name: p.nameToken.text,
+				hasDefault: p.defaultExpression !== undefined,
+				keywordOnly: p.keywordOnly === true,
+			})),
+		);
+		if (badDefault >= 0) {
+			const param = assignment.params[badDefault]!;
+			report(
+				Codes.DefaultParamOrder,
+				`Parameter "${param.nameToken.text}" without a default follows one with a default`,
+				[param.nameToken.start, param.nameToken.end],
+				definitionModule,
+			);
 		}
 		checkAttributes(assignment, report, definitionModule); // none allowed
 		// Params become table symbols under the function's name (like dict

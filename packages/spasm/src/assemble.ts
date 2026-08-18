@@ -1487,6 +1487,15 @@ function collect(
 			}
 			return mapped;
 		};
+		// The same translation for names in expressions (`.segment("X")`,
+		// `.has_segment("X")`) - silent: a name the maps don't know passes
+		// through (`.has_segment` then answers for the plain name, which a
+		// mapped instance normally doesn't have).
+		const mapSegmentName = (name: string): string => {
+			if (name === "OUTPUT") return name;
+			const lexical = segmentMap?.entries.get(name) ?? name;
+			return instanceMap?.get(lexical) ?? lexical;
+		};
 		// Whether the module's root has content (bytes, labels, placements):
 		// importing such a module *is* using it, for the unused-import lint.
 		let rootContent = false;
@@ -1577,9 +1586,9 @@ function collect(
 		const hooks: StackHooks = {
 			currentSegment: () => logicalName,
 			currentAttributes: () => attributesOf(current()),
-			// `.segment("X")` names a segment as written here: through the map.
-			segmentInfo: (name) =>
-				segmentInfo(segmentMap ? (segmentMap.entries.get(name) ?? name) : name),
+			// `.segment("X")` names a segment as written here: through the
+			// maps (lexical, then the instance's).
+			segmentInfo: (name) => segmentInfo(mapSegmentName(name)),
 			variables,
 			defineVariable: (key, value) => variables.set(key, value),
 			defining,

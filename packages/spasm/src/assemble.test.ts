@@ -6125,6 +6125,24 @@ describe("module instancing: .import ..., segment_map:", () => {
 		]);
 	});
 
+	test(".segment(name) and .has_segment in a mapped instance see the map", async () => {
+		// A library macro expanded inside a mapped instance names segments as
+		// the instance does - through the instance map, not the plain names.
+		const host = memHost({
+			main:
+				'lib = .import "lib", segment_map: { DATA: "IDATA", CODE: "ICODE" }\n' +
+				'.emit "ICODE"\n.emit "IDATA"\n',
+			lib:
+				'.code\n.byte .has_segment("DATA"), .has_segment("IDATA"), <.segment("DATA")::run\n' +
+				".data\n.byte 7\n",
+		});
+		const r = await assemble("main", host);
+		expect(errors(r)).toEqual([]);
+		// "DATA" maps to IDATA (placed at 3); a name outside the map passes
+		// through, so the global "IDATA" is visible by that name too.
+		expect([...r.output]).toEqual([1, 1, 3, 7]);
+	});
+
 	test("diagnostics and definitions name the file path, not the instance", async () => {
 		const host = memHost({
 			main: 'probe = .import "lib", segment_map: { CODE: "PROBE_CODE" }\n\tjsr probe::routine\n.emit "PROBE_CODE"\n',

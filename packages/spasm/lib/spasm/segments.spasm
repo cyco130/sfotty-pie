@@ -35,7 +35,10 @@
 ;	init_warm_segments unroll: 1
 ;	rts
 ; ```
-; `prefix:` selects a prefixed segment set (`"INIT_"`), like `output_xex`'s.
+; Under a segment map (a multi-stage xex's `segment_map: xex_segment_map("INIT_")`)
+; the names resolve through the map like everything else in the instance, so
+; nothing extra is needed there; `prefix:` is for the odd case of initializing
+; a *different* prefixed set from outside its instance.
 
 .library
 

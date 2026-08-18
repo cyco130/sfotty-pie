@@ -121,6 +121,30 @@ describe(".dbgtrace", () => {
 		]);
 	});
 
+	test(".dump_text until: - a terminator; size .null only with it; not an address", () => {
+		const { messages, debug } = asm(
+			"zs := $0400, size: 6\n.org $0600\n.dbgtrace .dump_text(zs, until: 0), .dump_text($500, .null, until: $9B), .dump_text(zs, 2, until: 0)\nrts\n",
+		);
+		expect(messages).toEqual([]);
+		expect(debug.records[0]!.items).toEqual([
+			["dump_text", 0x0400, 6, 0],
+			["dump_text", 0x0500, -1, 0x9b],
+			["dump_text", 0x0400, 2, 0],
+		]);
+		expect(
+			asm(".org $0600\n.dbgtrace .dump_text($700, .null)\nrts\n").messages,
+		).toEqual([
+			"`.dump_text` needs a size - `.null` (unbounded) is only allowed with `until:`",
+		]);
+		expect(
+			asm(
+				"lbl := $700\n.org $0600\n.dbgtrace .dump_text($700, until: lbl)\nrts\n",
+			).messages,
+		).toEqual([
+			"`.dump_text` `until:` is the terminator byte value (0..255), not an address",
+		]);
+	});
+
 	test(".dump inside an expression is rejected", () => {
 		const { messages } = asm(".org $0600\n.dbgtrace .dump($400, 1) + 1\nrts\n");
 		expect(messages).toEqual([

@@ -536,19 +536,31 @@ function formatItems(
 			Array.isArray(item) &&
 			(item[0] === "dump" || item[0] === "dump_text")
 		) {
-			const [kind, addressExpr, sizeExpr] = item;
+			const [kind, addressExpr, sizeExpr, untilExpr] = item;
 			const address =
 				typeof addressExpr === "string" || addressExpr === undefined
 					? 0
 					: Number(evaluateDebugExpr(addressExpr, target) & 0xffffn);
+			// `size` -1 = unbounded (a `.dump_text` with a terminator).
 			const size =
 				typeof sizeExpr === "string" || sizeExpr === undefined
 					? 0
 					: Number(evaluateDebugExpr(sizeExpr, target));
 			if (kind === "dump_text") {
-				// Inline, quoted: the bytes as text.
+				// Inline, quoted: the bytes as text - up to `size`, stopping
+				// before the terminator byte when one is given (never more
+				// than 4096 bytes, so a missing terminator can't run away).
+				const until =
+					typeof untilExpr === "string" || untilExpr === undefined
+						? undefined
+						: Number(evaluateDebugExpr(untilExpr, target) & 0xffn);
+				const limit = size < 0 ? 4096 : Math.min(size, 4096);
 				const bytes: number[] = [];
-				for (let i = 0; i < size; i++) bytes.push(peek(target, address + i));
+				for (let i = 0; i < limit; i++) {
+					const byte = peek(target, address + i);
+					if (byte === until) break;
+					bytes.push(byte);
+				}
 				current += `"${formatText(bytes, target.glyphs)}"`;
 				continue;
 			}

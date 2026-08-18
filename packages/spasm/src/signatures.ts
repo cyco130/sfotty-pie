@@ -809,9 +809,20 @@ const SPECS: SignatureSpec[] = [
 		kind: "builtin",
 		params: [
 			p("address", "address"),
-			opt("size", "integer", ".sizeof(address)"),
+			opt(
+				"size",
+				"integer",
+				".sizeof(address)",
+				"the byte count; `.null` = unbounded (with `until:`; the runtime caps at 4096)",
+			),
+			kw(
+				"until",
+				"integer",
+				".null",
+				"a terminator byte value (0..255): the text stops before it",
+			),
 		],
-		doc: "A `.dbgtrace` item: memory as quoted text at run time.",
+		doc: "A `.dbgtrace` item: memory as quoted text at run time, up to `size` bytes and/or a terminator.",
 		returns: "item",
 	},
 ];

@@ -157,6 +157,31 @@ describe("debug-info runtime", () => {
 		).toBe("-!");
 	});
 
+	test("dump_text stops before a terminator; unbounded size is capped", () => {
+		const m = new FlatMachine();
+		m.ram.set([0x48, 0x69, 0x00, 0x21], 0x300);
+		const info: DebugInfo = {
+			version: 1,
+			files: ["t.spasm"],
+			channels: [],
+			records: [
+				{
+					address: 0x400,
+					kind: "trace",
+					items: [["dump_text", 0x300, -1, 0], "|", ["dump_text", 0x300, 1, 0]],
+					file: 0,
+					line: 1,
+					text: "",
+				},
+			],
+		};
+		const log: string[] = [];
+		const c = attachDebugInfo(m, info, (message) => log.push(message));
+		c.traces("*");
+		m.fire(0x400);
+		expect(log).toEqual(['dbg t.spasm:1: "Hi"|"H"']);
+	});
+
 	test("parseDebugInfo rejects bad shapes", () => {
 		expect(() => parseDebugInfo("nope")).toThrow(/Not JSON/);
 		expect(() => parseDebugInfo('{"version":2}')).toThrow(/version/);

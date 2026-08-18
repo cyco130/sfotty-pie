@@ -1,5 +1,6 @@
 import { Codes } from "./codes.ts";
 import { bindArguments } from "./signature.ts";
+import { SIGNATURES } from "./signatures.ts";
 import { evaluate, type EvalEnv } from "./evaluate.ts";
 import type { Value } from "./value.ts";
 import {
@@ -257,20 +258,71 @@ function foldDebugItem(
 		(inner.nameToken.type === "dump" || inner.nameToken.type === "dump_text")
 	) {
 		const kind = inner.nameToken.type;
-		if (inner.args.length < 1 || inner.args.length > 2) {
-			env.report(
-				Codes.BuiltinArity,
-				`\`.${kind}\` takes an address and an optional size`,
-				getExpressionLocation(inner),
-				inner.nameToken.origin,
-			);
-			return undefined;
+		// Arguments by the registry signature: `address`, `size`, and for
+		// `.dump_text` the keyword-only `until:` (a terminator byte). Bound
+		// here rather than by the generic keyword normalization, which
+		// doesn't run for whole-item forms.
+		const spec = SIGNATURES.get(kind)!;
+		const bound = bindArguments(
+			spec.params.map((p) => ({
+				name: p.name,
+				hasDefault: p.default !== undefined,
+				keywordOnly: p.keywordOnly === true,
+			})),
+			inner.args.map((arg, i) => ({
+				value: arg,
+				name: inner.argNames[i] ?? undefined,
+				span: getExpressionLocation(arg),
+			})),
+			`\`.${kind}\``,
+			getExpressionLocation(inner),
+			(code, message, span) =>
+				env.report(code, message, span, inner.nameToken.origin),
+		);
+		if (!bound) return undefined;
+		const addressExpr = bound[0]!;
+		const sizeExpr = bound[1];
+		const untilExpr = kind === "dump_text" ? bound[2] : undefined;
+		// `until:` - a byte value the text stops before; with it, `size:
+		// .null` means unbounded (the runtime caps it).
+		let until: DebugExpr | undefined;
+		if (untilExpr !== undefined) {
+			const value = evaluate(untilExpr, env);
+			if (value === undefined) return undefined;
+			if (typeof value !== "bigint" || value < 0n || value > 255n) {
+				env.report(
+					Codes.DumpSize,
+					"`.dump_text` `until:` is the terminator byte value (0..255), not an address",
+					getExpressionLocation(untilExpr),
+					getExpressionOrigin(untilExpr),
+				);
+				return undefined;
+			}
+			until = constant(value);
 		}
-		const addressExpr = inner.args[0]!;
-		const sizeExpr = inner.args[1];
 		let size: DebugExpr;
 		if (sizeExpr !== undefined) {
-			size = foldDebugExpr(sizeExpr, ctx);
+			const sizeValue = containsRuntime(sizeExpr, ctx)
+				? undefined
+				: evaluate(sizeExpr, env);
+			if (
+				sizeValue !== undefined &&
+				typeof sizeValue === "object" &&
+				sizeValue.type === "null"
+			) {
+				if (until === undefined) {
+					env.report(
+						Codes.DumpSize,
+						`\`.${kind}\` needs a size - \`.null\` (unbounded) is only allowed with \`until:\``,
+						getExpressionLocation(sizeExpr),
+						getExpressionOrigin(sizeExpr),
+					);
+					return undefined;
+				}
+				size = -1;
+			} else {
+				size = foldDebugExpr(sizeExpr, ctx);
+			}
 		} else {
 			// No size: the address's own, when it is static and has one.
 			const value = containsRuntime(addressExpr, ctx)
@@ -296,7 +348,9 @@ function foldDebugItem(
 			}
 			size = constant(address.size);
 		}
-		return [kind, foldDebugExpr(addressExpr, ctx), size];
+		const item: DebugOp = [kind, foldDebugExpr(addressExpr, ctx), size];
+		if (until !== undefined) item.push(until);
+		return item;
 	}
 
 	if (!containsRuntime(expr, ctx)) {

@@ -59,7 +59,7 @@ import {
 	getExpressionAnchorToken,
 } from "./parser.ts";
 import type { SubstitutionSite, Token } from "./lexer.ts";
-import { defaultOrderViolation } from "./signature.ts";
+import { bindArguments, defaultOrderViolation } from "./signature.ts";
 import {
 	exportSites,
 	exportedMacroParams,
@@ -3392,43 +3392,26 @@ function contentKeywordOrigin(content: StatementContent): string | undefined {
 
 /** Validate an attribute tail's keys against an allowed set: unknown keys
  * and repeats are reported (each once). */
+/** An attribute tail (`:=`'s, `.define_segment`'s) checked by the shared
+ * binder against the registry's keyword-only parameters: unknown and
+ * duplicate keys report the way every other call does. */
 function checkAttributeKeys(
 	attributes: readonly Attribute[],
 	allowed: readonly string[],
 	report: Reporter,
 	file: string,
 ): void {
-	const declaredAt = new Map<string, readonly [number, number]>();
-	for (const attribute of attributes) {
-		const key = attribute.key.text;
-		const keySpan: readonly [number, number] = [
-			attribute.key.start,
-			attribute.key.end,
-		];
-		if (!allowed.includes(key)) {
-			report(
-				Codes.UnknownAttributeKey,
-				`Unknown attribute "${key}" - ${allowed
-					.map((k, i) => (i === allowed.length - 1 ? "or " : "") + `"${k}"`)
-					.join(", ")}`,
-				keySpan,
-				file,
-			);
-			continue;
-		}
-		const first = declaredAt.get(key);
-		if (first) {
-			report(
-				Codes.SizeAlreadySet,
-				`Attribute "${key}" is already set`,
-				keySpan,
-				file,
-				{ notes: [noteAt("First set here", first, file)] },
-			);
-			continue;
-		}
-		declaredAt.set(key, keySpan);
-	}
+	bindArguments(
+		allowed.map((name) => ({ name, hasDefault: true, keywordOnly: true })),
+		attributes.map((attribute) => ({
+			value: attribute.value,
+			name: attribute.key,
+			span: [attribute.key.start, attribute.key.end] as const,
+		})),
+		"The attribute tail",
+		[0, 0],
+		(code, message, span) => report(code, message, span, file),
+	);
 }
 
 // `N = { A: N }` would nest one level deeper every pass, so a dictionary may

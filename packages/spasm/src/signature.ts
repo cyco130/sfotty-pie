@@ -109,7 +109,9 @@ export function bindArguments<T>(
 		if (at === undefined) {
 			report(
 				Codes.UnknownKeywordArg,
-				`${what} has no parameter "${actual.name.text}"`,
+				`${what} has no parameter "${actual.name.text}" - ${formals
+					.map((f) => `"${f.name}"`)
+					.join(", ")}`,
 				[actual.name.start, actual.name.end],
 			);
 			return undefined;

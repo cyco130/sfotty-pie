@@ -1315,13 +1315,13 @@ describe("placement attributes", () => {
 
 	test("unknown keys are rejected, so adding keys later stays additive", () => {
 		expect(asm("B := 1, foo: 2\n").messages[0]).toContain(
-			'Unknown attribute "foo" - "size", "addrsize", "addrspace", "readable", or "writable"',
+			'The attribute tail has no parameter "foo" - "size", "addrsize", "addrspace", "readable", "writable"',
 		);
 	});
 
 	test("a key may be given only once", () => {
 		expect(asm("B := 1, size: 2, size: 3\n").messages).toContain(
-			'Attribute "size" is already set',
+			'Argument "size" is already given',
 		);
 	});
 
@@ -1471,7 +1471,7 @@ describe("address spaces", () => {
 		expect(
 			asm('.define_segment "B", size: 1\n.discard "B"\n').messages,
 		).toEqual([
-			'Unknown attribute "size" - "addrspace", "readable", "writable", or "addrsize"',
+			'The attribute tail has no parameter "size" - "addrspace", "readable", "writable", "addrsize"',
 		]);
 		expect(
 			asm('.define_segment "B", addrspace: "x"\n.discard "B"\n').messages,
@@ -1479,7 +1479,7 @@ describe("address spaces", () => {
 		expect(
 			asm('.define_segment "B", addrspace: 1, addrspace: 1\n.discard "B"\n')
 				.messages,
-		).toEqual(['Attribute "addrspace" is already set']);
+		).toEqual(['Argument "addrspace" is already given']);
 	});
 
 	test("readable/writable inherit from the segment, `*` too", () => {
@@ -3295,7 +3295,7 @@ describe("keyword arguments", () => {
 			return errors(r);
 		};
 		expect(await bad("\temit 1, nope: 2")).toContain(
-			'Macro "emit" has no parameter "nope"',
+			'Macro "emit" has no parameter "nope" - "v1", "aux1", "aux2", "aux3"',
 		);
 		expect(await bad("\temit 1, v1: 2")).toContain(
 			'Argument "v1" is already given',
@@ -3963,7 +3963,7 @@ describe(".slice", () => {
 		expect(r.messages).toEqual([]);
 		expect(String.fromCharCode(...r.bytes)).toBe("005|12c|\x02|111");
 		expect(asm(".byte .length(v: 1)\n").messages).toEqual([
-			'`.length` has no parameter "v"',
+			'`.length` has no parameter "v" - "value", "encoding"',
 		]);
 		expect(asm(".byte .str(1, min_length: 2, 3)\n").messages).toEqual([
 			"A positional argument cannot follow a keyword argument",
@@ -4052,7 +4052,7 @@ describe("keyword arguments and keyword-only parameters", () => {
 			'Argument "p" is already given',
 		]);
 		expect(asm("F(p) = p\n.byte F(z: 2)\n").messages).toEqual([
-			'"F" has no parameter "z"',
+			'"F" has no parameter "z" - "p"',
 		]);
 	});
 
@@ -6470,7 +6470,7 @@ describe("never-expanded macro bodies: static checks", () => {
 		).toEqual(['Macro "two" takes 2 positional argument(s)']);
 		expect(
 			asm(src + ".macro m\n\ttwo 1, c_: 2\n.endmacro\n.ignore m\n").messages,
-		).toEqual(['Macro "two" has no parameter "c_"']);
+		).toEqual(['Macro "two" has no parameter "c_" - "a_", "b_"']);
 		expect(
 			asm(src + ".macro m\n\ttwo 1, b_: 2\n.endmacro\n.ignore m\n").messages,
 		).toEqual([]);

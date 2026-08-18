@@ -307,7 +307,7 @@ describe("addresses", () => {
 
 	test("attribute keyword validation", () => {
 		expect(evalSrc(".address(1, bank: 0)").reports[0]).toContain(
-			'Unknown `.address` attribute "bank"',
+			'`.address` has no parameter "bank"',
 		);
 		expect(evalSrc(".address(1, addrsize: 4)").reports[0]).toContain(
 			"`addrsize:` is 1 (zeropage), 2 (absolute), 3 (far), or `.null`",
@@ -456,7 +456,7 @@ describe("address spaces", () => {
 			"`addrspace:` takes an integer ID or `.null`, not a string",
 		);
 		expect(evalSrc(".address(1, bank: 0)").reports[0]).toContain(
-			'Unknown `.address` attribute "bank" - "size", "addrsize", "addrspace", "readable", or "writable"',
+			'`.address` has no parameter "bank" - "base", "size", "addrsize", "addrspace", "readable", "writable"',
 		);
 	});
 

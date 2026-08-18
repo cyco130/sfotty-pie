@@ -1254,59 +1254,36 @@ function evaluateBuiltin(
 	// overrides. The attribute keyword table (`ADDRESS_ATTRIBUTES`) is
 	// deliberately open: `meta:` is reserved to join it.
 	if (name === "address") {
+		// The one binding rule: `base` positional, the attributes keyword-only
+		// (the registry's `ADDRESS_ATTRIBUTE_PARAMS`), unknown/duplicate/
+		// positional-after-keyword errors from the shared binder. Nothing is
+		// evaluated until bound (a missing attribute means "not given").
+		const spec = SIGNATURES.get("address")!;
+		const provided = bindArguments(
+			spec.params.map((p) => ({
+				name: p.name,
+				hasDefault: p.default !== undefined,
+				keywordOnly: p.keywordOnly === true,
+			})),
+			expr.args.map((arg, i) => ({
+				value: arg,
+				name: expr.argNames[i] ?? undefined,
+				span: getExpressionLocation(arg),
+			})),
+			"`.address`",
+			span,
+			(code, message, reportSpan) =>
+				env.report(code, message, reportSpan, origin),
+		);
+		if (!provided) return undefined;
 		const named = new Map<AddressAttributeKey, Expression>();
-		const positional: Expression[] = [];
-		let bad = false;
-		for (const [i, argExpr] of expr.args.entries()) {
-			const nameToken = expr.argNames[i];
-			if (nameToken === undefined) {
-				if (named.size > 0) {
-					env.report(
-						Codes.BuiltinKeywords,
-						"A positional argument cannot follow a keyword argument",
-						getExpressionLocation(argExpr),
-						origin,
-					);
-					bad = true;
-					continue;
-				}
-				positional.push(argExpr);
-				continue;
+		spec.params.forEach((param, i) => {
+			const given = provided[i];
+			if (i > 0 && given !== undefined) {
+				named.set(param.name as AddressAttributeKey, given);
 			}
-			const key = nameToken.text;
-			if (!isAddressAttributeKey(key)) {
-				env.report(
-					Codes.BuiltinKeywords,
-					`Unknown \`.address\` attribute "${key}" - ${ADDRESS_ATTRIBUTE_LIST}`,
-					[nameToken.start, nameToken.end],
-					origin,
-				);
-				bad = true;
-				continue;
-			}
-			if (named.has(key)) {
-				env.report(
-					Codes.BuiltinKeywords,
-					`Duplicate argument "${key}"`,
-					[nameToken.start, nameToken.end],
-					origin,
-				);
-				bad = true;
-				continue;
-			}
-			named.set(key, argExpr);
-		}
-		if (positional.length !== 1) {
-			env.report(
-				Codes.BuiltinArity,
-				"`.address` takes a base and attribute keywords",
-				span,
-				origin,
-			);
-			return undefined;
-		}
-		if (bad) return undefined;
-
+		});
+		const positional = [provided[0]!];
 		const attributes = evaluateAddressAttributes(named, env, origin);
 		if (attributes === undefined) return undefined;
 		const base = evaluate(positional[0]!, env);

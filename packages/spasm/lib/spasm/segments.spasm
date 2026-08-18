@@ -10,6 +10,8 @@
 ;   in RAM-loaded programs; that is what makes them restorable.)
 ; - `init_segments`: both at once, for a program that doesn't tell the two
 ;   apart - one copy and one clear per group, smaller than the pair.
+; - `copy_segments`, `zero_segments`: the building blocks, exported for a
+;   program's own segments - a list of names, contiguous runs merged.
 ;
 ; A segment the format doesn't lay out is skipped, one whose bytes are loaded
 ; in place (`::load` = `::run`, xex's DATA) needs no copy, an empty one costs
@@ -51,10 +53,13 @@ needs_zero(name) = .has_segment(name) && \
 	!.is_null(.segment(name)::run) && \
 	.sizeof(.segment(name)::run) > 0
 
-; Copy the segments of `names` that need it, merging each run of segments
-; whose stored bytes and run homes are both contiguous (formats place the
-; standard set that way) into one block copy.
-.macro copy_segments names, unroll, ptr
+; Copy the segments of `names` (a list of segment names) that need it - laid
+; out, with stored bytes somewhere other than their home - merging each run
+; of segments whose stored bytes and run homes are both contiguous (formats
+; place the standard set that way) into one block copy. The building block
+; of the init macros below; on its own, for a program with its own segments:
+; `copy_segments { "MUSIC", "SPRITES" }, unroll: 1`.
+.export .macro copy_segments names, unroll = 0, ptr = .null
 	.var from = .null   ; the open run: where its bytes are ...
 	.var to = .null     ; ... where they go ...
 	.var size = 0       ; ... how many
@@ -79,8 +84,9 @@ needs_zero(name) = .has_segment(name) && \
 	.endif
 .endmacro
 
-; Zero the segments of `names` that have room, merging contiguous runs.
-.macro zero_segments names, unroll, ptr
+; Zero the segments of `names` that are laid out with room, merging
+; contiguous runs into one clear.
+.export .macro zero_segments names, unroll = 0, ptr = .null
 	.var at = .null
 	.var size = 0
 	.for name : names

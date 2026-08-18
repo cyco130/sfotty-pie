@@ -1315,6 +1315,7 @@ class Parser {
 			case "from_entries":
 			case "sum":
 			case "crc32":
+			case "has_segment":
 			case "final":
 			case "slice":
 			case "range":
@@ -2626,6 +2627,7 @@ export const BUILTIN_NAMES = [
 	"from_entries",
 	"sum",
 	"crc32",
+	"has_segment",
 	"final",
 	"slice",
 	"range",

@@ -5,26 +5,39 @@
 .library
 
 .macro define_segments
-	.define_segment "ZEROPAGE", addrsize: 1
+	; ROM
 	.define_segment "CODE", writable: 0
 	.define_segment "AUXCODE", writable: 0
 	.define_segment "RODATA", writable: 0
-	.define_segment "RWCODE"
+	; RAM, copied from ROM (DATA/RWCODE on cold start, WDATA on every start)
 	.define_segment "DATA"
+	.define_segment "RWCODE"
+	.define_segment "WDATA"
+	; RAM, zeroed (BSS on cold start, WBSS on every start) / untouched
 	.define_segment "BSS"
+	.define_segment "WBSS"
+	.define_segment "UDATA"
+	.define_segment "UCODE"
+	; Zero page: the same kinds
+	.define_segment "ZPDATA", addrsize: 1
+	.define_segment "ZPCODE", addrsize: 1
+	.define_segment "WZPDATA", addrsize: 1
+	.define_segment "ZPBSS", addrsize: 1
+	.define_segment "WZPBSS", addrsize: 1
+	.define_segment "ZEROPAGE", addrsize: 1
 .endmacro
 
-; Emit a cartridge image: CODE, AUXCODE, and RODATA in ROM; DATA and RWCODE
-; stored in ROM (`.segment("DATA")::load`) to be copied to RAM
-; (`.segment("DATA")::run`, at `ram_start`) by the program's `init` - the
-; format lays them out adjacent in both places, so one block copy does it:
-; `copy_block .segment("DATA")::load, .segment("DATA")::run,
-; .sizeof(.segment("DATA")::run) + .sizeof(.segment("RWCODE")::run)` from
-; `spasm/mem` (see it for the shape choices; a cartridge's code is ROM, so
-; `unroll: 1` or `ptr:`). BSS is reserved after them (zero it in `init` if
-; you rely on that - `zero_block`), ZEROPAGE at `zp_start`. The image is
-; padded with $FF to the boot trailer at $BFFA: the run vector (`start`, or
-; $FFFF), the cartridge-present zero, the option byte, and the init vector.
+; Emit a cartridge image laid out for the standard segment set (see
+; `spasm/segments`): CODE, AUXCODE, and RODATA in ROM; DATA, RWCODE, WDATA
+; and the zero-page ZPDATA, ZPCODE, WZPDATA stored in ROM (`::load`) with
+; RAM homes (`::run`) at `ram_start` / `zp_start`, each cold pair
+; contiguous in both so `init_cold_segments` copies it as one block; BSS,
+; WBSS, UDATA, UCODE reserved after the RAM copies, ZPBSS, WZPBSS, ZEROPAGE
+; after the zero-page ones. The program's `init` does the copies and clears
+; (`init_cold_segments` / `init_warm_segments`, split by WARMST); the image
+; is padded with $FF to the boot trailer at $BFFA: the run vector (`start`,
+; or $FFFF), the cartridge-present zero, the option byte, and the init
+; vector.
 ;
 ; The OS runs the init vector, then the boots, then the run vector - on
 ; every cold *and* warm start (RESET) - so `init` is where RAM is set up,
@@ -45,9 +58,8 @@
 ;   initialization - `init` is required then, and it never returns.
 ; - `size`: 8 (default; ROM at $A000-$BFFF, CART type 1) or 16 ($8000-$BFFF,
 ;   type 2).
-; - `zp_start`: where ZEROPAGE is reserved (default $80).
-; - `ram_start`: where the RAM segments go (default $0700; DATA, RWCODE, then
-;   BSS).
+; - `zp_start`: where the zero-page segments go (default $80).
+; - `ram_start`: where the RAM segments go (default $0700).
 ; - `boot_disk`: 1 to let the OS boot a disk before starting the cartridge
 ;   (option bit 0; default 0).
 ; - `raw`: 1 for a headerless ROM image (a `.rom`), 0 for a `.car` with the
@@ -56,13 +68,18 @@
 ;
 ; Example:
 ; ```
+; .import "atari/os"
 ; .import "atari/output/car"
-; .import "spasm/mem"
+; .import "spasm/branch"
+; .import "spasm/segments"
 ;
 ; .code
 ; .export init:
-;	copy_block .segment("DATA")::load, .segment("DATA")::run, \
-;		.sizeof(.segment("DATA")::run) + .sizeof(.segment("RWCODE")::run), unroll: 1
+;	lda WARMST
+;	jne warm
+;	init_cold_segments unroll: 1
+; warm:
+;	init_warm_segments unroll: 1
 ;	rts
 ; .export start:
 ;	; ...
@@ -101,8 +118,14 @@
 		.emit "CODE"
 		.emit "AUXCODE"
 		.emit "RODATA"
+		; The stored copies of the RAM and zero-page segments: cold pairs
+		; contiguous, matching their run order below.
 		.emit_load "DATA"
 		.emit_load "RWCODE"
+		.emit_load "WDATA"
+		.emit_load "ZPDATA"
+		.emit_load "ZPCODE"
+		.emit_load "WZPDATA"
 
 		.assert * <= $BFFA, "output_car: the program overflows the cartridge ROM (past $BFF9)"
 		.fill $BFFA - *, $FF
@@ -135,14 +158,25 @@
 	.org rom
 		.emit "CART_ROM"
 
-	; RAM: the copied segments, then BSS.
+	; RAM: the copied segments (cold pair first, contiguous), then the
+	; cleared and untouched ones.
 	.org ram_addr
 		.emplace_run "DATA"
 		.emplace_run "RWCODE"
+		.emplace_run "WDATA"
 		.emplace "BSS"
+		.emplace "WBSS"
+		.emplace "UDATA"
+		.emplace "UCODE"
 		.assert * <= rom, "output_car: the RAM segments run into the cartridge ROM", ram_start
 
+	; Zero page: the same shape.
 	.org zp_addr
+		.emplace_run "ZPDATA"
+		.emplace_run "ZPCODE"
+		.emplace_run "WZPDATA"
+		.emplace "ZPBSS"
+		.emplace "WZPBSS"
 		.emplace "ZEROPAGE"
 
 	.segment .pop()

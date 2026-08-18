@@ -25,6 +25,7 @@ For the JavaScript API and the CLI, see the [readme](./readme.md); for the assem
   - [Lints](#lints)
 - [Macros](#macros)
   - [The format macro pattern](#the-format-macro-pattern)
+  - [The standard segments](#the-standard-segments)
   - [The default output](#the-default-output)
 - [Expression macros](#expression-macros)
 - [Dictionaries](#dictionaries)
@@ -593,7 +594,25 @@ start:
 
 After expansion the format's `.word start` is an ordinary reference to the program's own label - no global scope needed.
 
-The standard library ships formats this way: `atari/output/xex` exports `output_xex` (and `xex_segment_map` for [multi-stage instancing](#segment-maps)), `atari/output/car` exports `output_car` (a standard 8K or 16K cartridge with the CART header; DATA and RWCODE are stored in ROM, laid out adjacent to their RAM homes so the program's `init` copies them with one `copy_block` from `spasm/mem` - the copy is the program's policy: unrolled or looped, cold-only or every RESET; `atari/output/rom` is the same image headerless), `sfotty/output/sp65` exports `output_sp65`, `spasm/output/bin` exports `output_bin`. They follow one convention, so a program can move between formats: the module is `<prefix>/output/<format>` and exports `output_<format>`, whose first positional parameter is `start`, the program's entry point (what the format does with it is the format's business - RUNAD for xex, a bounds check for a raw image); everything else is a keyword (`load:`, `init:`, ...).
+The standard library ships formats this way: `atari/output/xex` exports `output_xex` (and `xex_segment_map` for [multi-stage instancing](#segment-maps)), `atari/output/car` exports `output_car` (a standard 8K or 16K cartridge with the CART header; `atari/output/rom` is the same image headerless), `sfotty/output/sp65` exports `output_sp65`, `spasm/output/bin` exports `output_bin`. They follow one convention, so a program can move between formats: the module is `<prefix>/output/<format>` and exports `output_<format>`, whose first positional parameter is `start`, the program's entry point (what the format does with it is the format's business - RUNAD for xex, a bounds check for a raw image); everything else is a keyword (`load:`, `init:`, ...).
+
+### The standard segments
+
+The shipped formats lay out one **standard segment set**, named by kind and by _when_ the program's start-up code initializes it - the rule is `[W][ZP](DATA|BSS|UDATA)`, plus the code segments:
+
+| segment                        | where                                     | contents                                   | on warm start (RESET) |
+| ------------------------------ | ----------------------------------------- | ------------------------------------------ | --------------------- |
+| `CODE`, `AUXCODE`, `RODATA`    | ROM / loaded, read-only                   | code, macro trampolines, constants         | -                     |
+| `RWCODE`                       | RAM (stored in ROM for a cartridge)       | self-modifying code                        | as is                 |
+| `UCODE`                        | RAM                                       | code the program generates at run time     | untouched             |
+| `DATA` / `WDATA`               | RAM (stored in ROM / in the loaded image) | initialized data                           | as is / **restored**  |
+| `BSS` / `WBSS`                 | RAM                                       | zeroed                                     | as is / **re-zeroed** |
+| `UDATA`                        | RAM                                       | untouched                                  | untouched             |
+| `ZPDATA`, `ZPCODE` / `WZPDATA` | zero page (stored elsewhere)              | initialized data, fast self-modifying code | as is / **restored**  |
+| `ZPBSS` / `WZPBSS`             | zero page                                 | zeroed                                     | as is / **re-zeroed** |
+| `ZEROPAGE`                     | zero page                                 | untouched                                  | untouched             |
+
+The `.code`/`.rodata`/`.data`/`.bss`/`.zeropage` shorthands name the plain ones. Everything not "loaded in place" (a cartridge's DATA, every format's zero-page data, the W segments' kept copies) has a stored location (`.segment("DATA")::load`) distinct from its home (`::run`), and formats keep each group contiguous in both. The work itself is the program's - `spasm/segments` does it in one line: `init_cold_segments` (copies DATA/RWCODE/ZPDATA/ZPCODE where needed, zeroes BSS/ZPBSS), `init_warm_segments` (WDATA/WZPDATA/WBSS/WZPBSS), or `init_segments` for both when the program doesn't tell cold from warm (smaller: contiguous runs merge into one copy or clear). Each expands to exactly the work the format left - nothing at all for an xex's in-place DATA - using `copy_block`/`zero_block` from `spasm/mem` (`unroll:`/`ptr:` pass through). An Atari cartridge's init, cold and warm apart: `lda WARMST / jne warm / init_cold_segments unroll: 1 / warm: init_warm_segments unroll: 1 / rts`.
 
 ### The default output
 

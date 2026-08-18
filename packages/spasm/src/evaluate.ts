@@ -1306,6 +1306,44 @@ function evaluateBuiltin(
 	// list of `{ key: "name", value: v }` dicts (any string key; a repeated
 	// key takes the last value, like a `+` merge). Data-driven dictionary
 	// construction; the result is an ordinary, statically-keyed dictionary.
+	// `.has_segment(name)`: 1/0 - is there a segment of that name (declared,
+	// used, or known from the previous pass)? The guard for library code that
+	// handles a format's segments only when the format lays them out
+	// (`.has_segment("WDATA") ? ... `); `.segment(name)` on an unknown name
+	// is an error.
+	if (name === "has_segment") {
+		if (expr.args.length !== 1) {
+			env.report(
+				Codes.BuiltinArity,
+				`\`.has_segment\` takes 1 argument, got ${expr.args.length}`,
+				span,
+				origin,
+			);
+			return undefined;
+		}
+		const value = evaluate(expr.args[0]!, env);
+		if (value === undefined) return undefined;
+		if (typeof value !== "string") {
+			env.report(
+				Codes.SegmentNameType,
+				`\`.has_segment\` takes a segment name, not ${aKind(value)}`,
+				getExpressionLocation(expr.args[0]!),
+				origin,
+			);
+			return undefined;
+		}
+		if (!env.segmentInfo) {
+			env.report(
+				Codes.NoCurrentSegment,
+				"`.has_segment` is not available here",
+				span,
+				origin,
+			);
+			return undefined;
+		}
+		return env.segmentInfo(value) === undefined ? 0n : 1n;
+	}
+
 	// `.sum(list)`: the integers of a list added up (a segment's bytes, say -
 	// the `.car` header carries a 32-bit sum). `.crc32(list | string)`:
 	// the IEEE CRC-32 (zlib/PNG polynomial, reflected, init and final xor

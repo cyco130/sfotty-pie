@@ -6,3 +6,9 @@
 
 .export RUNAD  := $02E0, size: 2 ; DOS executable run address
 .export INITAD := $02E2, size: 2 ; DOS executable initialization address
+
+.export WARMST := $08 ; Warm start flag: 0 on power-up, $FF once the OS has been through a start
+.export BOOTQ  := $09 ; Boot flags: bit 0 = disk booted, bit 1 = cassette booted
+.export DOSVEC := $0A, size: 2 ; DOS entry vector (the OS jumps here after booting)
+.export DOSINI := $0C, size: 2 ; DOS/cassette-boot init vector (called on every start)
+.export CASINI := $02, size: 2 ; Cassette-boot init vector

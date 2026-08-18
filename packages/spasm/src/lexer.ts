@@ -105,6 +105,7 @@ export const DOT_KEYWORDS = [
 	"from_entries",
 	"sum",
 	"crc32",
+	"has_segment",
 	"final",
 	"slice",
 	"range",

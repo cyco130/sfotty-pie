@@ -533,3 +533,55 @@ test("spasm/mem: copy_block and zero_block shapes", async () => {
 		"copy_block: a multi-page copy from read-only code needs `ptr:` (4 zero-page bytes) or `unroll: 1`",
 	]);
 });
+
+test("spasm/segments: init_cold/warm/segments do exactly the format's work", async () => {
+	// A cartridge: DATA+RWCODE and ZPDATA+ZPCODE contiguous -> one copy each;
+	// BSS/ZPBSS zeroed; the warm set separately.
+	const body =
+		".export start:\n\trts\n" +
+		'.data\n.byte 5\n.segment "RWCODE"\n\tnop\n.segment "WDATA"\n.byte 9\n' +
+		'.segment "ZPDATA"\n.byte 3\n.segment "ZPCODE"\n\tnop\n.segment "WZPDATA"\n.byte 7\n' +
+		'.bss\n.res 3\n.segment "WBSS"\n.res 5\n.segment "ZPBSS"\n.res 2\n';
+	const split = await build(
+		'.import "atari/os"\n.import "spasm/branch"\n.import "spasm/segments"\n' +
+			".code\n.export init:\n\tlda WARMST\n\tjne warm\n\tinit_cold_segments unroll: 1\n" +
+			"warm:\n\tinit_warm_segments unroll: 1\n\trts\n" +
+			body,
+		"atari",
+		{ format: "car" },
+	);
+	expect(split.messages).toEqual([]);
+	const rom = split.bytes.slice(16);
+	// lda WARMST; bne warm; copy 2 (DATA+RWCODE) -> $0700; copy 2
+	// (ZPDATA+ZPCODE) -> $80; zero 3 at $0703; zero 2 at $83; warm: copy 1
+	// -> $0702; copy 1 -> $82; zero 5 at $0706; rts.
+	expect(rom.slice(0, 4)).toEqual([0xa5, 0x08, 0xd0, 0x30]);
+	expect(rom.slice(9, 12)).toEqual([0x9d, 0x00, 0x07]);
+	expect(rom.slice(13, 15)).toEqual([0xe0, 0x02]); // the merged pair
+	expect(rom.slice(0x16, 0x18)).toEqual([0x95, 0x80]);
+	expect(rom.slice(0x21, 0x24)).toEqual([0x9d, 0x03, 0x07]); // BSS
+	expect(rom.slice(0x2d, 0x2f)).toEqual([0x95, 0x83]); // ZPBSS
+	expect(rom.slice(0x39, 0x3c)).toEqual([0x9d, 0x02, 0x07]); // WDATA home
+	expect(rom.slice(0x51, 0x54)).toEqual([0x9d, 0x06, 0x07]); // WBSS
+	expect(rom[0x59]).toBe(0x60);
+	// Merged: DATA+RWCODE+WDATA one copy of 3, the zero-page trio one of 3,
+	// BSS+WBSS one clear of 8, ZPBSS+WZPBSS one of 2.
+	const merged = await build(
+		'.import "spasm/segments"\n.code\n.export init:\n\tinit_segments unroll: 1\n\trts\n' +
+			body,
+		"atari",
+		{ format: "car" },
+	);
+	expect(merged.messages).toEqual([]);
+	const m = merged.bytes.slice(16);
+	expect(m.slice(9, 11)).toEqual([0xe0, 0x03]);
+	expect(m.slice(0x1d, 0x22)).toEqual([0x9d, 0x03, 0x07, 0xe8, 0xe0]);
+	expect(m[0x22]).toBe(8);
+	// Nothing to do -> nothing emitted (an xex's DATA loads in place).
+	const xex = await build(
+		'.import "spasm/segments"\n.code\n.export start:\n\tinit_cold_segments\n\tinit_warm_segments\n\tinit_segments\n\trts\n.data\n.byte 1\n',
+		"atari",
+	);
+	expect(xex.messages).toEqual([]);
+	expect(xex.bytes.slice(6, 8)).toEqual([0x60, 0x01]); // rts, then DATA
+});

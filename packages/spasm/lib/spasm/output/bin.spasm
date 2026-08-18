@@ -3,18 +3,33 @@
 .library
 
 .macro define_segments
-	.define_segment "ZEROPAGE", addrsize: 1
+	; The standard segment set (see `spasm/segments`): loaded in place -
 	.define_segment "CODE", writable: 0
 	.define_segment "AUXCODE", writable: 0
 	.define_segment "RODATA", writable: 0
 	.define_segment "RWCODE"
 	.define_segment "DATA"
+	; - stored in the image, copied to their homes by the program's init
+	; (zero page can't be loaded into; WDATA on every start) -
+	.define_segment "WDATA"
+	.define_segment "ZPDATA", addrsize: 1
+	.define_segment "ZPCODE", addrsize: 1
+	.define_segment "WZPDATA", addrsize: 1
+	; - zeroed (BSS on cold start, WBSS on every) or untouched.
 	.define_segment "BSS"
+	.define_segment "WBSS"
+	.define_segment "UDATA"
+	.define_segment "UCODE"
+	.define_segment "ZPBSS", addrsize: 1
+	.define_segment "WZPBSS", addrsize: 1
+	.define_segment "ZEROPAGE", addrsize: 1
 .endmacro
 
-; Emit the standard segment set (CODE/AUXCODE/RODATA/RWCODE/DATA, then BSS
-; reserved after them, ZEROPAGE reserved at `zp_start`) as a headerless
-; image whose first byte is at `load`. The default output of the generic
+; Emit the standard segment set (see `spasm/segments`: CODE/AUXCODE/RODATA/
+; RWCODE/DATA in place, the stored copies of WDATA and the zero-page ZPDATA/
+; ZPCODE/WZPDATA after them - the program's init copies those home - then
+; BSS/WBSS/UDATA/UCODE reserved, the zero-page set at `zp_start`) as a
+; headerless image whose first byte is at `load`. The default output of the generic
 ; target; also `.bin` on any target. CODE, AUXCODE, and RODATA are declared
 ; read-only (`writable: 0`) - a raw image may well be ROM - so code that
 ; modifies itself belongs in RWCODE, and macros can tell.
@@ -49,14 +64,29 @@
 		.emit "RODATA"
 		.emit "RWCODE"
 		.emit "DATA"
+		; The stored copies the program's init copies from (cold pair
+		; contiguous, matching the zero-page order).
+		.emit_load "WDATA"
+		.emit_load "ZPDATA"
+		.emit_load "ZPCODE"
+		.emit_load "WZPDATA"
 	end:
+		.emplace_run "WDATA"
 		.emplace "BSS"
+		.emplace "WBSS"
+		.emplace "UDATA"
+		.emplace "UCODE"
 
 		.if start != .null
 			.assert start >= load_addr && start < end, "output_bin: start is outside the image", start
 		.endif
 
 	.org zp_addr
+		.emplace_run "ZPDATA"
+		.emplace_run "ZPCODE"
+		.emplace_run "WZPDATA"
+		.emplace "ZPBSS"
+		.emplace "WZPBSS"
 		.emplace "ZEROPAGE"
 
 	.segment .pop()

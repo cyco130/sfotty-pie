@@ -3137,9 +3137,12 @@ describe("operand values", () => {
 		expect(asm("R = .operand_value(.x_operand())\n\tnop\n").messages).toContain(
 			"A register operand wraps no value",
 		);
-		expect(asm("W = .operand_value(3)\n\tnop\n").messages).toContain(
-			"`.operand_value` takes an operand value",
+		// A plain value is its own simple operand: identity.
+		const plain = asm(
+			"K = 42\nW = .operand_value(3)\nV2 = .operand_value(K)\n\tnop\n.byte W, V2\n",
 		);
+		expect(plain.messages).toEqual([]);
+		expect(plain.bytes).toEqual([0xea, 3, 42]);
 	});
 
 	test("register operands parse but no instruction takes them", () => {

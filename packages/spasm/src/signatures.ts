@@ -719,7 +719,7 @@ const SPECS: SignatureSpec[] = [
 		name: "operand_value",
 		kind: "builtin",
 		params: [p("operand", "operand")],
-		doc: "The value inside a shaped operand (untyped, like a literal).",
+		doc: "The value inside a shaped operand (untyped, like a literal); a plain value as is.",
 		returns: "any",
 	},
 	{

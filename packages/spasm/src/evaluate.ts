@@ -2206,15 +2206,10 @@ function evaluateBuiltin(
 			break;
 		}
 		case "operand_value": {
-			if (!isOperand(value)) {
-				env.report(
-					Codes.OperandValueType,
-					"`.operand_value` takes an operand value",
-					span,
-					origin,
-				);
-				return undefined;
-			}
+			// A plain value already is the simple operand (what
+			// `.is_simple_operand` says too): identity - so a macro unwraps
+			// every argument the same way, `#<.operand_value(in)`.
+			if (!isOperand(value)) return value;
 			if (REGISTER_SHAPES.has(value.shape)) {
 				env.report(
 					Codes.OperandValueOfRegister,

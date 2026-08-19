@@ -137,7 +137,6 @@ export const Codes = {
 	OperandValueOfRegister: "SP3030",
 	NoRegisterOperand: "SP3031",
 	OperandWholeOnly: "SP3032",
-	OperandValueType: "SP3033",
 	ComparisonTypeMismatch: "SP3034",
 	OperandAsData: "SP3035",
 	NullAsData: "SP3036",

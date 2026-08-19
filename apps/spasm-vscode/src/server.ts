@@ -246,38 +246,55 @@ async function validateAll(): Promise<void> {
 		// source-level call (that is where the reader is) with the body site
 		// as its `origin` note; the body deserves a mark too - the defect is
 		// usually there - so mirror it, with related information pointing at
-		// the call. Many calls of one body dedup to one mirror (the key).
-		const origin = message.notes?.find((note) => note.origin);
-		if (origin) {
-			const originFile = origin.file ?? file;
+		// the call. A spliced hop note sits inside a deeper body the failing
+		// value passed through (`lda #<in` on a spliced string) - the defect
+		// can equally be there, so those mirror too. Many calls of one body
+		// dedup to one mirror (the key).
+		for (const note of message.notes ?? []) {
+			if (!note.origin && !note.spliced) continue;
+			const noteFile = note.file ?? file;
 			const mirrorKey = [
 				"origin",
-				originFile,
+				noteFile,
 				message.code,
-				origin.start,
-				origin.end,
+				note.start,
+				note.end,
 				message.message,
 			].join("\0");
-			if (!seen.has(mirrorKey)) {
-				seen.add(mirrorKey);
-				const mirror: Diagnostic = {
-					...diagnostic,
-					range: rangeIn(originFile, origin.start, origin.end),
-					message: `${message.message} (${origin.message.charAt(0).toLowerCase()}${origin.message.slice(1)})`,
-					relatedInformation: [
-						{
-							location: {
-								uri: uriFor(file),
-								range: rangeIn(file, message.start, message.end),
-							},
-							message: "Reported at this call",
+			if (seen.has(mirrorKey)) continue;
+			seen.add(mirrorKey);
+			// The mirror carries the whole chain: the source-level call it
+			// was reported at, then every other stop (the notes minus this
+			// one), outermost to innermost - so a middle stop links both ways.
+			const mirror: Diagnostic = {
+				...diagnostic,
+				range: rangeIn(noteFile, note.start, note.end),
+				message: `${message.message} (${note.message.charAt(0).toLowerCase()}${note.message.slice(1)})`,
+				relatedInformation: [
+					{
+						location: {
+							uri: uriFor(file),
+							range: rangeIn(file, message.start, message.end),
 						},
-					],
-				};
-				const originList = fileDiags.get(originFile);
-				if (originList) originList.push(mirror);
-				else fileDiags.set(originFile, [mirror]);
-			}
+						message: "Reported at this call",
+					},
+					...(message.notes ?? [])
+						.filter((other) => other !== note)
+						.map((other) => {
+							const otherFile = other.file ?? file;
+							return {
+								location: {
+									uri: uriFor(otherFile),
+									range: rangeIn(otherFile, other.start, other.end),
+								},
+								message: other.message,
+							};
+						}),
+				],
+			};
+			const noteList = fileDiags.get(noteFile);
+			if (noteList) noteList.push(mirror);
+			else fileDiags.set(noteFile, [mirror]);
 		}
 	}
 

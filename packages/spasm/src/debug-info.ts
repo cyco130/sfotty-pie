@@ -1,7 +1,7 @@
 import { Codes } from "./codes.ts";
 import { bindArguments } from "./signature.ts";
 import { SIGNATURES } from "./signatures.ts";
-import { evaluate, type EvalEnv } from "./evaluate.ts";
+import { evaluate, isBlankArgument, type EvalEnv } from "./evaluate.ts";
 import type { Value } from "./value.ts";
 import {
 	getExpressionLocation,
@@ -278,6 +278,8 @@ function foldDebugItem(
 			getExpressionLocation(inner),
 			(code, message, span) =>
 				env.report(code, message, span, inner.nameToken.origin),
+			undefined,
+			isBlankArgument,
 		);
 		if (!bound) return undefined;
 		const addressExpr = bound[0]!;
@@ -623,6 +625,7 @@ function foldApplication(
 				closingBraceToken: { ...token, type: "}", text: "}" },
 			} as Expression;
 		},
+		isBlankArgument,
 	);
 	if (!provided) return 0;
 	// The body's context: params bound to argument expressions (in the

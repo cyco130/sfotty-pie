@@ -750,6 +750,16 @@ describe("local labels", () => {
 		expect(bytes).toEqual([0x90, 0x00, 0x60, 0xf0, 0x00, 0x60]);
 	});
 
+	test("a local label may be all digits after the `@`", () => {
+		const { bytes, messages } = asm(
+			".macro loop n\n\tldx #n\n@1:\n\tdex\n\tbne @1\n.endmacro\nloop 3\nloop 4\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([
+			0xa2, 3, 0xca, 0xd0, 0xfd, 0xa2, 4, 0xca, 0xd0, 0xfd,
+		]);
+	});
+
 	test("a local resolves in either direction within its scope", () => {
 		const { symbols, messages } = asm(
 			".org $2000\nfoo:\n\tjmp @fwd\n@back:\n\tnop\n@fwd:\n\tjmp @back\n",
@@ -950,6 +960,30 @@ describe("macros", () => {
 		).toContain(
 			'Parameter "m" is defined in the macro body - declare it `.out`',
 		);
+	});
+
+	test("a name in a nested call's .out position is a body local", () => {
+		// Defined by the expansion, so hygienic per expansion (two calls don't
+		// collide) and known to the static walk of an uncalled body.
+		const src =
+			".macro emit_string .out label, string\nlabel: .byte string\n.endmacro\n" +
+			".macro lea2 dst, in\n\temit_string label, in\n\tlda #<label\n\tsta dst\n.endmacro\n";
+		expect(asm(src + ".ignore lea2\n").messages).toEqual([]);
+		const { bytes, messages } = asm(
+			src + 'lea2 foo, "Hi"\nlea2 foo, "Bye"\nfoo: .res 1\n',
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([
+			0x48, 0x69, 0xa9, 0x00, 0x85, 0x0d, 0x42, 0x79, 0x65, 0xa9, 0x06, 0x85,
+			0x0d, 0x00,
+		]);
+		// By keyword too.
+		expect(
+			asm(
+				".macro inner .out n\nn = 7\n.endmacro\n" +
+					".macro outer\n\tinner n: k\n\t.byte k\n.endmacro\n.ignore outer\n",
+			).messages,
+		).toEqual([]);
 	});
 
 	test("an unused macro's free names are checked at the definition site", () => {
@@ -3268,10 +3302,77 @@ describe("default arguments", () => {
 		).toContain('Parameter "q" without a default follows one with a default');
 		expect(
 			asm(".macro bad .out o = 1\n\tnop\n.endmacro\n\tnop\n").messages,
-		).toContain('`.out` parameter "o" cannot have a default');
+		).toContain(
+			'`.out` parameter "o" can only default to `_` (an optional out: the caller may leave the name out)',
+		);
+		expect(
+			asm(".macro bad z = _\n\tnop\n.endmacro\n\tnop\n").messages,
+		).toContain('`_` is only a default for `.out` parameters ("z" is not one)');
 		expect(
 			asm(".macro two p, q = 1\n\tnop\n.endmacro\ntwo\n").messages,
 		).toContain('Macro "two" is missing the argument "p"');
+	});
+
+	test("`_` takes the default positionally - macros, functions, builtins", () => {
+		const { bytes, messages } = asm(
+			[
+				".macro foo bar = 1, baz = 2",
+				"\t.byte bar, baz",
+				".endmacro",
+				"foo _, 3",
+				"foo 5, _",
+				"F(p, q = 7) = p * q",
+				".byte F(3, _)",
+				".byte .length(.str(255, _))",
+				".byte .length(.map({1, 2}, .str)) ; sanity: builtins as values",
+				"",
+			].join("\n"),
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([1, 3, 5, 2, 21, 3, 2]);
+	});
+
+	test("`_` for a parameter without a default is an error", () => {
+		expect(
+			asm(".macro one p\n\t.byte p\n.endmacro\none _\n").messages,
+		).toContain('Macro "one": "p" has no default to take for `_`');
+		expect(asm("G(m, n) = m + n\n.byte G(_, 1)\n").messages).toContain(
+			'"G": "m" has no default to take for `_`',
+		);
+		expect(asm(".byte .length(_)\n").messages).toContain(
+			'`.length`: "value" has no default to take for `_`',
+		);
+	});
+
+	test("`_` discards an `.out` argument; `.out x = _` makes it optional", () => {
+		const { bytes, messages, symbols } = asm(
+			[
+				".macro pair a1, .out lo, .out hi = _",
+				"\tlo = a1 & $ff",
+				"\thi = a1 >> 8",
+				"\t.byte lo, hi",
+				".endmacro",
+				"pair $1234, l1, h1",
+				"pair $5678, l2",
+				"pair $9abc, _, _",
+				".byte l1, h1, l2",
+				"",
+			].join("\n"),
+		);
+		expect(messages).toEqual([]); // no unused-symbol lint for the discards
+		expect(bytes).toEqual([
+			0x34, 0x12, 0x78, 0x56, 0xbc, 0x9a, 0x34, 0x12, 0x78,
+		]);
+		// The discarded definitions live under unspellable per-expansion names.
+		expect([...symbols.keys()].filter((k) => k.startsWith("_@"))).toEqual([
+			"_@hi@2",
+			"_@lo@3",
+			"_@hi@3",
+		]);
+		// A required `.out` still needs a name.
+		expect(
+			asm(".macro one .out r\n\tr = 1\n.endmacro\none\n").messages,
+		).toContain('Macro "one" is missing the argument "r"');
 	});
 
 	test("the println pattern: defaulted segment name with a null-style dispatch", async () => {

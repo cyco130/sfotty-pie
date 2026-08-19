@@ -405,12 +405,13 @@ export function expandModules(
 	// call's `.out` position) is recognized per argument position.
 	for (const module of modules) {
 		for (const scoped of macros.get(module.id)!.own.values()) {
-			validateParams(
+			const getMacro = (name: string): Macro | undefined =>
+				lookup(module.id, name, scoped.chain)?.macro;
+			nestedOutNames.set(
 				scoped.macro,
-				(name) => lookup(module.id, name, scoped.chain)?.macro,
-				report,
-				module.id,
+				collectNestedOutNames(scoped.macro, getMacro),
 			);
+			validateParams(scoped.macro, report, module.id);
 		}
 	}
 
@@ -856,10 +857,24 @@ function matchArguments(
 	if (!provided) return undefined;
 
 	// Every param must end up with an argument or a default; `.out` args
-	// must be plain identifiers whichever way they arrived.
+	// must be plain identifiers whichever way they arrived. A `_` argument
+	// takes the default (a positional way to skip a middle default); for an
+	// `.out` param it discards the outward name (see expandCall).
 	for (let i = 0; i < macro.params.length; i++) {
 		const param = macro.params[i]!;
-		const arg = provided[i];
+		let arg = provided[i];
+		if (arg !== undefined && isBlankOperand(arg) && !param.outToken) {
+			if (!param.defaultOperand) {
+				report(
+					Codes.MissingArg,
+					`Macro "${macro.nameToken.text}": "${param.nameToken.text}" has no default to take for \`_\``,
+					getOperandLocation(arg),
+					file,
+				);
+				return undefined;
+			}
+			arg = provided[i] = undefined;
+		}
 		if (arg === undefined) {
 			if (!param.defaultOperand) {
 				report(
@@ -886,6 +901,15 @@ function matchArguments(
 		}
 	}
 	return provided;
+}
+
+/** `_` as an argument: take the default / discard the `.out` name. */
+export function isBlankOperand(operand: Operand): boolean {
+	return (
+		operand.type === "simple-operand" &&
+		operand.expression.type === "identifier" &&
+		operand.expression.text === "_"
+	);
 }
 
 /** An operand as an expression: a simple one is its expression, a shaped
@@ -955,14 +979,24 @@ function recordKeywordRefs(
 }
 
 // Defaults are trailing-only (a positional call site could not skip a middle
-// argument), and `.out` params - caller-side name channels - can't have one.
+// argument), and `.out` params - caller-side name channels - can only default
+// to `_` (the caller may leave the name out; the definition is discarded).
 function checkDefaults(macro: Macro, report: Reporter, file: string): void {
 	let sawDefault = false;
 	for (const param of macro.params) {
 		if (param.outToken && param.defaultOperand) {
+			if (!isBlankOperand(param.defaultOperand)) {
+				report(
+					Codes.OutParamDefault,
+					`\`.out\` parameter "${param.nameToken.text}" can only default to \`_\` (an optional out: the caller may leave the name out)`,
+					tokenSpan(param.nameToken),
+					file,
+				);
+			}
+		} else if (param.defaultOperand && isBlankOperand(param.defaultOperand)) {
 			report(
 				Codes.OutParamDefault,
-				`\`.out\` parameter "${param.nameToken.text}" cannot have a default`,
+				`\`_\` is only a default for \`.out\` parameters ("${param.nameToken.text}" is not one)`,
 				tokenSpan(param.nameToken),
 				file,
 			);
@@ -982,15 +1016,9 @@ function checkDefaults(macro: Macro, report: Reporter, file: string): void {
 // The `.out` contract: an `.out` param must be defined by the body (a label,
 // an assignment, or forwarding to a nested call's `.out` position) - reads
 // are additionally allowed; a plain param must not be defined or forwarded.
-// Definitions inside `.if` arms don't count for either side: arm definitions
-// are arm-local, so they could never reach the caller - defining a param
-// there is its own error.
-function validateParams(
-	macro: Macro,
-	getMacro: (name: string) => Macro | undefined,
-	report: Reporter,
-	file: string,
-): void {
+// An `.if` arm's definition counts (arms aren't scopes); a loop body's
+// doesn't (per iteration).
+function validateParams(macro: Macro, report: Reporter, file: string): void {
 	if (!macro.params.length) return;
 	const direct = new Set<string>();
 	const inArm = new Set<string>();
@@ -1012,22 +1040,11 @@ function validateParams(
 			if (content?.type === "repeat-block") walk(content.body, false, true);
 			if (content?.type === "scope-block")
 				walk(content.body, insideArm, perIteration);
-			if (content?.type === "instruction") {
-				const callee = getMacro(content.mnemonic.text);
-				if (!callee) continue;
-				content.operands.forEach((operand, i) => {
-					if (
-						callee.params[i]?.outToken &&
-						operand.type === "simple-operand" &&
-						operand.expression.type === "identifier"
-					) {
-						defs.add(operand.expression.text);
-					}
-				});
-			}
 		}
 	};
 	walk(macro.body, false);
+	// Forwarding into a nested call's `.out` position defines the name too.
+	for (const name of nestedOutNames.get(macro) ?? []) direct.add(name);
 	for (const param of macro.params) {
 		const name = param.nameToken.text;
 		// An `.if` arm's definition counts (arms aren't scopes; the chain
@@ -1248,11 +1265,22 @@ function expandCall(
 	report: Reporter,
 ): Statement[] {
 	const subst = new Map<string, Substitution>();
-	macro.params.forEach((param, i) => {
-		subst.set(param.nameToken.text, { kind: "operand", operand: args[i]! });
-	});
 	const suffix = `@${gensym()}`;
-	for (const name of localNames(macro.body)) {
+	macro.params.forEach((param, i) => {
+		const arg = args[i]!;
+		// A discarded `.out` (`_` given, or the `= _` default taken): the
+		// body's definition lands under an unspellable per-expansion local,
+		// like any hygienic local (the unused-symbol lint skips it).
+		if (param.outToken && isBlankOperand(arg)) {
+			subst.set(param.nameToken.text, {
+				kind: "rename",
+				name: `_@${param.nameToken.text}${suffix}`,
+			});
+			return;
+		}
+		subst.set(param.nameToken.text, { kind: "operand", operand: arg });
+	});
+	for (const name of localNames(macro)) {
 		if (!subst.has(name)) {
 			subst.set(name, { kind: "rename", name: name + suffix });
 		}
@@ -1284,8 +1312,57 @@ function expandCall(
 // member after qualification. Non-member locals nested deeper inside a scope
 // body (`.if`-arm and `.for`/`.repeat` definitions) still rename per
 // expansion as usual.
-function localNames(body: Statement[]): Set<string> {
+// A body's definitions through nested calls: an identifier in a callee's
+// `.out` position (positional or by keyword) is defined by the expansion as
+// much as a label is - so it is a body local (hygienic per expansion), and
+// the static walk of an uncalled body knows the name. Computed once per
+// macro, when every callee's signature is known.
+const nestedOutNames = new WeakMap<Macro, ReadonlySet<string>>();
+
+function collectNestedOutNames(
+	macro: Macro,
+	getMacro: (name: string) => Macro | undefined,
+): Set<string> {
 	const names = new Set<string>();
+	const walk = (statements: readonly Statement[]): void => {
+		for (const statement of statements) {
+			const content = statement.content;
+			if (!content) continue;
+			if (content.type === "if-block") {
+				for (const arm of content.arms) walk(arm.body);
+			} else if (
+				content.type === "for-block" ||
+				content.type === "repeat-block" ||
+				content.type === "scope-block"
+			) {
+				walk(content.body);
+			} else if (content.type === "instruction") {
+				const callee = getMacro(content.mnemonic.text);
+				if (!callee) continue;
+				content.operands.forEach((operand, i) => {
+					const keyword = content.argNames?.[i];
+					const param = keyword
+						? callee.params.find((p) => p.nameToken.text === keyword.text)
+						: callee.params[i];
+					if (
+						param?.outToken &&
+						operand.type === "simple-operand" &&
+						operand.expression.type === "identifier" &&
+						operand.expression.text !== "_"
+					) {
+						names.add(operand.expression.text);
+					}
+				});
+			}
+		}
+	};
+	walk(macro.body);
+	return names;
+}
+
+function localNames(macro: Macro): Set<string> {
+	const body = macro.body;
+	const names = new Set(nestedOutNames.get(macro) ?? []);
 	const walk = (
 		statements: readonly Statement[],
 		atScopeLevel: boolean,
@@ -2020,7 +2097,7 @@ function validateBody(
 			file,
 		);
 	}
-	const bound = localNames(macro.body);
+	const bound = localNames(macro);
 	for (const param of macro.params) bound.add(param.nameToken.text);
 
 	const check = (expr: Expression): void => {

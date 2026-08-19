@@ -13,6 +13,7 @@ import {
 	evaluate,
 	evaluateAddressAttributes,
 	SEGMENT_ATTRIBUTES,
+	isBlankArgument,
 	type AddressAttributeKey,
 	type EvalEnv,
 	type SegmentAttributeKey,
@@ -3494,6 +3495,8 @@ function bindAddressTail(
 		"The `:=` tail",
 		[0, 0],
 		report,
+		undefined,
+		isBlankArgument,
 	);
 	if (!provided) return undefined;
 	const given = new Map<AddressAttributeKey, Expression>();
@@ -4265,6 +4268,7 @@ function lint(
 		if (!macro && name.includes(SEP)) return; // a dictionary entry
 		if (!macro && bindings.get(module)?.has(name)) return; // the import lint's
 		if (name.startsWith(":")) return; // an anonymous label
+		if (name.startsWith("_@")) return; // a discarded `.out` (`_`)
 		const exported = macro
 			? (macroNav.exports.get(module)?.has(name) ?? false)
 			: scopes.isExported(module, name);

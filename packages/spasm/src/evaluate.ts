@@ -657,6 +657,13 @@ export function evaluate(expr: Expression, env: EvalEnv): Value | undefined {
 interface ArgumentPayload {
 	value: Value | undefined;
 	site?: { span: readonly [number, number]; file?: string };
+	/** `_`: takes the slot, gives nothing - the parameter's default. */
+	blank?: true;
+}
+
+/** `_` written as an argument. */
+export function isBlankArgument(expression: Expression): boolean {
+	return expression.type === "identifier" && expression.text === "_";
 }
 
 /**
@@ -701,6 +708,14 @@ function evaluateActuals(
 				file,
 			);
 			return undefined;
+		}
+		if (isBlankArgument(arg)) {
+			actuals.push({
+				value: { value: undefined, site: { span, file }, blank: true },
+				name: argNames?.[i] ?? undefined,
+				span,
+			});
+			continue;
 		}
 		actuals.push({
 			value: { value: evaluate(arg, env), site: { span, file } },
@@ -766,6 +781,8 @@ function normalizeBuiltinKeywords(
 		span,
 		(code, message, reportSpan) =>
 			env.report(code, message, reportSpan, origin),
+		undefined,
+		isBlankArgument,
 	);
 	if (!provided) return undefined;
 	// Positional order; trailing absences drop off (the builtin's own
@@ -864,13 +881,24 @@ function applyFunction(
 			type: "builtin-call",
 			nameToken,
 			openingBracketToken: { ...nameToken, type: "(", text: "(" },
-			args: actuals.map((actual) => ({
-				type: "value-literal",
-				value: actual.value.value,
-				start: actual.span[0],
-				end: actual.span[1],
-				origin: actual.value.site?.file,
-			})),
+			args: actuals.map(
+				(actual): Expression =>
+					actual.value.blank
+						? {
+								type: "identifier",
+								text: "_",
+								start: actual.span[0],
+								end: actual.span[1],
+								origin: actual.value.site?.file,
+							}
+						: {
+								type: "value-literal",
+								value: actual.value.value,
+								start: actual.span[0],
+								end: actual.span[1],
+								origin: actual.value.site?.file,
+							},
+			),
 			argNames: actuals.map((actual) => actual.name),
 			closingBracketToken: { ...nameToken, type: ")", text: ")" },
 		};
@@ -894,6 +922,7 @@ function applyFunction(
 				entries: items.map((item) => item.value),
 			},
 		}),
+		(payload) => payload.blank === true,
 	);
 	if (!provided) return undefined;
 	const depth = (env.depth ?? 0) + 1;
@@ -1036,13 +1065,24 @@ function evaluateBuiltin(
 		return evaluate(
 			{
 				...expr,
-				args: actuals.map((actual) => ({
-					type: "value-literal" as const,
-					value: actual.value.value,
-					start: actual.span[0],
-					end: actual.span[1],
-					origin: actual.value.site?.file,
-				})),
+				args: actuals.map(
+					(actual): Expression =>
+						actual.value.blank
+							? {
+									type: "identifier",
+									text: "_",
+									start: actual.span[0],
+									end: actual.span[1],
+									origin: actual.value.site?.file,
+								}
+							: {
+									type: "value-literal",
+									value: actual.value.value,
+									start: actual.span[0],
+									end: actual.span[1],
+									origin: actual.value.site?.file,
+								},
+				),
 				argNames: actuals.map((actual) => actual.name),
 			},
 			env,
@@ -1056,7 +1096,8 @@ function evaluateBuiltin(
 	if (
 		name !== "slice" &&
 		name !== "address" &&
-		expr.argNames.some((argName) => argName !== undefined)
+		(expr.argNames.some((argName) => argName !== undefined) ||
+			expr.args.some(isBlankArgument))
 	) {
 		const normalized = normalizeBuiltinKeywords(expr, env, span, origin);
 		if (!normalized) return undefined;
@@ -1286,6 +1327,8 @@ function evaluateBuiltin(
 			span,
 			(code, message, reportSpan) =>
 				env.report(code, message, reportSpan, origin),
+			undefined,
+			isBlankArgument,
 		);
 		if (!provided) return undefined;
 		const named = new Map<AddressAttributeKey, Expression>();

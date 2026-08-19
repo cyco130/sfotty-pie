@@ -183,7 +183,7 @@ fill_buffer:
 	jmp boot_error
 ```
 
-Locals written before any ordinary label share a module-initial scope of their own.
+Locals written before any ordinary label share a module-initial scope of their own. The part after the `@` may be all digits - `@1:` ... `bne @1` - handy for throwaway loop labels in macro bodies.
 
 They are ordinary labels in every other respect - forward references work, define-once applies within the scope, and `.if`/`.res`/expressions treat them like any other name. What they are not is reachable: a reference from another scope is an error (`Undefined symbol "@eof"`) rather than a silent jump into someone else's code, and a local cannot be `.export`ed.
 
@@ -509,7 +509,7 @@ A macro is a named statement sequence, expanded at each call site before assembl
 
 Definitions are top-level only (not inside another macro body) and take a parameter list (the commas between parameters are optional). A call is written like an instruction: the macro's name in mnemonic position followed by operands.
 
-**Arguments bind by one rule everywhere** - macros, [expression macros](#expression-macros), and (in time) builtins and directives share it. A call is a positional prefix followed by keywords, `name: value`; a positional after a keyword is an error. Positionals fill the parameters left to right, keywords name any parameter not yet filled (an unknown or already-filled name is an error), and what's left takes its default - a parameter is `name = default` (an operand for a macro, an expression for an expression macro; a default may refer to earlier parameters and resolves in the defining module) - or is a missing-argument error. Defaults are trailing: a parameter without one may not follow one with one. `.kwonly` before a parameter makes it and everything after it **keyword-only** - `.macro copy src, dst, .kwonly unroll = 0` is called `copy a, b` or `copy a, b, unroll: 1`, never `copy a, b, 1` (the same trailing-defaults rule applies within the keyword-only group).
+**Arguments bind by one rule everywhere** - macros, [expression macros](#expression-macros), and (in time) builtins and directives share it. A call is a positional prefix followed by keywords, `name: value`; a positional after a keyword is an error. Positionals fill the parameters left to right, keywords name any parameter not yet filled (an unknown or already-filled name is an error), and what's left takes its default - a parameter is `name = default` (an operand for a macro, an expression for an expression macro; a default may refer to earlier parameters and resolves in the defining module) - or is a missing-argument error. Defaults are trailing: a parameter without one may not follow one with one. **`_` as an argument takes the default** - the positional way to skip a middle one: `.macro foo bar = 1, baz = 2` is called `foo _, 3` (`_` for a parameter without a default is an error; the same works in `F(_, 3)`, `.str(255, _)`, and any `:=`/`.address` size slot). `.kwonly` before a parameter makes it and everything after it **keyword-only** - `.macro copy src, dst, .kwonly unroll = 0` is called `copy a, b` or `copy a, b, unroll: 1`, never `copy a, b, 1` (the same trailing-defaults rule applies within the keyword-only group).
 
 **Spreads.** A `...name` parameter collects the positional overflow as a list (`.macro log first, ...rest` - `rest` is `{ ... }` of what followed `first`, empty if nothing did; it can also be given directly by keyword, `rest: T`), and parameters after it are keyword-only. At a call, `...list` spreads a list's elements as positionals and `...dict` a dictionary's entries as keywords, bound exactly as if written out - so `...dict, ...list` is a positional-after-keyword error like any other. Expression macros and builtins take spreads of any list/dictionary value (`F(1, ...T)`, `.str(5, ...{ min_length: 4 })`); a macro call's spread must be a list or dictionary _literal_ by expansion time, since macro expansion is static - which is what a spread parameter is after substitution, so forwarding works: `inner ...rest`, `inner ...rest, tag: 1`. In a macro body `rest` is a list literal of the operands the caller wrote (shaped ones as operand values): `.length(rest)`, `rest[0]` (a literal there stays as untyped as at the call, so `lda rest[0]` is fine), `.for op : rest`.
 
@@ -548,7 +548,7 @@ name:	.res 1
 	inc counter
 ```
 
-The contract is checked at the definition site for every macro, used or not: an `.out` parameter the body never defines is an error, and a body that defines a plain parameter is told to declare it `.out`. At the call site an `.out` argument must be a plain identifier. Forwarding an `.out` parameter into a nested call's `.out` position also counts as defining it.
+The contract is checked at the definition site for every macro, used or not: an `.out` parameter the body never defines is an error, and a body that defines a plain parameter is told to declare it `.out`. At the call site an `.out` argument must be a plain identifier - or `_`, which **discards** it: the body's definition lands under a hidden per-expansion name nobody can spell (and the unused-symbol lint leaves it alone), so `pair $1234, lo, _` keeps only the low half. `_` is also the only default an `.out` parameter may have: `.macro pair value, .out lo, .out hi = _` makes `hi` optional - `pair $1234, lo` discards it. Forwarding an `.out` parameter into a nested call's `.out` position also counts as defining it; any other name written in a nested call's `.out` position is a body local like a label (`emit_string label, text` then `lda #<label` - private to each expansion, never the caller's).
 
 Other rules:
 
@@ -774,6 +774,7 @@ If the pass cap is hit without convergence (rare - it requires pathological layo
 | `.export ...`                                              | [Modules](#modules)                                                |
 | `.macro name params` ... `.endmacro`                       | [Macros](#macros)                                                  |
 | `.out` (parameter marker)                                  | [Macros](#macros)                                                  |
+| `_` (argument: take the default / discard an `.out`)       | [Macros](#macros)                                                  |
 | `name := expr, size: n, addrsize: n, ...` (attribute tail) | [Integers and addresses](#integers-and-addresses)                  |
 
 ## Not yet implemented

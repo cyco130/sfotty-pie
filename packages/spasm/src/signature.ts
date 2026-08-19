@@ -62,6 +62,9 @@ export function bindArguments<T>(
 	/** Folds the positional overflow into the spread parameter's payload;
 	 * required when a formal is a spread. */
 	makeList?: (items: T[]) => T,
+	/** A blank actual (`_`): takes the slot but provides nothing - the
+	 * parameter's default (an `.out` parameter's discard). */
+	isBlank?: (value: T) => boolean,
 ): (T | undefined)[] | undefined {
 	const provided: (T | undefined)[] = formals.map(() => undefined);
 	const index = new Map(formals.map((f, i) => [f.name, i] as const));
@@ -72,7 +75,29 @@ export function bindArguments<T>(
 		spreadAt >= 0 ? spreadAt : formals.filter((f) => !f.keywordOnly).length;
 	let positional = 0;
 	let sawKeyword = false;
+	const blanked = new Set<number>();
 	for (const actual of actuals) {
+		if (!actual.name && isBlank?.(actual.value)) {
+			// `_`: the slot is taken, nothing is given.
+			if (sawKeyword) {
+				report(
+					Codes.PositionalAfterKeyword,
+					"A positional argument cannot follow a keyword argument",
+					actual.span,
+				);
+				return undefined;
+			}
+			if (positional >= positionalCount) {
+				report(
+					Codes.MacroArity,
+					`${what} takes ${positionalCount} positional argument(s)`,
+					actual.span,
+				);
+				return undefined;
+			}
+			blanked.add(positional++);
+			continue;
+		}
 		if (!actual.name) {
 			if (sawKeyword) {
 				report(
@@ -116,7 +141,11 @@ export function bindArguments<T>(
 			);
 			return undefined;
 		}
-		if (provided[at] !== undefined || (at === spreadAt && overflow.length)) {
+		if (
+			provided[at] !== undefined ||
+			blanked.has(at) ||
+			(at === spreadAt && overflow.length)
+		) {
 			report(
 				Codes.DuplicateArg,
 				`Argument "${actual.name.text}" is already given`,
@@ -133,7 +162,9 @@ export function bindArguments<T>(
 		if (provided[i] === undefined && !formal.hasDefault) {
 			report(
 				Codes.MissingArg,
-				`${what} is missing the argument "${formal.name}"`,
+				blanked.has(i)
+					? `${what}: "${formal.name}" has no default to take for \`_\``
+					: `${what} is missing the argument "${formal.name}"`,
 				callSpan,
 			);
 			return undefined;

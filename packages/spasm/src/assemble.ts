@@ -20,7 +20,7 @@ import {
 	type SegmentAttributes,
 	type SegmentInfo,
 } from "./evaluate.ts";
-import { render, Segment } from "./layout.ts";
+import { render, Segment, type Item } from "./layout.ts";
 import { loadModules, type Host, type LoadedModule } from "./loader.ts";
 import {
 	directNames,
@@ -54,6 +54,7 @@ import {
 	type StatementContent,
 	type ExpansionSite,
 	getExpressionAnchorToken,
+	ANONYMOUS_LABEL,
 } from "./parser.ts";
 import type { SubstitutionSite, Token } from "./lexer.ts";
 import { bindArguments } from "./signature.ts";
@@ -1812,10 +1813,16 @@ function collect(
 			statements: readonly Statement[],
 			scope: ForScope | undefined,
 			what: string,
+			/** The body is a sizing unit (a `.scope`, a loop iteration) - an
+			 * `.if` arm is not. */
+			sizingUnit = true,
 		): void => {
 			const depth = units.length;
 			blockDepth++;
+			const unitDepth = sizingUnits.length;
+			if (sizingUnit) openSizingUnit("block");
 			for (const statement of statements) collectStatement(statement, scope);
+			closeSizingUnitsTo(unitDepth);
 			blockDepth--;
 			while (units.length > depth) {
 				const opener = openers.pop()!;
@@ -1879,6 +1886,55 @@ function collect(
 			},
 		};
 
+		// Sizing units, for automatic label sizes (see layout.ts): a stack of
+		// the open ones - `.scope` / loop-iteration bodies ("block") and macro
+		// expansions (keyed by the trail site, so the flat expanded stream
+		// is re-nested from each statement's `expansionTrail`). Markers go to
+		// whatever segment is current; the layout reads them per segment.
+		const sizingUnits: { kind: "block" | "expansion"; site?: ExpansionSite }[] =
+			[];
+		// A marker conjures no segment: one that doesn't exist yet has no
+		// label runs to cut, and the layout's depth is relative anyway.
+		const pushMarker = (item: Item): void => {
+			const segment = live() ? segments.get(currentName) : current();
+			segment?.items.push(item);
+		};
+		const openSizingUnit = (
+			kind: "block" | "expansion",
+			site?: ExpansionSite,
+		): void => {
+			sizingUnits.push({ kind, site });
+			pushMarker({ kind: "unit", open: true });
+		};
+		const closeSizingUnitsTo = (depth: number): void => {
+			while (sizingUnits.length > depth) {
+				sizingUnits.pop();
+				pushMarker({ kind: "unit", open: false });
+			}
+		};
+		// Make the open expansion units match a statement's chain of call
+		// sites (outermost first): close what the chain left, open what it
+		// entered. Expansions nest inside the block units they were called
+		// from, so the ones to close are always on top.
+		const syncExpansions = (chain: readonly ExpansionSite[]): void => {
+			const open = sizingUnits.filter((u) => u.kind === "expansion");
+			let common = 0;
+			while (
+				common < open.length &&
+				common < chain.length &&
+				open[common]!.site === chain[common]
+			) {
+				common++;
+			}
+			const keep = sizingUnits.length - (open.length - common);
+			closeSizingUnitsTo(keep);
+			for (const site of chain.slice(common)) openSizingUnit("expansion", site);
+		};
+		const chainOf = (
+			trail: readonly ExpansionSite[] | undefined,
+			hops: number,
+		): ExpansionSite[] => (trail ? [...trail.slice(hops)].reverse() : []);
+
 		// A positional label item. Its *content* is this module's, whichever
 		// module the name binds to, so referencing it pulls this module. In a
 		// dead module the label is defined unresolved: reachable by name,
@@ -1888,6 +1944,7 @@ function collect(
 			name: string,
 			span: readonly [number, number],
 			aliasGroup?: number,
+			local?: true,
 		): void => {
 			liveness.labelUnits.set(labelModule + SEP + name, unit());
 			rootContentAt(span, labelModule);
@@ -1901,22 +1958,38 @@ function collect(
 				symbolKind: "label",
 				span,
 				aliasGroup,
+				...(local && { local }),
 			});
 		};
 
 		const collectStatement = (statement: Statement, scope?: ForScope): void => {
-			for (const label of statement.labels) {
-				pushLabel(
-					// A macro-stamped label (a param-named definition threaded
-					// through an outer expansion) belongs to the module it binds to.
-					label.identifier.origin ?? moduleId,
-					// Inside a `.for` iteration, body-local labels take their
-					// iteration-hygiene rename.
-					scope?.renames.get(label.identifier.text) ?? label.identifier.text,
-					[label.identifier.start, label.identifier.end],
-					statement.labels[0]!.identifier.start,
-				);
+			// A call's labels carried onto its expansion's first statement sit
+			// outside the expansion: place each at its own level (outermost
+			// first), then enter the statement's full chain for the rest.
+			const hopsList = [
+				...new Set(statement.labels.map((l) => l.depthHops ?? 0)),
+			].sort((a, b) => b - a);
+			for (const hops of hopsList) {
+				syncExpansions(chainOf(statement.expansionTrail, hops));
+				for (const label of statement.labels) {
+					if ((label.depthHops ?? 0) !== hops) continue;
+					pushLabel(
+						// A macro-stamped label (a param-named definition threaded
+						// through an outer expansion) belongs to the module it binds to.
+						label.identifier.origin ?? moduleId,
+						// Inside a `.for` iteration, body-local labels take their
+						// iteration-hygiene rename.
+						scope?.renames.get(label.identifier.text) ?? label.identifier.text,
+						[label.identifier.start, label.identifier.end],
+						statement.labels[0]!.identifier.start,
+						label.identifier.local ||
+							label.identifier.text.startsWith(ANONYMOUS_LABEL)
+							? true
+							: undefined,
+					);
+				}
 			}
+			syncExpansions(chainOf(statement.expansionTrail, 0));
 
 			const content = statement.content;
 			if (!content) return;
@@ -2327,7 +2400,7 @@ function collect(
 						scope,
 						statement.expansionTrail,
 					);
-					collectBody(arm?.body ?? [], scope, "an `.if` arm");
+					collectBody(arm?.body ?? [], scope, "an `.if` arm", false);
 					break;
 				}
 				case "dbgtrace":
@@ -2803,12 +2876,17 @@ function collect(
 			const definitionModule = nameToken.origin ?? moduleId;
 			const entries = new Map<string, Value>();
 			let complete = true;
+			// The dictionary depends on its members (liveness): an alias of the
+			// scope reaching a member through the *value* - `T = S` / `T::m` -
+			// must pull the members' content like the static `S::m` path does.
+			const dictKey = definitionModule + SEP + name;
 			for (const qualified of directNames(block.body)) {
 				const key = qualified.slice(name.length + 1);
 				// Hygiene-renamed definitions (local labels, `.if`-arm and
 				// iteration locals) are not members - their names are
 				// unspellable, so they'd only pollute the dict.
 				if (key.includes("@") || key.includes(SEP)) continue;
+				liveness.addDependency(dictKey, definitionModule + SEP + qualified);
 				const value = scopes.resolve(definitionModule, qualified);
 				if (value === undefined) complete = false;
 				else entries.set(key, value);
@@ -2833,6 +2911,10 @@ function collect(
 		}
 
 		for (const statement of module.statements) collectStatement(statement);
+		// Module end: whatever is still open closes, and no label's run
+		// continues into the next module's text in the same segment.
+		closeSizingUnitsTo(0);
+		pushMarker({ kind: "boundary" });
 		if (rootContent) rootsWithContent.add(moduleId);
 		if (libraryToken) libraries.add(moduleId);
 		if (missingInInstance.size && module.importedAt) {

@@ -2276,10 +2276,16 @@ function resolvePath(
 	env: EvalEnv,
 ): Value | undefined {
 	const origin = path.root.origin;
-	const reportUndefined = (display: string, written: string) => {
+	// `prefixes`: every spelling tried for the root (the root alone, then
+	// with leading keys spent as namespace segments). Defined-but-unresolved
+	// at any of them means the path is *unresolved*, not undefined - which
+	// is what dead code tolerates (`point::member` with `point` a dead
+	// group's scope alias, the same way a bare dead label reads).
+	const reportUndefined = (display: string, prefixes: readonly string[]) => {
 		if (
 			env.strict &&
-			(env.unresolvedIsError !== false || !env.isDefined?.(written, origin))
+			(env.unresolvedIsError !== false ||
+				!prefixes.some((p) => env.isDefined?.(p, origin)))
 		) {
 			env.report(
 				Codes.UndefinedSymbol,
@@ -2312,15 +2318,17 @@ function resolvePath(
 		// root that is defined but merely unresolved this pass also lands
 		// here, and gets the same "undefined" answer it would have got
 		// anyway.)
+		const tried = [written];
 		while (value === undefined && index < path.keys.length) {
 			const token = path.keyTokens[index]!;
 			written += SEP + path.keys[index]!;
 			seen += "::" + path.keys[index]!;
 			value = env.resolve(written, origin, [token.start, token.end]);
+			tried.push(written);
 			index++;
 		}
 		if (value === undefined) {
-			reportUndefined(seen, written);
+			reportUndefined(seen, tried);
 			return undefined;
 		}
 	}
@@ -2358,7 +2366,7 @@ function resolvePath(
 		value = value.entries.get(key);
 		seen += "::" + key;
 		if (value === undefined) {
-			reportUndefined(seen, written); // present, but not resolved (yet)
+			reportUndefined(seen, [written]); // present, but not resolved (yet)
 			return undefined;
 		}
 	}

@@ -625,3 +625,27 @@ test("result.sources lists every file read (no synthetic modules)", async () => 
 	expect(names.some((p) => p.endsWith("/atari/output/xex.spasm"))).toBe(true);
 	expect(names.every((p) => !p.includes("\0"))).toBe(true);
 });
+
+test("liveness reaches a dead group's scope members through an alias of the scope", async () => {
+	// `T = S_` / `T::m` must pull the group like the static `S_::m` would;
+	// and when nothing pulls it, the path reads as unresolved, not undefined.
+	const lib = join(root, "alias-lib.spasm");
+	mkdirSync(root, { recursive: true });
+	writeFileSync(
+		lib,
+		".library\n.group\n.rodata\n.scope S_\nm: .byte 2\n.endscope\n" +
+			"T = S_\n.export e = T::m\nuse = T::m\n.ignore use\n.endgroup\n",
+	);
+	const live = await build(
+		'.import "./alias-lib.spasm"\n.code\nstart:\n\tlda e\n\trts\n.export start\n',
+		"atari",
+	);
+	expect(live.messages).toEqual([]);
+	// lda $2004; rts; then the group's byte.
+	expect(live.bytes.slice(6, 11)).toEqual([0xad, 0x04, 0x20, 0x60, 2]);
+	const dead = await build(
+		'.import "./alias-lib.spasm"\n.code\nstart:\n\trts\n.export start\n',
+		"atari",
+	);
+	expect(dead.messages).toEqual([]);
+});

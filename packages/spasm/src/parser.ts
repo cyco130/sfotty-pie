@@ -2658,6 +2658,13 @@ export interface Label {
 	type: "label";
 	identifier: Token<"identifier">;
 	colonToken: Token<":">;
+	/**
+	 * A call's label carried onto the first statement of its expansion: how
+	 * many innermost hops of that statement's `expansionTrail` are *not* the
+	 * label's - it sits at the call's level, outside the expansion, for
+	 * automatic sizing. Absent (0) for a label written on its own statement.
+	 */
+	depthHops?: number;
 }
 
 export interface Instruction {

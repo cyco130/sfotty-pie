@@ -30,6 +30,9 @@ export type Item =
 			/** Statement identity: labels on one statement share it, so they
 			 * alias - and share an auto-size run. */
 			aliasGroup?: number;
+			/** Written as a local label (`@name`): it never ends another
+			 * label's auto-size run. */
+			local?: true;
 	  }
 	| {
 			kind: "res";
@@ -70,6 +73,14 @@ export type Item =
 			 * text switches segments or a module ends, so a label's run never
 			 * silently continues across either. Renders to nothing. */
 			kind: "boundary";
+	  }
+	| {
+			/** A sizing unit opening or closing - a `.scope` block, one
+			 * `.for`/`.repeat` iteration, or a macro expansion. A label's run
+			 * ends where its own unit ends, and labels in nested units don't
+			 * cut it. Renders to nothing. */
+			kind: "unit";
+			open: boolean;
 	  };
 
 /** A segment accumulates an ordered list of layout items during collection. */
@@ -222,20 +233,41 @@ export function render(
 		// Collect is complete by render time, so declared attributes are final.
 		const attributes = segment.attributes;
 		// Labels define at the end of the walk so each can carry its
-		// *auto-run size*: the bytes from the label to the next boundary - a
-		// user-visible label (hygiene renames, marked by "@", don't cut a
-		// run; same-statement aliases share theirs), an `.org`, a segment
-		// switch or module end ("boundary" items), or the segment's end.
+		// *auto-run size*: the bytes from the label to the next cut - a
+		// non-local label in the same sizing unit (same-statement aliases
+		// share a run), the end of the label's unit (a `.scope`, a loop
+		// iteration, a macro expansion - so an expansion never splits its
+		// host's extent, and a scope's members belong to the label before
+		// it), an `.org`, a segment switch or module end ("boundary" items),
+		// or the segment's end. `depth` is the unit nesting at each item;
+		// it may go negative within a segment (a unit entered in another
+		// segment), which the relative comparisons don't mind.
 		const pending: {
 			item: Extract<Item, { kind: "label" }>;
 			lc: bigint;
 			order: number;
+			depth: number;
 		}[] = [];
-		const cuts: { order: number; lc: bigint; aliasKey?: string }[] = [];
+		// A cut applies to pending labels at `minDepth` or deeper.
+		const cuts: {
+			order: number;
+			lc: bigint;
+			minDepth: number;
+			aliasKey?: string;
+		}[] = [];
 		let order = 0;
+		let depth = 0;
 		for (const item of segment.items) {
 			order++;
 			switch (item.kind) {
+				case "unit":
+					if (item.open) {
+						depth++;
+					} else {
+						cuts.push({ order, lc, minDepth: depth });
+						depth--;
+					}
+					break;
 				case "bytes":
 					// An emplaced segment reserves address space but never reaches
 					// the file - real content there would be silently dropped.
@@ -252,18 +284,19 @@ export function render(
 					lc += BigInt(item.bytes.length);
 					break;
 				case "org":
-					cuts.push({ order, lc });
+					cuts.push({ order, lc, minDepth: -Infinity });
 					lc = item.addr;
 					break;
 				case "boundary":
-					cuts.push({ order, lc });
+					cuts.push({ order, lc, minDepth: -Infinity });
 					break;
 				case "label":
-					pending.push({ item, lc, order });
-					if (!item.name.includes("@")) {
+					pending.push({ item, lc, order, depth });
+					if (!item.local) {
 						cuts.push({
 							order,
 							lc,
+							minDepth: depth,
 							// Same-statement labels are aliases and share a run;
 							// the key lets an alias skip its siblings' cuts.
 							aliasKey:
@@ -456,11 +489,21 @@ export function render(
 			}
 		}
 
-		for (const { item, lc: labelLc, order: labelOrder } of pending) {
-			// The first cut strictly after this label's item - skipping
-			// same-statement aliases, which share the run.
+		for (const {
+			item,
+			lc: labelLc,
+			order: labelOrder,
+			depth: labelDepth,
+		} of pending) {
+			// The first cut strictly after this label's item that reaches its
+			// depth - skipping same-statement aliases, which share the run.
 			const key = item.moduleId + "\0" + (item.aliasGroup ?? item.span[0]);
-			const cut = cuts.find((c) => c.order > labelOrder && c.aliasKey !== key);
+			const cut = cuts.find(
+				(c) =>
+					c.order > labelOrder &&
+					c.aliasKey !== key &&
+					labelDepth >= c.minDepth,
+			);
 			const end = cut ? cut.lc : lc;
 			const size = end >= labelLc ? end - labelLc : 0n;
 			defineLabel(

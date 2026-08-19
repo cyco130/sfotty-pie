@@ -33,7 +33,7 @@ type Reporter = (
 // A param substitutes to an argument operand; a body-local label renames.
 type Substitution =
 	| { kind: "operand"; operand: Operand }
-	| { kind: "rename"; name: string };
+	| { kind: "rename"; name: string; local?: true };
 
 /**
  * Navigation data for the macro namespace, collected during expansion (the
@@ -542,7 +542,7 @@ export function expandModules(
 					if (statement.labels.length && body.length) {
 						body[0] = {
 							...body[0]!,
-							labels: [...statement.labels, ...body[0]!.labels],
+							labels: [...carried(statement.labels), ...body[0]!.labels],
 						};
 					} else if (statement.labels.length) {
 						out.push({ ...statement, content: null });
@@ -643,7 +643,7 @@ export function expandModules(
 						if (statement.labels.length && body.length) {
 							body[0] = {
 								...body[0]!,
-								labels: [...statement.labels, ...body[0]!.labels],
+								labels: [...carried(statement.labels), ...body[0]!.labels],
 							};
 						} else if (statement.labels.length) {
 							out.push({ ...statement, content: null });
@@ -1436,6 +1436,12 @@ const substParent = new WeakMap<
 >();
 const scopeRoots = new WeakSet<Map<string, Substitution>>();
 
+// A call's labels, carried onto its expansion's first statement: one more
+// hop removed from that statement's trail than they were from the call's.
+function carried(labels: readonly Label[]): Label[] {
+	return labels.map((l) => ({ ...l, depthHops: (l.depthHops ?? 0) + 1 }));
+}
+
 // A spliced argument means what it meant where the caller wrote it: mark
 // its identifiers so later scope qualification leaves them alone.
 function fixIdentifiers(expr: Expression): void {
@@ -1476,6 +1482,7 @@ function substituteName(
 			...identifier,
 			text: s.name,
 			origin: identifier.origin ?? origin,
+			...(s.local && { local: true as const }),
 		};
 	}
 	if (s?.kind === "operand") {
@@ -2785,7 +2792,7 @@ function qualifyLocals(
 	if (!defined.size) return;
 	const subst = new Map<string, Substitution>();
 	for (const name of defined) {
-		subst.set(name, { kind: "rename", name: owner + name });
+		subst.set(name, { kind: "rename", name: owner + name, local: true });
 	}
 	for (const statement of statements) {
 		substituteStatement(statement, subst, file, report);

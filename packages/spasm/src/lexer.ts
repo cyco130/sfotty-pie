@@ -318,6 +318,12 @@ interface TypedToken<T extends TokenType = TokenType> {
 	 * not re-capture). The scope-qualification renames leave it alone.
 	 */
 	fixed?: true;
+	/**
+	 * For an identifier that was written as a local label (`@name`), however
+	 * it has been qualified or renamed since. Local labels don't end another
+	 * label's automatic-size run.
+	 */
+	local?: true;
 }
 
 /** One argument-splice site: the param occurrence replaced, in `file`. */

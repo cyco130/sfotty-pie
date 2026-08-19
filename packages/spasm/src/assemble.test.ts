@@ -5295,6 +5295,48 @@ describe("addresses from labels", () => {
 		expect(addrOf(symbols, "table").size).toBe(4n);
 	});
 
+	test("sizing units: a run ends at its unit's end; nested units don't cut it", () => {
+		// A macro-body label spans the body's `.scope` and ends with the
+		// expansion; the scope's members size each other, the last one
+		// ending at `.endscope`; the expansions don't cut the caller's run.
+		const { bytes, messages } = asm(
+			".macro mk .out point\n_self:\n.scope _p\nxcoord: .word 1\nycoord: .word 2\n" +
+				".endscope\npoint = { _self: _self } + _p\n.endmacro\n" +
+				".org $0600\ntable:\nmk a_\nmk b_\n" +
+				".byte .sizeof(a_::_self), .sizeof(a_::xcoord), .sizeof(a_::ycoord), .sizeof(b_::_self)\n" +
+				".scope W_\nfirst: .word 1\nlast: .word 2\n.endscope\n" +
+				".byte .sizeof(W_::first), .sizeof(W_::last), .sizeof(table)\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([
+			1, 0, 2, 0, 1, 0, 2, 0, 4, 2, 2, 4, 1, 0, 2, 0, 2, 2, 19,
+		]);
+	});
+
+	test("a call's own label sits outside the expansion; locals never cut", () => {
+		const { symbols, messages } = asm(
+			".macro chunk\ninner:\n.byte 8, 9\n.endmacro\n" +
+				".org $0600\nroutine: chunk\n@loop:\n.byte 1\n.byte 2\nnext:\n",
+		);
+		expect(messages).toEqual([]);
+		expect(addrOf(symbols, "routine").size).toBe(4n);
+	});
+
+	test("a .for iteration is a unit; a module end cuts", async () => {
+		const { bytes, messages } = asm(
+			".org $0600\ntable:\n.for i : { 1, 2 }\nrow: .byte i, i\n.endfor\n.byte .sizeof(table)\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([1, 1, 2, 2, 5]);
+		const host = memHost({
+			main: '.import "lib"\n.org $0600\nmine:\n.byte 1\n.byte .sizeof(theirs)\n',
+			lib: ".export theirs\ntheirs:\n.byte 7, 7\n",
+		});
+		const r = await assemble("main", host);
+		expect(errors(r)).toEqual([]);
+		expect([...r.output]).toEqual([7, 7, 1, 2]);
+	});
+
 	test(":= constructs; re-labeling an address keeps its base", () => {
 		const { symbols, messages } = asm(
 			"P_ := $0600\nQ_ := P_, size: 4\nR_ := P_ + 2\n",

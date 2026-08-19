@@ -2114,6 +2114,15 @@ function validateBody(
 				check(expr.callee);
 				for (const arg of expr.args) check(arg);
 				break;
+			case "operand-literal":
+				// A spread's shaped item (`(src),y` forwarded in a list).
+				if (
+					expr.operand.type !== "accumulator-operand" &&
+					expr.operand.type !== "register-operand"
+				) {
+					check(expr.operand.expression);
+				}
+				break;
 			default:
 				break;
 		}
@@ -2158,14 +2167,33 @@ function validateBody(
 					break;
 				case "instruction": {
 					// A nested macro call: its shape (arity, keywords, missing
-					// arguments) is knowable without expanding; its arguments
-					// aren't checked (a param used as a defining occurrence
-					// would make the argument a fresh name). Not a macro and
+					// arguments) is knowable without expanding, and so are the
+					// arguments in non-`.out` positions - the `.out` contract
+					// keeps a plain param from defining or forwarding a name,
+					// so those arguments are references. An `.out` argument is
+					// a fresh name the callee defines; skipped. Not a macro and
 					// not an instruction: unknown, now rather than at some
 					// future expansion.
 					const nested = findMacro(content);
 					if (nested) {
-						matchArguments(content, nested.macro, report, file, true);
+						const provided = matchArguments(
+							content,
+							nested.macro,
+							report,
+							file,
+							true,
+						);
+						if (!provided) break;
+						for (const [i, param] of nested.macro.params.entries()) {
+							const arg = provided[i];
+							if (!arg || param.outToken || isBlankOperand(arg)) continue;
+							if (
+								arg.type !== "accumulator-operand" &&
+								arg.type !== "register-operand"
+							) {
+								check(arg.expression);
+							}
+						}
 						break;
 					}
 					// A namespaced call that resolves nowhere is reported by the

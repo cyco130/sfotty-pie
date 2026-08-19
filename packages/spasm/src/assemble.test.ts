@@ -6792,6 +6792,40 @@ describe("never-expanded macro bodies: static checks", () => {
 			asm(src + ".macro m\n\ttwo 1, b_: 2\n.endmacro\n.ignore m\n").messages,
 		).toEqual([]);
 	});
+
+	test("a nested macro call's non-.out arguments are checked; .out ones define", () => {
+		const src =
+			".macro two a_ = 0, b_\n\t.byte a_, b_\n.endmacro\n" +
+			".macro mk .out lbl, v_\nlbl = v_\n.endmacro\n";
+		// Free names inside an argument are references like anywhere else.
+		expect(
+			asm(src + ".macro m p_\n\ttwo F(p_, nope), 2\n.endmacro\n.ignore m\n")
+				.messages,
+		).toEqual([
+			'Undefined symbol "F" in macro "m"',
+			'Undefined symbol "nope" in macro "m"',
+		]);
+		// Params, body locals, defining-site names and `_` blanks are fine;
+		// shaped operands are looked into.
+		expect(
+			asm(
+				"K = 1\n" +
+					src +
+					".macro m p_ = .operand(#0)\nloc:\n\ttwo (loc),y, K + p_\n\ttwo _, b_: 2\n.endmacro\n.ignore m\n",
+			).messages,
+		).toEqual([]);
+		// An `.out` argument is a name the callee defines - not a reference -
+		// and is usable afterwards.
+		expect(
+			asm(
+				src +
+					".macro m\n\tmk fresh, 1\n\ttwo fresh, fresh\n.endmacro\n.ignore m\n",
+			).messages,
+		).toEqual([]);
+		expect(
+			asm(src + ".macro m\n\tmk fresh, nope\n.endmacro\n.ignore m\n").messages,
+		).toEqual(['Undefined symbol "nope" in macro "m"']);
+	});
 });
 
 describe("lint: unused parameters; segment names as expressions", () => {

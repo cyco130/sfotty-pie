@@ -528,14 +528,14 @@ const SPECS: SignatureSpec[] = [
 		name: "is_zeropage",
 		kind: "builtin",
 		params: [p("value", "address")],
-		doc: "1 if the address is marked or resolves zero-page.",
+		doc: "1 if the address is marked zero-page (`.zeropage(x)`, `addrsize: 1`); by-range decisions are `.addressing_mode_name`'s.",
 		returns: "integer",
 	},
 	{
 		name: "is_absolute",
 		kind: "builtin",
 		params: [p("value", "address")],
-		doc: "1 if the address is marked or resolves absolute.",
+		doc: "1 if the address is marked absolute (`.absolute(x)`, `addrsize: 2`); by-range decisions are `.addressing_mode_name`'s.",
 		returns: "integer",
 	},
 	{

@@ -2440,6 +2440,54 @@ describe("reference recording", () => {
 		expect(refAt(result, "t", src, "done")).toBe("t" + SEP + "done");
 	});
 
+	test("free names in a never-expanded macro body and an untaken arm record", async () => {
+		const lib =
+			".export ICIDNO := $2E\n.export .scope Cmd\n\tOPEN = 3\n.endscope\n";
+		const main = [
+			'.import "lib"',
+			"K = 1",
+			".macro m p",
+			"\tldy ICIDNO,x",
+			"\tlda #Cmd::OPEN",
+			"\tbmi found",
+			"\tlda p",
+			"found:",
+			"\t.byte F(2)",
+			".endmacro",
+			"F(q) = q + K",
+			".if 0",
+			"\tlda ICIDNO",
+			".endif",
+			"\tnop",
+			"",
+		].join("\n");
+		const result = await assemble("main", memHost({ main, lib }));
+		expect(errors(result)).toEqual([]);
+		// Imported symbol, scope member path, and a module symbol through an
+		// expression macro - all from the uncalled body.
+		expect(refAt(result, "main", main, "ICIDNO")).toBe("lib" + SEP + "ICIDNO");
+		expect(refAt(result, "main", main, "Cmd")).toBe("lib" + SEP + "Cmd");
+		expect(refAt(result, "main", main, "OPEN")).toBe(
+			"lib" + SEP + "Cmd" + SEP + "OPEN",
+		);
+		expect(refAt(result, "main", main, "F(2)")).toBeUndefined(); // the call, not a name
+		expect(refAt(result, "main", main, "F", main.indexOf("F(2)"))).toBe(
+			"main" + SEP + "F",
+		);
+		// Body locals record nothing (hygienic, unresolvable by text); params
+		// keep their own parameter references.
+		expect(
+			refAt(result, "main", main, "found", main.indexOf("bmi")),
+		).toBeUndefined();
+		expect(refAt(result, "main", main, "p", main.indexOf("lda p") + 4)).toBe(
+			"main" + SEP + SEP + "m" + SEP + "p",
+		);
+		// The untaken arm.
+		expect(refAt(result, "main", main, "ICIDNO", main.indexOf(".if 0"))).toBe(
+			"lib" + SEP + "ICIDNO",
+		);
+	});
+
 	test("local labels record under their qualified names", () => {
 		const src = "start:\n@loop:\n\tbne @loop\n\trts\n";
 		const result = assemble(src, "t");

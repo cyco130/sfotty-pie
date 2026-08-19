@@ -4170,29 +4170,88 @@ function lint(
 			siteKey: file + SEP + token.start + SEP + token.end,
 		});
 	};
+	// Navigation for what evaluation never visits (a never-expanded macro
+	// body, an untaken arm): a free name there records a reference where it
+	// stands, resolved structurally - the same record an expansion would
+	// make (spans dedup). Names bound by an enclosing body (params, labels,
+	// assignments, loop variables) are hygienic and unresolvable by text, so
+	// they are skipped; inside a `.scope` block nothing records (members
+	// qualify). Liveness is settled by now, so recording pulls nothing.
+	const shadow: Set<string>[] = [];
+	let inScopeBlock = 0;
+	const shadowed = (name: string): boolean =>
+		shadow.some((names) => names.has(name));
+	const recordPath = (
+		module: string,
+		root: Token<"identifier">,
+		keys: readonly Token<"identifier">[],
+	): void => {
+		if (inScopeBlock || shadowed(root.text) || root.text === "_") return;
+		const file = root.origin ?? module;
+		let written = root.text;
+		scopes.recordReference(file, written, [root.start, root.end]);
+		for (const key of keys) {
+			written += SEP + key.text;
+			scopes.recordReference(file, written, [key.start, key.end]);
+		}
+	};
 	const mentionExpression = (module: string, expr: Expression): void => {
 		visitExpression(expr, (sub) => {
 			if (sub.type === "identifier") {
 				for (const body of bodyStack) body.names.add(sub.text);
 				const key = scopes.resolutionTarget(module, sub.text);
 				if (key !== undefined) mark(module, key);
+				recordPath(module, sub, []);
 			} else if (sub.type === "member-expression") {
 				// A path: resolve it whole (`lib::X` marks the binding's target).
-				const parts: string[] = [];
+				const parts: Token<"identifier">[] = [];
 				let object: Expression = sub;
 				while (object.type === "member-expression") {
-					parts.unshift(object.member.text);
+					parts.unshift(object.member);
 					object = object.object;
 				}
 				if (object.type === "identifier") {
 					const key = scopes.resolutionTarget(
 						module,
-						[object.text, ...parts].join(SEP),
+						[object.text, ...parts.map((t) => t.text)].join(SEP),
 					);
 					if (key !== undefined) mark(module, key);
+					recordPath(module, object, parts);
 				}
 			}
 		});
+	};
+	// The names a body binds, for the shadow stack (pre-collected: a
+	// forward reference inside the body must not record either).
+	const boundIn = (statements: readonly Statement[], into: Set<string>) => {
+		for (const statement of statements) {
+			for (const label of statement.labels) into.add(label.identifier.text);
+			const content = statement.content;
+			if (!content) continue;
+			switch (content.type) {
+				case "assignment":
+					into.add(content.identifier.text);
+					break;
+				case "if-block":
+					for (const arm of content.arms) boundIn(arm.body, into);
+					break;
+				case "for-block":
+					into.add(content.nameToken.text);
+					boundIn(content.body, into);
+					break;
+				case "repeat-block":
+					boundIn(content.body, into);
+					break;
+				case "scope-block":
+					if (content.nameToken) into.add(content.nameToken.text);
+					break;
+				case "macro":
+					into.add(content.nameToken.text);
+					break;
+				default:
+					break;
+			}
+		}
 	};
 	const mentionStatements = (
 		module: string,
@@ -4206,6 +4265,14 @@ function lint(
 			if (!content) continue;
 			if (content.type === "assignment") {
 				noteBodyDefinition(module, content.identifier);
+				// An expression macro's params shadow within its body.
+				if (content.params) {
+					const params = new Set(content.params.map((p) => p.nameToken.text));
+					shadow.push(params);
+					visitContentExpressions(content, (e) => mentionExpression(module, e));
+					shadow.pop();
+					continue;
+				}
 			}
 			switch (content.type) {
 				case "macro": {
@@ -4214,7 +4281,11 @@ function lint(
 						definitions: [],
 					};
 					bodyStack.push(body);
+					const bound = new Set(content.params.map((p) => p.nameToken.text));
+					boundIn(content.body, bound);
+					shadow.push(bound);
 					mentionStatements(module, content.body);
+					shadow.pop();
 					bodyStack.pop();
 					for (const definition of body.definitions) {
 						if (body.names.has(definition.name)) {
@@ -4230,9 +4301,24 @@ function lint(
 					}
 					break;
 				case "for-block":
-				case "repeat-block":
-				case "scope-block":
+				case "repeat-block": {
+					const bound = new Set<string>();
+					if (content.type === "for-block") {
+						bound.add(content.nameToken.text);
+						mentionExpression(module, content.iterable);
+					} else {
+						mentionExpression(module, content.count);
+					}
+					boundIn(content.body, bound);
+					shadow.push(bound);
 					mentionStatements(module, content.body);
+					shadow.pop();
+					break;
+				}
+				case "scope-block":
+					inScopeBlock++;
+					mentionStatements(module, content.body);
+					inScopeBlock--;
 					break;
 				case "export":
 					if (content.content) {

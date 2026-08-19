@@ -243,6 +243,34 @@ describe("segments", () => {
 		]);
 	});
 
+	test("a placement the roots never reach is reported; labels there don't cascade", () => {
+		// `.emit` written inside a non-root segment that is itself never laid
+		// out: the placement exists, so "never placed" can't fire - and the
+		// undefined-symbol errors for the labels inside are noise on top.
+		expect(
+			asm(
+				'.segment "CODE"\n\tlda bar\n.segment "DATA"\nbar: .byte 1\n.emit "CODE"\n.emit "DATA"\n',
+			).messages,
+		).toEqual([
+			'Segment "CODE" is placed inside "DATA", which never reaches an output - place it from "OUTPUT" (or a segment placed there)',
+			'Segment "DATA" is placed inside itself - place it from "OUTPUT" (or a segment placed there)',
+		]);
+		// A never-placed segment's labels likewise: one report, at the segment.
+		expect(
+			asm(
+				'.segment "CODE"\n\tlda bar\n.segment "DATA"\nbar: .byte 1\n.segment "OUTPUT"\n.emit "CODE"\n',
+			).messages,
+		).toEqual([
+			'Segment "DATA" is never placed - `.emit`, `.emplace`, or `.discard` it',
+		]);
+		// A genuinely undefined name still reports.
+		expect(
+			asm(
+				'.segment "CODE"\n\tlda nope\n.segment "DATA"\nbar: .byte 1\n.segment "OUTPUT"\n.emit "CODE"\n',
+			).messages,
+		).toContain('Undefined symbol "nope"');
+	});
+
 	test(".discard satisfies the consumption check and drops the bytes", () => {
 		const { bytes, messages } = asm(
 			'.discard "A"\n.byte 9\n.segment "A"\n.byte 1\n',
@@ -2935,7 +2963,7 @@ describe("segment stack (.segment(), .push, .pop)", () => {
 
 	test(".segment() evaluates to the current segment's name", () => {
 		const src =
-			'HERE = .segment()\n.rodata\nTHERE = .segment()\n\tnop\n.emit "RODATA"\n';
+			'HERE = .segment()\n.rodata\nTHERE = .segment()\n\tnop\n.segment "OUTPUT"\n.emit "RODATA"\n';
 		const result = assemble(src, "t");
 		expect(errors(result)).toEqual([]);
 		expect(result.symbols.get("HERE")).toBe("OUTPUT");

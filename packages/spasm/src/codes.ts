@@ -167,6 +167,7 @@ export const Codes = {
 	SpreadType: "SP2090",
 	MacroSpread: "SP4022",
 	OutputGap: "SP3063",
+	UnreachedPlacement: "SP3064",
 	ArmSentinelRead: "SP2091",
 	RunWithoutLoad: "SP3052",
 

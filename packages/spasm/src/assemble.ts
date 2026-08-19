@@ -561,6 +561,7 @@ function assembleModules(
 	// annotation below.
 	let finalSegments = new Map<string, Segment>();
 	let finalDiscards = new Map<string, SegmentSite>();
+	let finalRendered = new Map<string, number[]>();
 	let finalCollected: CollectResult | undefined;
 
 	for (let pass = 0; pass < cap; pass++) {
@@ -647,12 +648,18 @@ function assembleModules(
 		const placedAt = new Map<string, SegmentSite>();
 		const loadPlacedAt = new Map<string, SegmentSite>();
 		const runOnlyAt = new Map<string, SegmentSite>();
+		// Which segment holds each segment's first placement (for "placed in
+		// X, which never reaches an output").
+		const placedIn = new Map<string, string>();
 		for (const segment of segments.values()) {
 			for (const item of segment.items) {
 				if (item.kind !== "emit" && item.kind !== "emplace") continue;
 				const site = { span: item.span, moduleId: item.moduleId };
 				const claimsRun = !(item.kind === "emit" && item.loadOnly);
 				const claimsLoad = item.kind === "emit";
+				if (!placedIn.has(item.segment)) {
+					placedIn.set(item.segment, segment.name);
+				}
 				if (claimsRun && !placedAt.has(item.segment))
 					placedAt.set(item.segment, site);
 				if (claimsLoad && !loadPlacedAt.has(item.segment))
@@ -824,6 +831,33 @@ function assembleModules(
 				},
 			);
 		}
+		// A placement the walk from the roots never reached: the segment is
+		// placed, but inside a segment that is itself never laid out (or
+		// inside itself). `.emit`/`.emplace` statements belong in a root, or
+		// in a segment placed from one - the never-placed check above can't
+		// see this, since the placement exists.
+		for (const [name, container] of placedIn) {
+			if (
+				result.rendered.has(name) ||
+				discards.has(name) ||
+				!segments.has(name) ||
+				isOutputRoot(container) ||
+				result.rendered.has(container)
+			) {
+				continue;
+			}
+			const site = placedAt.get(name) ?? loadPlacedAt.get(name);
+			if (!site) continue;
+			report(
+				Codes.UnreachedPlacement,
+				container === name
+					? `Segment "${name}" is placed inside itself - place it from "OUTPUT" (or a segment placed there)`
+					: `Segment "${name}" is placed inside "${container}", which never reaches an output - place it from "OUTPUT" (or a segment placed there)`,
+				site.span,
+				site.moduleId,
+			);
+		}
+		finalRendered = result.rendered;
 		const previous = output;
 		const previousOutputs = outputs;
 		outputs = result.outputs;
@@ -975,6 +1009,47 @@ function assembleModules(
 					file: module.id,
 					symbol: content.nameToken.text,
 				});
+			}
+		}
+	}
+
+	// A label in a segment that was never laid out (not discarded - that's
+	// deliberate, and annotated above) is never defined, so every reference
+	// to it reads as undefined. The segment's own diagnostic (never placed,
+	// placed inside itself, ...) is the real report; the undefined-symbol
+	// errors are noise on top, so they are dropped - matched structurally,
+	// like the discarded ones.
+	const unplacedLabels = new Set<string>();
+	for (const [segName, segment] of finalSegments) {
+		if (
+			finalRendered.has(segName) ||
+			finalDiscards.has(segName) ||
+			isOutputRoot(segName)
+		) {
+			continue;
+		}
+		for (const item of segment.items) {
+			if (item.kind === "label")
+				unplacedLabels.add(item.moduleId + SEP + item.name);
+		}
+	}
+	if (unplacedLabels.size) {
+		const unplacedLabelFor = (
+			fromModule: string | undefined,
+			symbol: string | undefined,
+		): boolean => {
+			if (fromModule === undefined || symbol === undefined) return false;
+			if (unplacedLabels.has(fromModule + SEP + symbol)) return true;
+			const target = scopes.resolutionTarget(fromModule, symbol);
+			return target !== undefined && unplacedLabels.has(target);
+		};
+		for (let i = diagnostics.length - 1; i >= 0; i--) {
+			const diagnostic = diagnostics[i]!;
+			if (
+				diagnostic.code === Codes.UndefinedSymbol &&
+				unplacedLabelFor(diagnostic.file, diagnostic.symbol)
+			) {
+				diagnostics.splice(i, 1);
 			}
 		}
 	}

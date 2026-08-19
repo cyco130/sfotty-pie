@@ -93,6 +93,8 @@ function list(items: Byte["list"]): string {
 
 function content(c: StatementContent): string {
 	switch (c.type) {
+		case "contract-check": // synthesized at expansion, never parsed
+			return "<contract-check>";
 		case "instruction": {
 			const head = [c.mnemonic, ...(c.memberTokens ?? [])]
 				.map((t) => t.text)

@@ -12,6 +12,7 @@ import {
 	type Expression,
 	type ExpansionSite,
 	type Label,
+	type MacroParam,
 	type Macro,
 	type MessageNote,
 	type Operand,
@@ -110,6 +111,9 @@ export function expandModules(
 	// argument is qualified as the body's text it is, and the nested body's
 	// text (another module's) is never renamed by this scope.
 	const scopeGensym = (): number => ++scopeCounter.n;
+	const sourceById = new Map(
+		modules.map((m) => [m.id, m.sourceFile.source] as const),
+	);
 	// Reference recording, deduped by span: a macro expanded N times visits
 	// the same body tokens N times.
 	const seenSpans = new Set<string>();
@@ -522,12 +526,14 @@ export function expandModules(
 					content.memberTokens.at(-1)!,
 					macroKey(found.definingId, found.key),
 				);
+				const defaulted = new Set<number>();
 				const args = callArgs(
 					content,
 					found.macro,
 					report,
 					scopeId,
 					found.definingId,
+					defaulted,
 				);
 				if (args) {
 					const body = expandCall(
@@ -537,6 +543,9 @@ export function expandModules(
 						args,
 						() => ++counter,
 						report,
+						sourceById.get(found.definingId),
+						scopeId,
+						defaulted,
 					);
 					walkScopeBlocks(body, found.definingId, scopeGensym, report);
 					if (statement.labels.length && body.length) {
@@ -622,12 +631,14 @@ export function expandModules(
 						macroKey(found.definingId, found.key),
 					);
 					recordKeywordRefs(content, found, scopeId, recordRef);
+					const defaulted = new Set<number>();
 					const args = callArgs(
 						content,
 						found.macro,
 						report,
 						scopeId,
 						found.definingId,
+						defaulted,
 					);
 					if (args) {
 						const body = expandCall(
@@ -637,6 +648,9 @@ export function expandModules(
 							args,
 							() => ++counter,
 							report,
+							sourceById.get(found.definingId),
+							scopeId,
+							defaulted,
 						);
 						walkScopeBlocks(body, found.definingId, scopeGensym, report);
 						// Carry the call's own labels onto the first expanded statement.
@@ -756,10 +770,13 @@ function callArgs(
 	report: Reporter,
 	file: string,
 	definingId: string,
+	/** Filled with the indexes that took their default - a contract
+	 * violation on one must still name the call in its notes. */
+	defaulted?: Set<number>,
 ): Operand[] | undefined {
 	const provided = matchArguments(call, macro, report, file);
 	if (!provided) return undefined;
-	return fillDefaults(provided, macro, report, definingId);
+	return fillDefaults(provided, macro, report, definingId, defaulted);
 }
 
 /**
@@ -940,6 +957,7 @@ function fillDefaults(
 	macro: Macro,
 	report: Reporter,
 	definingId: string,
+	defaulted?: Set<number>,
 ): Operand[] {
 	const filled: Operand[] = [];
 	const subst = new Map<string, Substitution>();
@@ -947,6 +965,7 @@ function fillDefaults(
 		const param = macro.params[i]!;
 		let arg = provided[i];
 		if (arg === undefined) {
+			defaulted?.add(i);
 			arg = substituteOperand(
 				structuredClone(param.defaultOperand!),
 				subst,
@@ -1014,6 +1033,18 @@ function checkDefaults(macro: Macro, report: Reporter, file: string): void {
 // doesn't (per iteration).
 function validateParams(macro: Macro, report: Reporter, file: string): void {
 	if (!macro.params.length) return;
+	// An `.out` argument is a fresh name the body defines - there is no
+	// value for a contract to check.
+	for (const param of macro.params) {
+		if (param.outToken && param.contract) {
+			report(
+				Codes.ContractOnOut,
+				`\`.out\` parameter "${param.nameToken.text}" cannot take a contract - the argument is a name the body defines, not a value`,
+				getExpressionLocation(param.contract),
+				file,
+			);
+		}
+	}
 	const direct = new Set<string>();
 	const inArm = new Set<string>();
 	const walk = (
@@ -1089,6 +1120,10 @@ function recordParamUses(
 			if (!shadowed?.has(token.text)) visitIf(token);
 		});
 	};
+	// A contract reference is a use - `len: len <= .sizeof(dst)` uses both.
+	for (const param of macro.params) {
+		if (param.contract) walkExpr(param.contract);
+	}
 	const walk = (statements: readonly Statement[]): void => {
 		for (const statement of statements) {
 			for (const label of statement.labels) visitIf(label.identifier);
@@ -1252,6 +1287,32 @@ function attachTrail(
 	stamp(body);
 }
 
+// A contract that is *syntactically* a bare name - an identifier, a `::`
+// path, or a builtin reference - is applied to its own parameter:
+// `message: .is_string` means `.is_string(message)`. Anything else is used
+// as written (it names the parameter itself). Decided on syntax, before
+// substitution, so no runtime function-detection is involved.
+function isBareNameContract(expr: Expression): boolean {
+	return (
+		expr.type === "identifier" ||
+		expr.type === "builtin-reference" ||
+		(expr.type === "member-expression" && isBareNameContract(expr.object))
+	);
+}
+
+function sugaredContract(contract: Expression, param: MacroParam): Expression {
+	if (!isBareNameContract(contract)) return contract;
+	const at = getExpressionLocation(contract);
+	const token = { start: at[0], end: at[1], origin: undefined };
+	return {
+		type: "call-expression",
+		callee: contract,
+		openingBracketToken: { ...token, type: "(", text: "(" },
+		args: [{ ...param.nameToken }],
+		closingBracketToken: { ...token, type: ")", text: ")" },
+	};
+}
+
 function expandCall(
 	macro: Macro,
 	definingId: string,
@@ -1259,6 +1320,13 @@ function expandCall(
 	args: Operand[],
 	gensym: () => number,
 	report: Reporter,
+	/** The defining module's source, for the contract text in diagnostics. */
+	source?: string,
+	/** The module whose text the call statement is - where unstamped
+	 * argument tokens live (contract violations point at the argument). */
+	callerId?: string,
+	/** Which parameter indexes took their default. */
+	defaulted?: ReadonlySet<number>,
 ): Statement[] {
 	const subst = new Map<string, Substitution>();
 	const suffix = `@${gensym()}`;
@@ -1296,6 +1364,54 @@ function expandCall(
 	for (const statement of body) {
 		substituteStatement(statement, subst, definingId, report);
 	}
+	// Parameter contracts: one synthetic check statement per contract, at
+	// the head of the expansion - evaluated per pass where the call stands
+	// (see the collector). Arguments splice in like body text.
+	const checks: Statement[] = [];
+	for (const [i, param] of macro.params.entries()) {
+		if (!param.contract || param.outToken) continue;
+		const contractSpan = getExpressionLocation(param.contract);
+		const expression = substituteExpr(
+			structuredClone(sugaredContract(param.contract, param)),
+			subst,
+			definingId,
+			report,
+		);
+		// A violation points at the argument as written - or at the default
+		// the call took, in the macro's header.
+		const arg = args[i]!;
+		const anchor =
+			arg.type === "accumulator-operand" || arg.type === "register-operand"
+				? arg.type === "accumulator-operand"
+					? arg.accumulatorToken
+					: arg.registerToken
+				: getExpressionAnchorToken(arg.expression);
+		checks.push({
+			type: "statement",
+			labels: [],
+			content: {
+				type: "contract-check",
+				expression,
+				macroName: macro.nameToken.text,
+				paramName: param.nameToken.text,
+				contractSpan,
+				contractFile: definingId,
+				// A bare-name contract reports in its applied form:
+				// `.is_string(buffer)`, not `.is_string`.
+				contractText: source
+					? source.slice(contractSpan[0], contractSpan[1]) +
+						(isBareNameContract(param.contract)
+							? `(${param.nameToken.text})`
+							: "")
+					: undefined,
+				argSpan: getOperandLocation(arg),
+				argFile: anchor?.origin ?? callerId ?? definingId,
+				...(defaulted?.has(i) && { defaulted: true as const }),
+			},
+			newline: null,
+		});
+	}
+	body.unshift(...checks);
 	return body;
 }
 
@@ -2366,6 +2482,11 @@ function validateBody(
 			}
 		}
 	};
+	// Contracts are body text too: their free names resolve where the macro
+	// is defined.
+	for (const param of macro.params) {
+		if (param.contract) check(param.contract);
+	}
 	walk(macro.body);
 }
 

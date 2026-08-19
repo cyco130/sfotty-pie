@@ -25,6 +25,7 @@ For the JavaScript API and the CLI, see the [readme](./readme.md); for the assem
   - [Segment maps](#segment-maps)
   - [Lints](#lints)
 - [Macros](#macros)
+  - [Parameter contracts](#parameter-contracts)
   - [The format macro pattern](#the-format-macro-pattern)
   - [The standard segments](#the-standard-segments)
   - [The default output](#the-default-output)
@@ -559,6 +560,30 @@ Other rules:
 - `.import`, `.export`, and `.macro` are not allowed inside a body.
 - Macros share the mnemonic namespace and are visible to the defining module plus (when exported with `.export .macro`) to its importers - by bare name through a splat import, or as `ns::name args` through a namespaced import (one level: `binding::macro`).
 
+### Parameter contracts
+
+A parameter can declare a **contract** - an expression, checked at every call, with all of the macro's parameters in scope:
+
+```
+.macro print message: .is_string
+	put_line #0, message
+.endmacro
+
+.macro copy dst, len: len <= .sizeof(dst)
+	...
+.endmacro
+
+	print 42        ; error: `print` requires `.is_string(message)`
+```
+
+The contract goes after the name, before the default: `name: contract = default`. A contract that is syntactically a bare name - an identifier, a `::` path, or a builtin reference - is applied to its own parameter (`message: .is_string` means `.is_string(message)`); anything else is used as written and must name the parameters it checks, which is what makes cross-parameter contracts like `len <= .sizeof(dst)` possible. Keyword-only and spread parameters take contracts too (a spread's binds to the overflow list: `...rest: .length(rest) <= 2`); an `.out` parameter takes none - its argument is a name the body defines, not a value.
+
+Inside a contract, `=` is illegal - the first top-level `=` starts the default - so write `==` for equality (it means the same thing everywhere).
+
+A contract must yield an integer: nonzero passes, zero reports - pointing at the offending argument as written, or at the default the call took (with the call in the notes). Contracts are body text - free names resolve in the defining module, and defaults are checked per call like any argument (a cross-parameter contract can only be judged against real arguments). Like everything else, contracts evaluate every pass, so they may read anything link-time - sizes, addresses, `*`.
+
+A failed contract does not prevent the expansion (structure never depends on iteration), but it **suppresses the expansion's other diagnostics** - the garbage argument would otherwise fail again, deeper and more cryptically, in every statement that uses it. Every violated contract of one call still reports, and nested calls inside a poisoned expansion stay quiet too.
+
 ### The format macro pattern
 
 Output formats are ordinary exported macros that script segment layout, taking the program's entry point (and anything else they need) as parameters. The Atari XEX format used by the samples:
@@ -814,6 +839,7 @@ If the pass cap is hit without convergence (rare - it requires pathological layo
 | `.export ...`                                              | [Modules](#modules)                                                |
 | `.macro name params` ... `.endmacro`                       | [Macros](#macros)                                                  |
 | `.out` (parameter marker)                                  | [Macros](#macros)                                                  |
+| `name: contract = default` (parameter contract)            | [Parameter contracts](#parameter-contracts)                        |
 | `.scope NAME` ... `.endscope`                              | [Scopes](#scopes)                                                  |
 | `.outer::name` (one scope level out; chains)               | [Scopes](#scopes)                                                  |
 | `_` (argument: take the default / discard an `.out`)       | [Macros](#macros)                                                  |

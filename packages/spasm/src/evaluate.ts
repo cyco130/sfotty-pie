@@ -14,6 +14,7 @@ import {
 	type MessageNote,
 	type PrefixExpression,
 	type SegmentExpression,
+	type ExpansionSite,
 } from "./parser.ts";
 import { SEP } from "./symbols.ts";
 import { TARGETS, type ResolvedTarget } from "./target.ts";
@@ -85,6 +86,11 @@ export interface EvalEnv {
 			/** The span is a deliberately chosen site (an `.error` anchor):
 			 * narration must not relocate the diagnostic to the call. */
 			anchored?: boolean;
+			/** The expansion trail of the failing statement, for contract
+			 * poisoning (see assemble's per-pass reporter). */
+			trail?: readonly ExpansionSite[];
+			/** A contract check's own call site, exempt from suppression. */
+			contractSite?: ExpansionSite;
 		},
 	): void;
 	/**

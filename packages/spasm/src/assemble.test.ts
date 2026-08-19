@@ -6926,6 +6926,175 @@ describe("load vs run placement: .emit_load / .emplace_run", () => {
 	});
 });
 
+describe("parameter contracts", () => {
+	test("a bare-name contract applies to its own parameter", () => {
+		const src =
+			".macro print message: .is_string\n\t.byte message\n.endmacro\n";
+		expect(asm(src + 'print "hi"\n').messages).toEqual([]);
+		expect(asm(src + "print 42\n").messages).toEqual([
+			"`print` requires `.is_string(message)`",
+		]);
+	});
+
+	test("an expression contract sees all parameters; violations report per param", () => {
+		const src =
+			".macro two a_: .is_integer, b_: .is_integer\n\t.byte a_, b_\n.endmacro\n" +
+			".macro cross dst, len: len <= .sizeof(dst)\n\t.byte len\n.endmacro\n";
+		// Both sibling violations of one call report.
+		expect(asm(src + 'two "x", "y"\n').messages).toEqual([
+			"`two` requires `.is_integer(a_)`",
+			"`two` requires `.is_integer(b_)`",
+		]);
+		// Cross-parameter: len checks against the other argument's size.
+		expect(
+			asm(src + ".org $0600\nbuf: .res 4\nend:\ncross buf, 3\n").messages,
+		).toEqual([]);
+		expect(
+			asm(src + ".org $0600\nbuf: .res 4\nend:\ncross buf, 9\n").messages,
+		).toEqual(["`cross` requires `len <= .sizeof(dst)`"]);
+	});
+
+	test("a failed contract reports at the call and suppresses the expansion's errors", () => {
+		// Without the contract, `.word "s"` reports twice; with it, one
+		// violation - the body's cascade is suppressed.
+		const bare = asm(
+			'.macro emitw v_\n\t.word v_\n\t.word v_\n.endmacro\nemitw "s"\n',
+		);
+		expect(bare.messages).toEqual(["A string is not allowed in `.word`"]);
+		const r = asm(
+			'.macro emitw v_: .is_integer\n\t.word v_\n\t.word v_\n.endmacro\nemitw "s"\n',
+		);
+		expect(r.messages).toEqual(["`emitw` requires `.is_integer(v_)`"]);
+		// A poisoned call suppresses nested calls' diagnostics too.
+		const nested = asm(
+			".macro inner v_\n\t.word v_\n.endmacro\n" +
+				".macro outer v_: .is_integer\n\tinner v_\n\tinner v_\n.endmacro\n" +
+				'outer "s"\n',
+		);
+		expect(nested.messages).toEqual(["`outer` requires `.is_integer(v_)`"]);
+		// A passing call next to a failing one is untouched. (Poisoning
+		// suppresses diagnostics, not bytes: the failing call still lays
+		// out - errors mean no output anyway.)
+		const mixed = asm(
+			".macro emitb v_: .is_integer\n\t.word v_\n.endmacro\n" +
+				'emitb 5\nemitb "s"\n',
+		);
+		expect(mixed.messages).toEqual(["`emitb` requires `.is_integer(v_)`"]);
+		expect(mixed.bytes).toEqual([5, 0, 0, 0]);
+	});
+
+	test("the violation points at the argument; the contract is the body note", async () => {
+		const main = '.import "lib"\nprint 42\n';
+		const host = memHost({
+			main,
+			lib: ".export .macro print message: .is_string\n\t.byte message\n.endmacro\n",
+		});
+		const r = await assemble("main", host);
+		const error = r.diagnostics.find((d) => d.code === "SP4023")!;
+		expect(error.file).toBe("main");
+		expect([error.start, error.end]).toEqual([
+			main.indexOf("42"),
+			main.indexOf("42") + 2,
+		]);
+		expect(error.notes?.map((n) => [n.message, n.file, n.origin])).toEqual([
+			["In the body of `print`", "lib", true],
+		]);
+	});
+
+	test("a defaulted parameter's violation points at the default and names the call", () => {
+		const src =
+			".macro pair foo, bar: foo > bar = .operand(3)\n\t.byte foo, bar\n.endmacro\npair 2\n";
+		const r = assemble(src, "t");
+		const error = r.diagnostics.find((d) => d.code === "SP4023")!;
+		// Primary at the `3` inside `.operand(3)`; the call as a note.
+		expect([error.start, error.end]).toEqual([
+			src.indexOf("(3)") + 1,
+			src.indexOf("(3)") + 2,
+		]);
+		expect(error.notes?.map((n) => n.message)).toEqual([
+			"While expanding `pair`",
+			"In the body of `pair`",
+		]);
+	});
+
+	test("defaults are checked per call, cross-param contracts included", () => {
+		const src =
+			".macro pair foo, bar: foo > bar = .operand(3)\n\t.byte foo, bar\n.endmacro\n";
+		expect(asm(src + "pair 5\n").messages).toEqual([]); // 5 > 3
+		expect(asm(src + "pair 2\n").messages).toEqual([
+			"`pair` requires `foo > bar`",
+		]);
+		expect(asm(src + "pair 9, 8\n").messages).toEqual([]);
+	});
+
+	test("a contract must yield an integer", () => {
+		expect(
+			asm('.macro m v_: "yes"\n\t.byte v_\n.endmacro\nm 1\n').messages,
+		).toEqual(['`m`: the contract of "v_" must yield an integer']);
+	});
+
+	test("`=` inside a contract is illegal - `==` compares", () => {
+		expect(
+			asm(".macro m v_: v_ == 3\n\t.byte v_\n.endmacro\nm 3\n").messages,
+		).toEqual([]);
+		expect(
+			asm(".macro m v_: (v_ = 3)\n\t.byte v_\n.endmacro\nm 3\n").messages,
+		).toEqual([
+			"Inside a contract, `=` starts the default - write `==` for equality",
+			'Unknown mnemonic "m"', // the broken header defines no macro
+		]);
+		// Unparenthesized, the `=` starts the default: contract is `v_`,
+		// default is `3` - legal, and truthy for a non-zero argument.
+		expect(
+			asm(".macro m v_: v_ = 3\n\t.byte v_\n.endmacro\nm\n").bytes,
+		).toEqual([3]);
+	});
+
+	test("an `.out` parameter cannot take a contract", () => {
+		expect(
+			asm(
+				".macro mk .out point: .is_integer\npoint = 1\n.endmacro\nmk p\n.byte p\n",
+			).messages,
+		).toEqual([
+			'`.out` parameter "point" cannot take a contract - the argument is a name the body defines, not a value',
+		]);
+	});
+
+	test("contracts are body text: free names resolve at the definition", () => {
+		// A never-expanded macro's contract with an undefined name reports.
+		expect(
+			asm(".macro m v_: nope(v_)\n\t.byte v_\n.endmacro\n.ignore m\n").messages,
+		).toEqual(['Undefined symbol "nope" in macro "m"']);
+		// A defining-module helper resolves.
+		const src =
+			"limit = 9\n.macro m v_: v_ <= limit\n\t.byte v_\n.endmacro\n.ignore m\n";
+		expect(asm(src).messages).toEqual([]);
+	});
+
+	test("a parameter used only by contracts is not unused", () => {
+		expect(
+			asm(
+				".macro m dst, len: len <= .sizeof(dst)\n\t.byte len\n.endmacro\n.ignore m\n",
+			).warnings,
+		).toEqual([]);
+	});
+
+	test("keyword-only and spread parameters take contracts", () => {
+		const src =
+			".macro m .kwonly mode: .is_integer = .operand(0)\n\t.byte mode\n.endmacro\n";
+		expect(asm(src + "m mode: 7\n").bytes).toEqual([7]);
+		expect(asm(src + 'm mode: "x"\n').messages).toEqual([
+			"`m` requires `.is_integer(mode)`",
+		]);
+		const spread =
+			".macro s ...rest: .length(rest) <= 2\n\t.byte .length(rest)\n.endmacro\n";
+		expect(asm(spread + "s 1, 2\n").bytes).toEqual([2]);
+		expect(asm(spread + "s 1, 2, 3\n").messages).toEqual([
+			"`s` requires `.length(rest) <= 2`",
+		]);
+	});
+});
+
 describe("never-expanded macro bodies: static checks", () => {
 	test("an unknown mnemonic in an unexpanded body is reported", () => {
 		expect(

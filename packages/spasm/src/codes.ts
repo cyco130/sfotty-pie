@@ -18,6 +18,7 @@ export const Codes = {
 	UnknownEscape: "SP1003",
 	MixedAggregateEntries: "SP1004",
 	RegisterAsName: "SP1005",
+	ContractEquals: "SP1006",
 
 	// 2xxx - symbols, values, and evaluation
 	UndefinedSymbol: "SP2001",
@@ -202,6 +203,8 @@ export const Codes = {
 	KeywordArgsOnInstruction: "SP3037",
 	DirectiveInForBody: "SP4020",
 	DirectiveInScope: "SP4021",
+	ContractViolated: "SP4023",
+	ContractOnOut: "SP4024",
 
 	// 5xxx - modules
 	ImportCycle: "SP5001",

@@ -1584,6 +1584,12 @@ class Parser {
 				return this.#infix(this.#token, precedence, 3, head);
 
 			case "=":
+				// Inside a contract, `=` is reserved (it starts the default);
+				// the expression ends here and `#macroParams` takes over. A
+				// nested `=` errors in `#expect` with the `==` hint.
+				if (this.#noPlainEquals) return null;
+				return this.#infix(this.#token, precedence, 4, head);
+
 			case "!=":
 			case "<":
 			case ">":
@@ -1660,9 +1666,22 @@ class Parser {
 				keywordOnly = true;
 				this.#consume();
 				const spreadName = this.#expect("identifier");
+				// The spread takes a contract like any parameter (it binds to
+				// the overflow list); it has no default (implicitly empty).
+				let spreadContract: Expression | undefined;
+				if ((this.#token.type as TokenType) === ":") {
+					this.#consume();
+					this.#noPlainEquals = true;
+					try {
+						spreadContract = this.#expression(1);
+					} finally {
+						this.#noPlainEquals = false;
+					}
+				}
 				params.push({
 					outToken: null,
 					nameToken: spreadName,
+					contract: spreadContract,
 					spread: true,
 				});
 				if ((this.#token.type as TokenType) !== ",") break;
@@ -1681,6 +1700,18 @@ class Parser {
 				this.#consume();
 			}
 			const nameTokenParam = this.#expect("identifier");
+			// `name: expr` - the contract. `=` inside it is illegal (write
+			// `==`), so the first top-level `=` starts the default.
+			let contract: Expression | undefined;
+			if ((this.#token.type as TokenType) === ":") {
+				this.#consume();
+				this.#noPlainEquals = true;
+				try {
+					contract = this.#expression(1);
+				} finally {
+					this.#noPlainEquals = false;
+				}
+			}
 			// `name = operand` - a default argument. Parsed as an
 			// operand, since that is what an argument is: `= 5`,
 			// `= "RODATA"`, and `= #5` all work.
@@ -1695,6 +1726,7 @@ class Parser {
 			params.push({
 				outToken,
 				nameToken: nameTokenParam,
+				contract,
 				defaultOperand,
 				...(keywordOnly && { keywordOnly: true as const }),
 			});
@@ -1705,7 +1737,18 @@ class Parser {
 		}
 	}
 
+	/** Set while parsing a macro parameter's contract expression: `=` does
+	 * not bind (the first top-level one starts the default). */
+	#noPlainEquals = false;
+
 	#expect<T extends TokenType[]>(...types: T) {
+		if (this.#noPlainEquals && this.#token.type === "=") {
+			const error = new ParseError(this.#token, ["an expression"]);
+			error.code = Codes.ContractEquals;
+			error.message =
+				"Inside a contract, `=` starts the default - write `==` for equality";
+			throw error;
+		}
 		if (!types.includes(this.#token.type)) {
 			// A register where a name goes (a parameter, label, key, scope or
 			// loop name): the word is reserved - say so, instead of "identifier
@@ -2400,6 +2443,32 @@ export interface Statement {
 	expansionTrail?: readonly ExpansionSite[];
 }
 
+/**
+ * A parameter-contract check, synthesized at macro expansion (never parsed):
+ * the contract expression with the arguments spliced in, evaluated per pass
+ * where the call stood. A falsy result reports at the call and poisons the
+ * expansion - diagnostics from its statements are suppressed for the pass.
+ */
+export interface ContractCheck {
+	type: "contract-check";
+	/** The contract, arguments substituted (bare-name sugar applied). */
+	expression: Expression;
+	macroName: string;
+	paramName: string;
+	/** The contract as written, in the defining module. */
+	contractSpan: readonly [number, number];
+	contractFile: string;
+	/** The contract's source text, for the diagnostic. */
+	contractText?: string;
+	/** The argument as written (or the default the call took): where a
+	 * violation points. */
+	argSpan: readonly [number, number];
+	argFile: string;
+	/** The parameter took its default: the span is in the macro header, so
+	 * the violation's notes must still name the call. */
+	defaulted?: true;
+}
+
 /** One hop of a macro-expansion trail: the call to `macro` at this span. */
 export interface ExpansionSite {
 	macro: string;
@@ -2441,7 +2510,8 @@ export type StatementContent =
 	| AddrData
 	| ForBlock
 	| RepeatBlock
-	| ScopeBlock;
+	| ScopeBlock
+	| ContractCheck;
 
 /**
  * `.for element : list ... .endfor` (C++ range-for style). Iterative, like
@@ -3069,6 +3139,10 @@ export interface SegmentShorthand {
 export interface MacroParam {
 	outToken: Token<"out"> | null;
 	nameToken: Token<"identifier">;
+	/** `name: expr` - the parameter's contract, an expression with the
+	 * macro's parameters in scope, checked per call (see ContractCheck).
+	 * Inside it `=` is illegal (it starts the default) - equality is `==`. */
+	contract?: Expression;
 	/** `name = operand` - the default argument, definition-side (its free
 	 * names resolve in the defining module). Trailing params only. */
 	defaultOperand?: Operand;

@@ -137,6 +137,12 @@ type Reporter = (
 		/** The span is a deliberately chosen site (an `.error` anchor, a
 		 * caller's argument): narration must not relocate it to the call. */
 		anchored?: boolean;
+		/** The expansion trail of the statement the diagnostic came from -
+		 * contract poisoning suppresses by it (see the per-pass reporter). */
+		trail?: readonly ExpansionSite[];
+		/** Set while a contract check evaluates: its own call's site, exempt
+		 * from suppression so sibling checks of one call all report. */
+		contractSite?: ExpansionSite;
 	},
 ) => void;
 
@@ -655,7 +661,20 @@ function assembleModules(
 		// Dedup on identity: a definition-site error in a macro body fires
 		// once per expansion; distinct problems always differ in span or file.
 		const seen = new Set<string>();
+		// Calls whose parameter contract failed this pass: diagnostics from
+		// their expansions (nested calls included - the trail runs through
+		// the poisoned site) are suppressed, killing the garbage-argument
+		// cascade. The site of the failing check itself is exempt, so every
+		// violated contract of one call reports.
+		const poisoned = new Set<ExpansionSite>();
 		const report: Reporter = (code, message, span, file, options) => {
+			if (
+				options?.trail?.some(
+					(site) => poisoned.has(site) && site !== options.contractSite,
+				)
+			) {
+				return;
+			}
 			// A narrated diagnostic - raised inside a macro or function body,
 			// reached through expansion/application hops - reports at the
 			// outermost hop, the source-level call: that is where the reader
@@ -746,6 +765,7 @@ function assembleModules(
 			target,
 			liveness,
 			finalVariables,
+			(site) => poisoned.add(site),
 		);
 		const { segments, firstSeen, discards } = collected;
 		// A `.library` module may not import a module with root content - that
@@ -925,6 +945,7 @@ function assembleModules(
 						...(options?.notes ?? []),
 					],
 					symbol: options?.symbol,
+					trail: options?.trail,
 				}),
 			bases,
 		);
@@ -1572,6 +1593,7 @@ function collect(
 	target: ResolvedTarget,
 	liveness: Liveness,
 	previousVariables: ReadonlyMap<string, Value | undefined>,
+	poison: (site: ExpansionSite) => void = () => {},
 ): CollectResult {
 	const segments = new Map<string, Segment>();
 	const firstSeen = new Map<string, SegmentSite>();
@@ -2386,6 +2408,87 @@ function collect(
 					defining.key = outerDefining;
 					variables.set(key, value);
 					scopes.assign(key, value);
+					break;
+				}
+				case "contract-check": {
+					// A parameter contract, evaluated per pass where the call
+					// stands. Falsy poisons the call: the expansion's other
+					// diagnostics are suppressed for the pass (the check's own
+					// site is exempt, so sibling contracts still report).
+					const site = statement.expansionTrail?.[0];
+					const taggedReport: Reporter = (c, m, sp, f, options) =>
+						report(c, m, sp, f, {
+							...options,
+							trail: statement.expansionTrail,
+							...(site && { contractSite: site }),
+						});
+					const env = narratedEnv(
+						scopedEnv(
+							moduleEnv(
+								moduleId,
+								scopes,
+								locationOf(currentName),
+								taggedReport,
+								target,
+								hooks,
+							),
+							scope,
+						),
+						statement.expansionTrail,
+						moduleId,
+					);
+					const value = evaluate(content.expression, env);
+					if (value === undefined) {
+						// Unresolved (or a reported error inside the contract):
+						// stay quiet - the cause is reported by the evaluation -
+						// but keep the expansion's cascade suppressed.
+						if (site) poison(site);
+						break;
+					}
+					if (typeof value === "bigint" && value !== 0n) break; // pass
+					const message =
+						typeof value === "bigint"
+							? content.contractText
+								? `\`${content.macroName}\` requires \`${content.contractText}\``
+								: `\`${content.macroName}\` requires "${content.paramName}" to satisfy its contract`
+							: `\`${content.macroName}\`: the contract of "${content.paramName}" must yield an integer`;
+					// Anchored at the offending argument (or the default the
+					// call took); the chain beyond the immediate call narrates
+					// as plain notes, the contract itself last (its `origin`
+					// flag is what mirrors it in the defining file).
+					// The immediate call is implied by the primary span - except
+					// when the default was taken (the span is in the header) or
+					// the argument text lives elsewhere: then the call stays.
+					const outward = content.defaulted
+						? (statement.expansionTrail ?? [])
+						: (statement.expansionTrail?.slice(1) ?? []);
+					taggedReport(
+						Codes.ContractViolated,
+						message,
+						content.argSpan,
+						content.argFile,
+						{
+							anchored: true,
+							notes: [
+								...expansionNotes(
+									outward,
+									[],
+									content.argSpan,
+									content.argFile,
+									undefined,
+									false,
+								),
+								{
+									message: `In the body of \`${content.macroName}\``,
+									start: content.contractSpan[0],
+									end: content.contractSpan[1],
+									file: content.contractFile,
+									origin: true,
+								},
+							],
+						},
+					);
+					if (site) poison(site);
 					break;
 				}
 				case "scope-block":
@@ -3401,6 +3504,7 @@ function narratedEnv(
 			const notes = expansionNotes(trail, splices, span, file ?? moduleId);
 			env.report(code, message, span, file, {
 				...options,
+				trail: options?.trail ?? trail,
 				notes: [...notes, ...(options?.notes ?? [])],
 			});
 		},
@@ -4040,7 +4144,7 @@ function collectContent(
 						message,
 						span,
 						file,
-						notes.length ? { notes } : undefined,
+						notes.length || trail?.length ? { notes, trail } : undefined,
 					);
 				},
 			});

@@ -39,6 +39,8 @@ function expr(e: Expression): string {
 			return `<${operand(e.operand)}>`;
 		case "cpu-expression":
 			return `.cpu::${e.member.text}`;
+		case "outer-expression":
+			return `${".outer::".repeat(e.levels)}${e.name.text}`;
 		case "register-expression":
 			return `reg(${e.token.text})`;
 		case "dbgchannel-expression":
@@ -545,6 +547,37 @@ describe("error recovery inside blocks", () => {
 		// The macro parsed as one statement, followed by the assignment.
 		expect(module.statements.map((s) => s.content?.type)).toEqual([
 			"macro",
+			"assignment",
+		]);
+	});
+
+	test("a register name where a name goes is named as such", () => {
+		const { errors } = parse(
+			new SourceFile("t", ".macro m p, x\nnop\n.endmacro\n"),
+		);
+		expect(errors.map((e) => e.message)).toEqual([
+			"`x` is a register name and cannot be used as a name - write `x_` or a longer name",
+		]);
+		expect(
+			parse(new SourceFile("t", ".for a : { 1 }\n")).errors.map(
+				(e) => e.message,
+			),
+		).toEqual([
+			"`a` is a register name and cannot be used as a name - write `a_` or a longer name",
+		]);
+	});
+
+	test("a broken macro header skips the body - one error, not the body at top level", () => {
+		const { errors, module } = parse(
+			new SourceFile(
+				"t",
+				".macro m .out p, y\n\txcoord: .word y\n.endmacro\nK = 1\n",
+			),
+		);
+		expect(errors.map((e) => e.message)).toEqual([
+			"`y` is a register name and cannot be used as a name - write `y_` or a longer name",
+		]);
+		expect(module.statements.map((s) => s.content?.type)).toEqual([
 			"assignment",
 		]);
 	});

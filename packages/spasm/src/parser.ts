@@ -671,68 +671,27 @@ class Parser {
 				this.#consume();
 				const nameToken = this.#expect("identifier");
 				const params: MacroParam[] = [];
-				let keywordOnly = false;
-				while (
-					this.#token.type === "identifier" ||
-					this.#token.type === "out" ||
-					this.#token.type === "kwonly" ||
-					this.#token.type === "..."
-				) {
-					// `...name` - the spread parameter, collecting the positional
-					// overflow as a list; everything after it is keyword-only.
-					if (this.#token.type === "...") {
-						if (keywordOnly) {
-							throw new ParseError(this.#token, [
-								"a parameter (the spread parameter comes before the keyword-only ones)",
-							]);
-						}
-						keywordOnly = true;
-						this.#consume();
-						const spreadName = this.#expect("identifier");
-						params.push({
-							outToken: null,
-							nameToken: spreadName,
-							spread: true,
-						});
-						if ((this.#token.type as TokenType) !== ",") break;
-						this.#consume();
-						continue;
-					}
-					// `.kwonly name` - this parameter and everything after it are
-					// keyword-only (repeating the marker is harmless).
-					if (this.#token.type === "kwonly") {
-						keywordOnly = true;
+				try {
+					this.#macroParams(params);
+					// A register where the next parameter would go (`, x`) ends
+					// the list early: name the real problem.
+					const t = this.#token.type as TokenType;
+					if (t === "a" || t === "x" || t === "y") this.#expect("identifier");
+					this.#expect("newline");
+				} catch (error) {
+					// A broken header: skip the body too, so it isn't parsed as
+					// module-level text (a wall of unrelated errors) - the caller's
+					// recovery then lands on the line after `.endmacro`.
+					if (!(error instanceof ParseError)) throw error;
+					while (
+						(this.#token.type as TokenType) !== "endmacro" &&
+						(this.#token.type as TokenType) !== "eof"
+					) {
 						this.#consume();
 					}
-					let outToken: Token<"out"> | null = null;
-					if ((this.#token.type as TokenType) === "out") {
-						outToken = this.#token as Token<"out">;
-						this.#consume();
-					}
-					const nameTokenParam = this.#expect("identifier");
-					// `name = operand` - a default argument. Parsed as an
-					// operand, since that is what an argument is: `= 5`,
-					// `= "RODATA"`, and `= #5` all work.
-					let defaultOperand: Operand | undefined;
-					if ((this.#token.type as TokenType) === "=") {
-						this.#consume();
-						defaultOperand = this.#operand() ?? undefined;
-						if (!defaultOperand) {
-							throw new ParseError(this.#token, ["operand"]);
-						}
-					}
-					params.push({
-						outToken,
-						nameToken: nameTokenParam,
-						defaultOperand,
-						...(keywordOnly && { keywordOnly: true as const }),
-					});
-					// Commas are required between params (a trailing one before
-					// the newline is tolerated, like everywhere else).
-					if ((this.#token.type as TokenType) !== ",") break;
-					this.#consume();
+					if ((this.#token.type as TokenType) === "endmacro") this.#consume();
+					throw error;
 				}
-				this.#expect("newline");
 				const body: Statement[] = [];
 				while (
 					this.#token.type !== "endmacro" &&
@@ -1487,6 +1446,22 @@ class Parser {
 				};
 			}
 
+			// `.outer::name` - `name` as it reads one `.scope` level out; each
+			// further `.outer::` steps one more level. Lowered statically by the
+			// scope-qualification passes (see macros.ts); never evaluated.
+			case "outer": {
+				this.#consume();
+				this.#expect("::");
+				let levels = 1;
+				while ((this.#token.type as TokenType) === "outer") {
+					this.#consume();
+					this.#expect("::");
+					levels++;
+				}
+				const name = this.#expect("identifier");
+				return { type: "outer-expression", outerToken: token, levels, name };
+			}
+
 			// Bare `a`/`x`/`y` - the registers are already reserved words, so in
 			// expression position they can only mean the live register value.
 			case "a":
@@ -1664,8 +1639,87 @@ class Parser {
 		};
 	}
 
+	// The parameter list of a `.macro` header, up to (not including) the
+	// newline.
+	#macroParams(params: MacroParam[]): void {
+		let keywordOnly = false;
+		while (
+			this.#token.type === "identifier" ||
+			this.#token.type === "out" ||
+			this.#token.type === "kwonly" ||
+			this.#token.type === "..."
+		) {
+			// `...name` - the spread parameter, collecting the positional
+			// overflow as a list; everything after it is keyword-only.
+			if (this.#token.type === "...") {
+				if (keywordOnly) {
+					throw new ParseError(this.#token, [
+						"a parameter (the spread parameter comes before the keyword-only ones)",
+					]);
+				}
+				keywordOnly = true;
+				this.#consume();
+				const spreadName = this.#expect("identifier");
+				params.push({
+					outToken: null,
+					nameToken: spreadName,
+					spread: true,
+				});
+				if ((this.#token.type as TokenType) !== ",") break;
+				this.#consume();
+				continue;
+			}
+			// `.kwonly name` - this parameter and everything after it are
+			// keyword-only (repeating the marker is harmless).
+			if (this.#token.type === "kwonly") {
+				keywordOnly = true;
+				this.#consume();
+			}
+			let outToken: Token<"out"> | null = null;
+			if ((this.#token.type as TokenType) === "out") {
+				outToken = this.#token as Token<"out">;
+				this.#consume();
+			}
+			const nameTokenParam = this.#expect("identifier");
+			// `name = operand` - a default argument. Parsed as an
+			// operand, since that is what an argument is: `= 5`,
+			// `= "RODATA"`, and `= #5` all work.
+			let defaultOperand: Operand | undefined;
+			if ((this.#token.type as TokenType) === "=") {
+				this.#consume();
+				defaultOperand = this.#operand() ?? undefined;
+				if (!defaultOperand) {
+					throw new ParseError(this.#token, ["operand"]);
+				}
+			}
+			params.push({
+				outToken,
+				nameToken: nameTokenParam,
+				defaultOperand,
+				...(keywordOnly && { keywordOnly: true as const }),
+			});
+			// Commas are required between params (a trailing one before
+			// the newline is tolerated, like everywhere else).
+			if ((this.#token.type as TokenType) !== ",") break;
+			this.#consume();
+		}
+	}
+
 	#expect<T extends TokenType[]>(...types: T) {
 		if (!types.includes(this.#token.type)) {
+			// A register where a name goes (a parameter, label, key, scope or
+			// loop name): the word is reserved - say so, instead of "identifier
+			// expected" against something that looks exactly like one.
+			const t = this.#token.type;
+			if (
+				types.includes("identifier") &&
+				(t === "a" || t === "x" || t === "y")
+			) {
+				const error = new ParseError(this.#token, ["identifier"]);
+				error.code = Codes.RegisterAsName;
+				error.message = `\`${t}\` is a register name and cannot be used as a name - write \`${t}_\` or a longer name`;
+				throw error;
+			}
 			throw new ParseError(
 				this.#token,
 				types.map((t) => (DOT_KEYWORDS.includes(t as any) ? `.${t}` : t)),
@@ -1980,6 +2034,8 @@ export function getExpressionLocation(
 			return [expression.start, expression.end];
 		case "cpu-expression":
 			return [expression.cpuToken.start, expression.member.end];
+		case "outer-expression":
+			return [expression.outerToken.start, expression.name.end];
 		case "register-expression":
 			return [expression.token.start, expression.token.end];
 		case "dbgchannel-expression":
@@ -2147,6 +2203,8 @@ export function getExpressionAnchorToken(
 			return expression.nullToken;
 		case "cpu-expression":
 			return expression.cpuToken;
+		case "outer-expression":
+			return expression.outerToken;
 		case "register-expression":
 			return expression.token;
 		case "dbgchannel-expression":
@@ -3041,6 +3099,7 @@ export type Expression =
 	| OperandLiteral
 	| NullLiteral
 	| CpuExpression
+	| OuterExpression
 	| RegisterExpression
 	| DbgChannelExpression
 	| ConditionalExpression
@@ -3113,6 +3172,20 @@ export interface CpuExpression {
 	cpuToken: Token<"cpu">;
 	colonColonToken: Token<"::">;
 	member: Token<"identifier" | "a" | "x" | "y">;
+}
+
+/**
+ * `.outer::name` (`levels` = 1), `.outer::.outer::name` (2), ... - `name` as
+ * it reads that many `.scope` levels out from where it is written: past the
+ * enclosing scope's members (which would otherwise shadow it), and, inside a
+ * macro body, reaching the parameters and body locals. Lowered away by the
+ * static scope passes; reaching the evaluator is an error.
+ */
+export interface OuterExpression {
+	type: "outer-expression";
+	outerToken: Token<"outer">;
+	levels: number;
+	name: Token<"identifier">;
 }
 
 /**

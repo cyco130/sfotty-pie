@@ -5035,6 +5035,94 @@ describe(".scope", () => {
 		expect(messages).toEqual(['Undefined symbol "P_::v"']);
 	});
 
+	test("a macro-body scope aliased through .out works from another module", async () => {
+		// The scope name renames and stamps to the defining module; its
+		// members must land there too, or the dictionary is never complete.
+		const host = memHost({
+			main:
+				'.import "lib"\n.org $0600\n' +
+				"\tlda p::xcoord\n\tlda q::ycoord\nmk p, 1, 2\nmk q, 3, 4\n",
+			lib:
+				".export .macro mk .out pt, x_, y_\n" +
+				".scope P_\nxcoord: .word x_\nycoord: .word y_\n.endscope\n" +
+				"pt = P_\n.endmacro\n",
+		});
+		const r = await assemble("main", host);
+		expect(errors(r)).toEqual([]);
+		expect([...r.output]).toEqual([
+			0xad, 0x06, 0x06, 0xad, 0x0c, 0x06, 1, 0, 2, 0, 3, 0, 4, 0,
+		]);
+	});
+
+	test(".outer:: reads a name past the scope's own members, per level", () => {
+		const { bytes, messages } = asm(
+			"v = 1\n.scope A_\nv = 2\n.scope B_\nv = 3\n" +
+				".byte v, .outer::v, .outer::.outer::v\n.endscope\n" +
+				".byte v, .outer::v\n.endscope\n.byte A_::v, A_::B_::v\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([3, 2, 1, 2, 1, 2, 3]);
+	});
+
+	test(".outer:: in a macro-body scope reaches the parameters and the module", () => {
+		// `xcoord` is both a parameter and a member; the member shadows, the
+		// caller's argument - itself named `xcoord` - is not captured.
+		const { bytes, messages } = asm(
+			"w = 9\nxcoord = 7\n" +
+				".macro m xcoord, k\n.scope S_\n" +
+				"xcoord: .byte .outer::xcoord\nk: .byte .outer::k, .outer::w\n" +
+				".endscope\n.byte S_::k - S_::xcoord\n.endmacro\n" +
+				"m xcoord, 8\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([7, 8, 9, 1]);
+	});
+
+	test("parameters named like the members they initialize: the keyword idiom", () => {
+		const { bytes, messages } = asm(
+			".macro emit_point .out point, xcoord, ycoord\n.scope _point\n" +
+				"xcoord: .word .outer::xcoord\nycoord: .word .outer::ycoord\n" +
+				".endscope\npoint = _point\n.endmacro\n" +
+				"emit_point p, ...{ xcoord: 10, ycoord: 20 }\n" +
+				".byte p::ycoord - p::xcoord\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([10, 0, 20, 0, 2]);
+	});
+
+	test(".outer:: past the outermost scope, past the macro body, or with none", () => {
+		expect(
+			asm("v = 1\n.scope A_\n.byte .outer::.outer::v\n.endscope\n").messages,
+		).toEqual(["`.outer::` steps past the outermost `.scope` here"]);
+		expect(
+			asm("v = 1\n.macro m\n.byte .outer::v\n.endmacro\nm\n").messages,
+		).toEqual([
+			"`.outer::` steps past the macro body - it counts the `.scope` blocks inside it",
+		]);
+		expect(asm("v = 1\n.byte .outer::v\n").messages).toEqual([
+			"`.outer::` has no enclosing `.scope` here",
+		]);
+	});
+
+	test("a spliced argument is not captured by a body scope's member", () => {
+		const { bytes, messages } = asm(
+			".macro m v\n.scope S_\nk: .byte 1\n.byte v\n.endscope\n.endmacro\n" +
+				"k = 5\nm k\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([1, 5]);
+	});
+
+	test("a body scope's member named in a nested call's argument is the member", () => {
+		const { bytes, messages } = asm(
+			".macro inner p_\n.byte p_\n.endmacro\n" +
+				".macro outerm\n.scope S_\nk = 5\ninner k\n.endscope\n.endmacro\n" +
+				"outerm\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([5]);
+	});
+
 	test("local labels inside a scope stay local, not members", () => {
 		const { bytes, messages } = asm(
 			".org $0600\n.scope S_\nentry:\n@spin:\n\tbne @spin\n.endscope\n" +

@@ -412,6 +412,16 @@ export function evaluate(expr: Expression, env: EvalEnv): Value | undefined {
 		// time. The `.dbg*` directives never route their expressions through
 		// here (they fold, see debug-info.ts), so reaching one is a staging
 		// error - a runtime term outside a debug directive.
+		// Lowered away by the scope passes wherever a `.scope` encloses it;
+		// reaching here means it was written with nothing to step out of.
+		case "outer-expression":
+			env.report(
+				Codes.OuterBeyondScopes,
+				"`.outer::` has no enclosing `.scope` here",
+				getExpressionLocation(expr),
+				expr.outerToken.origin,
+			);
+			return undefined;
 		case "cpu-expression":
 		case "register-expression":
 			env.report(

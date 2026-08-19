@@ -452,6 +452,12 @@ const SPECS: SignatureSpec[] = [
 		params: [],
 		doc: "The build target: `.target::name`, `.target::cpu`, `.target::encoding`.",
 	},
+	{
+		name: "outer",
+		kind: "form",
+		params: [],
+		doc: "A name as it reads one `.scope` level out - past the scope's own members: `.outer::name`; `.outer::.outer::name` steps two levels. Inside a macro body it reaches the parameters and body locals.",
+	},
 	// Builtins - values
 	{ name: "null", kind: "form", params: [], doc: "The null value." },
 	{

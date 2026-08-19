@@ -102,8 +102,14 @@ interface FoundMacro {
 export function expandModules(
 	modules: readonly LoadedModule[],
 	report: Reporter,
+	scopeCounter: { n: number },
 	nav?: MacroNav,
 ): LoadedModule[] {
+	// Body `.scope`s qualify as soon as their expansion lands - before the
+	// body's own nested calls expand, so a member named in a nested call's
+	// argument is qualified as the body's text it is, and the nested body's
+	// text (another module's) is never renamed by this scope.
+	const scopeGensym = (): number => ++scopeCounter.n;
 	// Reference recording, deduped by span: a macro expanded N times visits
 	// the same body tokens N times.
 	const seenSpans = new Set<string>();
@@ -532,6 +538,7 @@ export function expandModules(
 						() => ++counter,
 						report,
 					);
+					walkScopeBlocks(body, found.definingId, scopeGensym, report);
 					if (statement.labels.length && body.length) {
 						body[0] = {
 							...body[0]!,
@@ -631,6 +638,7 @@ export function expandModules(
 							() => ++counter,
 							report,
 						);
+						walkScopeBlocks(body, found.definingId, scopeGensym, report);
 						// Carry the call's own labels onto the first expanded statement.
 						if (statement.labels.length && body.length) {
 							body[0] = {
@@ -1024,8 +1032,10 @@ function validateParams(macro: Macro, report: Reporter, file: string): void {
 			}
 			if (content?.type === "for-block") walk(content.body, false, true);
 			if (content?.type === "repeat-block") walk(content.body, false, true);
-			if (content?.type === "scope-block")
-				walk(content.body, insideArm, perIteration);
+			// A `.scope` body's definitions are the scope's members, reached
+			// through its name - they define nothing at the body's level, so
+			// a same-named plain param is shadowed there, not defined.
+			if (content?.type === "scope-block") walk(content.body, false, true);
 		}
 	};
 	walk(macro.body, false);
@@ -1416,6 +1426,24 @@ export function directNames(statements: readonly Statement[]): Set<string> {
 	return names;
 }
 
+// The substitution maps form a chain through nested `.scope` blocks: each
+// block's map is a copy of its parent's minus the block's own members.
+// `.outer::` walks it (see `substituteExpr`). A map with no parent is a pass
+// root - a macro expansion's, or (marked) a `qualifyScope` run's.
+const substParent = new WeakMap<
+	Map<string, Substitution>,
+	Map<string, Substitution>
+>();
+const scopeRoots = new WeakSet<Map<string, Substitution>>();
+
+// A spliced argument means what it meant where the caller wrote it: mark
+// its identifiers so later scope qualification leaves them alone.
+function fixIdentifiers(expr: Expression): void {
+	visitExpression(expr, (sub) => {
+		if (sub.type === "identifier") sub.fixed = true;
+	});
+}
+
 function substituteStatement(
 	statement: Statement,
 	subst: Map<string, Substitution>,
@@ -1637,10 +1665,24 @@ function substituteContent(
 			// so renaming its occurrences from outside would detach them from
 			// the qualification the scope-scoping pass applies later.
 			const members = directNames(content.body);
-			let inner = subst;
-			if (members.size) {
-				inner = new Map(subst);
-				for (const name of members) inner.delete(name);
+			const inner = new Map(subst);
+			for (const name of members) inner.delete(name);
+			substParent.set(inner, subst);
+			// Not substituted means not stamped either - so stamp the members'
+			// defining occurrences here: they must live in the same module as
+			// the (renamed, stamped) scope name, or the scope's dictionary can't
+			// find them when the macro is expanded from another module.
+			for (const statement of content.body) {
+				for (const label of statement.labels) {
+					label.identifier.origin = label.identifier.origin ?? origin;
+				}
+				const c = statement.content;
+				if (c?.type === "assignment") {
+					c.identifier.origin = c.identifier.origin ?? origin;
+				}
+				if (c?.type === "scope-block" && c.nameToken) {
+					c.nameToken.origin = c.nameToken.origin ?? origin;
+				}
 			}
 			for (const statement of content.body) {
 				substituteStatement(statement, inner, origin, report);
@@ -1765,6 +1807,7 @@ function substituteOperand(
 				clone.type !== "register-operand"
 			) {
 				recordSplice(clone.expression, operand.expression, origin);
+				fixIdentifiers(clone.expression);
 			}
 			return clone;
 		}
@@ -1791,6 +1834,8 @@ function substituteExpr(
 ): Expression {
 	switch (expr.type) {
 		case "identifier": {
+			// Binding already decided (a splice, a lowered `.outer::`).
+			if (expr.fixed) return expr;
 			// An expression-macro param: neither substituted nor stamped - it
 			// binds at application time.
 			if (shadowed?.has(expr.text)) return expr;
@@ -1801,6 +1846,7 @@ function substituteExpr(
 				if (s.operand.type === "simple-operand") {
 					const clone = structuredClone(s.operand.expression);
 					recordSplice(clone, expr, origin);
+					fixIdentifiers(clone);
 					return clone;
 				}
 				// A shaped argument becomes an operand *value* - introspectable
@@ -1810,6 +1856,7 @@ function substituteExpr(
 					operand: structuredClone(s.operand),
 				};
 				recordSplice(literal, expr, origin);
+				fixIdentifiers(literal);
 				return literal;
 			}
 			// Stamped like the defining occurrence in `substituteName`, so
@@ -1821,6 +1868,56 @@ function substituteExpr(
 			// stamped identifier (from an outer expansion's argument) keeps its
 			// binding.
 			return { ...expr, origin: expr.origin ?? origin };
+		}
+		case "outer-expression": {
+			// `name` as it reads `levels` scopes out: walk the map chain that
+			// far and apply what that level has for it. The chain's root is a
+			// macro expansion's (params, body locals) or a qualifyScope run's
+			// (that scope's members). Landing on a map that lacks the name
+			// leaves the form for a later pass - except at a qualifyScope root
+			// (or one step past it), where the remaining meaning is the
+			// surrounding level's plain name, marked so the scopes in between
+			// can't capture it.
+			if (shadowed?.has(expr.name.text)) return expr;
+			let map = subst;
+			let walked = 0;
+			while (walked < expr.levels) {
+				const parent = substParent.get(map);
+				if (!parent) break;
+				map = parent;
+				walked++;
+			}
+			const atRoot = !substParent.has(map);
+			const remaining = expr.levels - walked;
+			const stampedName: Token<"identifier"> = {
+				...expr.name,
+				origin: expr.name.origin ?? origin,
+			};
+			if (remaining === 0 && map.has(expr.name.text)) {
+				return substituteExpr(stampedName, map, origin, report, shadowed);
+			}
+			if (atRoot && scopeRoots.has(map) && remaining <= 1) {
+				return { ...stampedName, fixed: true };
+			}
+			if (atRoot && remaining > 0) {
+				report(
+					Codes.OuterBeyondScopes,
+					scopeRoots.has(map)
+						? "`.outer::` steps past the outermost `.scope` here"
+						: "`.outer::` steps past the macro body - it counts the `.scope` blocks inside it",
+					[expr.outerToken.start, expr.name.end],
+					expr.outerToken.origin ?? origin,
+				);
+				return { ...stampedName, fixed: true };
+			}
+			return {
+				...expr,
+				outerToken: {
+					...expr.outerToken,
+					origin: expr.outerToken.origin ?? origin,
+				},
+				name: stampedName,
+			};
 		}
 		case "prefix-expression":
 		case "weak-expression":
@@ -2096,6 +2193,9 @@ function validateBody(
 				break;
 			case "member-expression":
 				check(expr.object);
+				break;
+			case "outer-expression":
+				check(expr.name);
 				break;
 			case "dict-literal":
 				for (const entry of expr.entries) check(entry.value);
@@ -2911,17 +3011,17 @@ function qualifyScope(
 	// Members: the direct definitions and, through `.if` arms, everything
 	// any arm defines (arms are not scopes; a chain defines its whole union).
 	const members = namesThroughArms(block.body);
-	if (members.size) {
-		const subst = new Map<string, Substitution>();
-		for (const name of members) {
-			subst.set(name, {
-				kind: "rename",
-				name: block.scopeName + SEP + name,
-			});
-		}
-		for (const statement of block.body) {
-			substituteStatement(statement, subst, file, report);
-		}
+	// Always runs (members or not): `.outer::` inside counts this level.
+	const subst = new Map<string, Substitution>();
+	scopeRoots.add(subst);
+	for (const name of members) {
+		subst.set(name, {
+			kind: "rename",
+			name: block.scopeName + SEP + name,
+		});
+	}
+	for (const statement of block.body) {
+		substituteStatement(statement, subst, file, report);
 	}
 	// Outer members renamed; now the inner scopes' turn (their name tokens
 	// carry the outer qualification already).

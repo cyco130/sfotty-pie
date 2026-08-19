@@ -17,6 +17,7 @@ export const Codes = {
 	StrayConditionalKeyword: "SP1002",
 	UnknownEscape: "SP1003",
 	MixedAggregateEntries: "SP1004",
+	RegisterAsName: "SP1005",
 
 	// 2xxx - symbols, values, and evaluation
 	UndefinedSymbol: "SP2001",
@@ -168,6 +169,7 @@ export const Codes = {
 	OutputGap: "SP3063",
 	UnreachedPlacement: "SP3064",
 	ArmSentinelRead: "SP2091",
+	OuterBeyondScopes: "SP2092",
 	RunWithoutLoad: "SP3052",
 
 	// 6xxx - lints (warnings)

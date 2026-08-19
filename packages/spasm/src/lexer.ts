@@ -158,6 +158,7 @@ export const DOT_KEYWORDS = [
 	"dump_text",
 	"cpu",
 	"target",
+	"outer",
 ] as const;
 
 const REGISTER_NAMES = ["a", "x", "y"] as const;
@@ -310,6 +311,13 @@ interface TypedToken<T extends TokenType = TokenType> {
 	 * anchor token; expansion-path diagnostics walk it.
 	 */
 	substitutedAt?: readonly SubstitutionSite[];
+	/**
+	 * For an identifier whose binding is already decided - a spliced macro
+	 * argument (it means what it meant where the caller wrote it) or a name
+	 * lowered from `.outer::` (it names a level the surrounding scopes must
+	 * not re-capture). The scope-qualification renames leave it alone.
+	 */
+	fixed?: true;
 }
 
 /** One argument-splice site: the param occurrence replaced, in `file`. */

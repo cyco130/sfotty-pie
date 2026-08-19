@@ -505,7 +505,7 @@ function assembleModules(
 		references: new Map(),
 		exports: new Map(),
 	};
-	const modules = expandModules(loaded, expandReport, macroNav);
+	const modules = expandModules(loaded, expandReport, scopeCounter, macroNav);
 	// Arm-scope `.if` blocks (also a static, run-once step): names defined
 	// inside arms become arm-local so the outside-visible definition set stays
 	// pass-invariant while arm selection iterates.

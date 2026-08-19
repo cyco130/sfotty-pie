@@ -30,6 +30,7 @@ For the JavaScript API and the CLI, see the [readme](./readme.md); for the assem
   - [The default output](#the-default-output)
 - [Expression macros](#expression-macros)
 - [Dictionaries](#dictionaries)
+- [Scopes](#scopes)
 - [Integers and addresses](#integers-and-addresses)
 - [The multipass model](#the-multipass-model)
 - [Directive reference](#directive-reference)
@@ -693,6 +694,43 @@ A dictionary is an ordinary value. It can be aliased (`Alias = JoystickBits`), p
 
 Entries live inside the value rather than as separate symbols, so a dictionary with an unresolved entry is still a perfectly good dictionary - only that entry is missing. The multipass engine settles entries like anything else, which costs one pass per level of indirection.
 
+## Scopes
+
+A `.scope NAME ... .endscope` block groups definitions under a name, like a dictionary built from statements instead of entries: the block's labels, constants, and nested scopes are its **members**, reached from outside as `NAME::member`, and `NAME` itself is a dictionary value (`Alias = NAME`, `.entries(NAME)`, pass it to a macro). Unlike a dictionary literal a scope body is ordinary text - it lays out bytes, and it may define macros, which are called as `NAME::macro` (an exported scope carries them to importers).
+
+```
+.scope Player
+	pos_x:  .res 1
+	pos_y:  .res 1
+	.macro reset
+		lda #0
+		sta pos_x
+		sta pos_y
+	.endmacro
+.endscope
+
+	Player::reset
+	lda Player::pos_x
+```
+
+Inside the body, members are visible by their plain names and shadow outer names; the body's other names resolve in the enclosing scope as usual. A scope without a name is anonymous - a way to hide helper names. Inside a macro body a `.scope` is hygienic like any body definition: fresh per expansion, members reachable through the scope name only (aliasing the scope to an `.out` parameter is how a macro hands a record to its caller).
+
+**`.outer::name`** reads `name` as it reads one scope level out - past the current scope's members, which would otherwise shadow it - and each further `.outer::` steps one more level (`.outer::.outer::name`). Its main use is a macro whose parameters are named like the members they initialize:
+
+```
+.export .macro emit_point .out point, xcoord, ycoord
+	.scope _point
+		xcoord: .word .outer::xcoord   ; the parameter, not the member
+		ycoord: .word .outer::ycoord
+	.endscope
+	point = _point
+.endmacro
+
+	emit_point p, ...{ xcoord: 10, ycoord: 20 }
+```
+
+From one scope deep inside a macro body, one `.outer::` reaches the body's own level - its parameters and body locals, and through them the defining module's names (that is where a body's free names bind anyway). Stepping past the outermost scope, or past the macro body, is an error; so is `.outer::` with no enclosing scope at all.
+
 ## Integers and addresses
 
 Spasm's numeric values come in two kinds. An **integer** measures - a count, an offset, a bit pattern. An **address** is a _place_: a label, a `:=` definition, `*`, or the result of the `.address()` constructor. Telling them apart is what lets the assembler catch `lda <addr` (you meant `#<addr`), `lda #table` (you meant `#<table`), and `.word` tables of what should have been `.addr`.
@@ -776,6 +814,8 @@ If the pass cap is hit without convergence (rare - it requires pathological layo
 | `.export ...`                                              | [Modules](#modules)                                                |
 | `.macro name params` ... `.endmacro`                       | [Macros](#macros)                                                  |
 | `.out` (parameter marker)                                  | [Macros](#macros)                                                  |
+| `.scope NAME` ... `.endscope`                              | [Scopes](#scopes)                                                  |
+| `.outer::name` (one scope level out; chains)               | [Scopes](#scopes)                                                  |
 | `_` (argument: take the default / discard an `.out`)       | [Macros](#macros)                                                  |
 | `name := expr, size: n, addrsize: n, ...` (attribute tail) | [Integers and addresses](#integers-and-addresses)                  |
 

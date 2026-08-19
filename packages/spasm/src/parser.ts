@@ -2351,6 +2351,7 @@ export type StatementContent =
 	| LibraryDirective
 	| SegmentMapDirective
 	| DefineSegment
+	| ArmSentinel
 	| Segment
 	| Emit
 	| Emplace
@@ -2719,6 +2720,19 @@ export interface AddrData {
 	type: "addr-data";
 	keywordToken: Token<"addr" | "zpaddr" | "rtsaddr">;
 	list: [Expression, Token<",">?][];
+}
+
+/**
+ * Synthesized by `scopeIfArms`, never parsed: at the start of an `.if` arm,
+ * the names the chain's *other* arms define and this one doesn't. Each is
+ * defined as a sentinel when this arm is taken - so a name defined in any
+ * arm is defined by the block whichever arm wins (the definition set stays
+ * pass-invariant), and reading it under the wrong arm is a specific error.
+ */
+export interface ArmSentinel {
+	type: "arm-sentinel";
+	ifToken: Token<"if">;
+	names: Token<"identifier">[];
 }
 
 export interface DefineSegment {

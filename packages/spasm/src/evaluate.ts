@@ -96,6 +96,9 @@ export interface EvalEnv {
 	/** Whether a name is defined (structurally, any value state), for the
 	 * `unresolvedIsError` distinction. Absent = unknown, treated as not. */
 	isDefined?: (name: string, origin?: string) => boolean;
+	/** Whether the name resolves to an `.if` arm's sentinel - defined by
+	 * another arm of the chain than the one taken. */
+	isSentinel?: (name: string, origin?: string) => boolean;
 	/**
 	 * `.final(var)` support: a settable symbol's value at the *end* of the
 	 * previous pass - the forward-looking read ("will any later `.set`
@@ -211,19 +214,27 @@ export function evaluate(expr: Expression, env: EvalEnv): Value | undefined {
 		}
 		case "identifier": {
 			const value = env.resolve(expr.text, expr.origin, [expr.start, expr.end]);
-			if (
-				value === undefined &&
-				env.strict &&
-				(env.unresolvedIsError !== false ||
-					!env.isDefined?.(expr.text, expr.origin))
-			) {
-				env.report(
-					Codes.UndefinedSymbol,
-					`Undefined symbol "${expr.text}"`,
-					getExpressionLocation(expr),
-					expr.origin,
-					{ symbol: expr.text },
-				);
+			if (value === undefined && env.strict) {
+				if (env.isSentinel?.(expr.text, expr.origin)) {
+					env.report(
+						Codes.ArmSentinelRead,
+						`"${expr.text}" is defined in another arm of an \`.if\` - not in the one taken here`,
+						getExpressionLocation(expr),
+						expr.origin,
+						{ symbol: expr.text },
+					);
+				} else if (
+					env.unresolvedIsError !== false ||
+					!env.isDefined?.(expr.text, expr.origin)
+				) {
+					env.report(
+						Codes.UndefinedSymbol,
+						`Undefined symbol "${expr.text}"`,
+						getExpressionLocation(expr),
+						expr.origin,
+						{ symbol: expr.text },
+					);
+				}
 			}
 			return value;
 		}
@@ -933,6 +944,7 @@ function applyFunction(
 		strict: env.strict,
 		unresolvedIsError: env.unresolvedIsError,
 		isDefined: env.isDefined,
+		isSentinel: env.isSentinel,
 		weak: env.weak,
 		finalValue: env.finalValue,
 		depth,

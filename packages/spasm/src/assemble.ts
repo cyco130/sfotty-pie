@@ -1077,6 +1077,11 @@ function assembleModules(
 	// navigate like symbol references. Macro navigation (collected once, at
 	// expansion) merges in under its own key namespace.
 	const definitions = scopes.definitions();
+	// Sentinels (an `.if` arm's placeholders for another arm's names) are
+	// bookkeeping, not definitions anyone navigates to.
+	for (const [key, definition] of definitions) {
+		if (definition.kind === "sentinel") definitions.delete(key);
+	}
 	const references = new Map<string, Reference[]>();
 	// References key by file path (an instance's references join its file's).
 	for (const [file, list] of scopes.references()) {
@@ -2392,6 +2397,32 @@ function collect(
 					});
 					break;
 				}
+				case "arm-sentinel": {
+					// The taken arm defines, as sentinels, the names its chain's
+					// other arms define - the definition set is the same whichever
+					// arm wins; reading one is a specific error (see evaluate).
+					for (const nameToken of content.names) {
+						const labelModule = nameToken.origin ?? moduleId;
+						const name = scope?.renames.get(nameToken.text) ?? nameToken.text;
+						const prior = scopes.defineLocal(
+							labelModule,
+							name,
+							undefined,
+							"sentinel",
+							[content.ifToken.start, content.ifToken.end],
+						);
+						if (prior) {
+							report(
+								Codes.AlreadyDefined,
+								`Symbol "${name}" is already defined`,
+								[content.ifToken.start, content.ifToken.end],
+								labelModule,
+								{ notes: [noteAt("First defined here", prior, labelModule)] },
+							);
+						}
+					}
+					break;
+				}
 				case "endgroup": {
 					if (units.length === 1) {
 						report(
@@ -3040,6 +3071,11 @@ function moduleEnv(
 				scopes.resolutionTarget(module, name) !== undefined
 			);
 		},
+		// A name defined in another arm of an `.if` than the one taken: the
+		// sentinel the taken arm defined for it (a specific error, not
+		// "undefined").
+		isSentinel: (name, origin) =>
+			scopes.resolvedKind(origin ?? moduleId, name)?.kind === "sentinel",
 		target,
 		currentSegment: hooks?.currentSegment,
 		segmentInfo: hooks?.segmentInfo,
@@ -4252,8 +4288,10 @@ function lint(
 			});
 		}
 	};
-	for (const [key, definition] of scopes.definitions())
+	for (const [key, definition] of scopes.definitions()) {
+		if (definition.kind === "sentinel") continue;
 		consider(key, definition, false);
+	}
 	for (const [key, definition] of macroNav.definitions)
 		consider(key, definition, true);
 	for (const site of parameterSites) {

@@ -994,7 +994,12 @@ function validateParams(
 	if (!macro.params.length) return;
 	const direct = new Set<string>();
 	const inArm = new Set<string>();
-	const walk = (statements: readonly Statement[], insideArm: boolean): void => {
+	const walk = (
+		statements: readonly Statement[],
+		insideArm: boolean,
+		perIteration = false,
+	): void => {
+		if (perIteration) return; // a loop body's definitions reach nobody
 		const defs = insideArm ? inArm : direct;
 		for (const statement of statements) {
 			for (const label of statement.labels) defs.add(label.identifier.text);
@@ -1003,9 +1008,10 @@ function validateParams(
 			if (content?.type === "if-block") {
 				for (const arm of content.arms) walk(arm.body, true);
 			}
-			if (content?.type === "for-block") walk(content.body, true);
-			if (content?.type === "repeat-block") walk(content.body, true);
-			if (content?.type === "scope-block") walk(content.body, insideArm);
+			if (content?.type === "for-block") walk(content.body, false, true);
+			if (content?.type === "repeat-block") walk(content.body, false, true);
+			if (content?.type === "scope-block")
+				walk(content.body, insideArm, perIteration);
 			if (content?.type === "instruction") {
 				const callee = getMacro(content.mnemonic.text);
 				if (!callee) continue;
@@ -1024,15 +1030,11 @@ function validateParams(
 	walk(macro.body, false);
 	for (const param of macro.params) {
 		const name = param.nameToken.text;
-		if (inArm.has(name)) {
-			report(
-				Codes.ParamDefinedInArm,
-				`Parameter "${name}" is defined inside an \`.if\` arm - arm definitions are arm-local`,
-				tokenSpan(param.nameToken),
-				file,
-			);
-		} else if (param.outToken) {
-			if (!direct.has(name)) {
+		// An `.if` arm's definition counts (arms aren't scopes; the chain
+		// defines the name whichever arm wins); a `.for`/`.repeat` body's
+		// doesn't (per-iteration).
+		if (param.outToken) {
+			if (!direct.has(name) && !inArm.has(name)) {
 				report(
 					Codes.OutNeverDefined,
 					`\`.out\` parameter "${name}" is never defined in the macro body`,
@@ -1411,6 +1413,13 @@ function substituteContent(
 	report: Reporter,
 ): void {
 	switch (content.type) {
+		case "arm-sentinel":
+			// Defining occurrences: renamed like labels (scope qualification,
+			// hygiene) so the sentinel names the same symbol the arm would.
+			content.names = content.names.map((name) =>
+				substituteName(name, subst, origin, report),
+			);
+			break;
 		case "byte":
 		case "word":
 		case "addr-data":
@@ -2641,25 +2650,39 @@ export function scopeIfArms(
 	modules: readonly LoadedModule[],
 	report: Reporter,
 ): void {
-	let counter = 0;
-	for (const module of modules) {
-		scopeStatements(
-			module.statements,
-			new Map(),
-			module.id,
-			() => ++counter,
-			report,
-		);
-	}
+	for (const module of modules)
+		sentinelStatements(module.statements, module.id, report);
 }
 
-// Walk `statements` looking for `.if` blocks; `outer` holds the enclosing
-// arms' renames (empty at top level). Nested arms shadow outer renames.
-function scopeStatements(
+/**
+ * The names a body defines as seen from outside it: its direct definitions
+ * plus, through nested `.if` chains, everything any of their arms defines
+ * (a chain always defines its whole union - really or as sentinels).
+ * `.for`/`.repeat`/`.scope` bodies are their own scopes and contribute
+ * nothing.
+ */
+export function namesThroughArms(
 	statements: readonly Statement[],
-	outer: Map<string, Substitution>,
+): Set<string> {
+	const names = directNames(statements);
+	for (const statement of statements) {
+		if (statement.content?.type === "if-block") {
+			for (const arm of statement.content.arms) {
+				for (const name of namesThroughArms(arm.body)) names.add(name);
+			}
+		}
+	}
+	return names;
+}
+
+// Walk `statements` looking for `.if` chains (into arms and into
+// `.for`/`.repeat`/`.scope` bodies): reject the structural directives in
+// arms, then give every arm a sentinel statement for the names the chain's
+// other arms define and it doesn't - innermost chains first, so an outer
+// arm sees a nested chain's whole union as defined by it.
+function sentinelStatements(
+	statements: readonly Statement[],
 	file: string,
-	gensym: () => number,
 	report: Reporter,
 ): void {
 	for (const statement of statements) {
@@ -2669,20 +2692,11 @@ function scopeStatements(
 			content?.type === "repeat-block" ||
 			content?.type === "scope-block"
 		) {
-			scopeStatements(content.body, outer, file, gensym, report);
+			sentinelStatements(content.body, file, report);
 			continue;
 		}
 		if (content?.type !== "if-block") continue;
 		for (const arm of content.arms) {
-			// The condition evaluates in the enclosing scope.
-			if (arm.condition && outer.size) {
-				arm.condition = substituteExpr(arm.condition, outer, file, report);
-			}
-			const merged = new Map(outer);
-			const suffix = `@if${gensym()}`;
-			for (const name of directNames(arm.body)) {
-				merged.set(name, { kind: "rename", name: name + suffix });
-			}
 			for (const armStatement of arm.body) {
 				const inner = armStatement.content;
 				const keyword =
@@ -2700,39 +2714,44 @@ function scopeStatements(
 						tokenSpan(keyword),
 						file,
 					);
-					continue;
-				}
-				if (
-					inner?.type === "for-block" ||
-					inner?.type === "repeat-block" ||
-					inner?.type === "scope-block"
-				) {
-					// The arm's renames apply through the body; nested `.if`s
-					// inside it then arm-scope with the same outer renames.
-					if (merged.size) {
-						substituteStatement(armStatement, merged, file, report);
-					}
-					scopeStatements(inner.body, merged, file, gensym, report);
-					continue;
-				}
-				if (inner?.type === "if-block") {
-					// The nested `.if` statement's own labels belong to this arm;
-					// its arms recurse with this arm's renames as the outer scope.
-					if (merged.size) {
-						for (const label of armStatement.labels) {
-							label.identifier = substituteName(
-								label.identifier,
-								merged,
-								file,
-								report,
-							);
-						}
-					}
-					scopeStatements([armStatement], merged, file, gensym, report);
-				} else if (merged.size) {
-					substituteStatement(armStatement, merged, file, report);
 				}
 			}
+			sentinelStatements(arm.body, file, report);
+		}
+		const union = new Set<string>();
+		const perArm = content.arms.map((arm) => namesThroughArms(arm.body));
+		for (const names of perArm) for (const name of names) union.add(name);
+		// A chain without an `.else` has an implicit empty arm: it defines
+		// nothing, so the whole union is sentinel there.
+		const arms = content.arms.map((arm, i) => ({ arm, names: perArm[i]! }));
+		const hasElse = content.arms.some((arm) => !arm.condition);
+		const ifToken = content.arms[0]!.keyword as Token<"if">;
+		if (!hasElse && union.size) {
+			const elseArm: (typeof content.arms)[number] = {
+				keyword: { ...ifToken, type: "else", text: ".else" },
+				condition: null,
+				body: [],
+			};
+			content.arms.push(elseArm);
+			arms.push({ arm: elseArm, names: new Set() });
+		}
+		for (const { arm, names } of arms) {
+			const missing = [...union].filter((name) => !names.has(name));
+			if (!missing.length) continue;
+			arm.body.unshift({
+				type: "statement",
+				labels: [],
+				content: {
+					type: "arm-sentinel",
+					ifToken,
+					names: missing.map((name) => ({
+						...ifToken,
+						type: "identifier" as const,
+						text: name,
+					})),
+				},
+				newline: null,
+			});
 		}
 	}
 }
@@ -2817,7 +2836,9 @@ function qualifyScope(
 	block.scopeName = block.nameToken
 		? block.nameToken.text
 		: `@scope${gensym()}`;
-	const members = directNames(block.body);
+	// Members: the direct definitions and, through `.if` arms, everything
+	// any arm defines (arms are not scopes; a chain defines its whole union).
+	const members = namesThroughArms(block.body);
 	if (members.size) {
 		const subst = new Map<string, Substitution>();
 		for (const name of members) {

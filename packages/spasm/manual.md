@@ -373,7 +373,7 @@ skip:
 
 While `target` is unresolved the long form is used; once the distance is known and fits, the expansion shrinks to a single `bne`. (`130` and `127` account for the branch reaching from `* + 2`.)
 
-**Arms are scopes.** A name defined inside an arm - a label like `skip:` above, or a constant - is local to that arm: it cannot be referenced from outside, and both arms may define the same name without colliding. This is what keeps the program's set of definitions stable while arm selection flips during iteration. To name "the address of whichever arm wins", put the label on the `.if` itself - both arms start there:
+**Arms are not scopes.** A name defined inside an arm - a label like `skip:` above, or a constant - is an ordinary definition of the enclosing scope, visible after the `.endif`; both arms may define the same name (`.if big` / `size = 2` / `.else` / `size = 3` / `.endif` / `.byte size` reads the winner's), and define-once still holds across the block and the outside (`v = 1` above an `.if` that defines `v` again is a redefinition). What keeps the program's set of definitions stable while arm selection flips during iteration: a name defined in _any_ arm is defined by the block whichever arm wins - by the arm that defines it, or as a **sentinel** by every arm that doesn't (a chain without an `.else` has an implicit empty one). Reading a sentinel is a specific error: `"skip" is defined in another arm of an .if - not in the one taken here`. So an arm may define a helper label the outside never uses, or a value the outside reads under every arm; what it can't do is give the outside a name that only sometimes exists. To name "the address of whichever arm wins", a label on the `.if` itself still works - both arms start there:
 
 ```
 handler: .if fast_path
@@ -383,7 +383,7 @@ handler: .if fast_path
 .endif
 ```
 
-To select a _value_ conditionally, use an expression instead of an `.if` (comparison operators return 1 or 0): `size = 2 + (big > 255)`. Arms are also emit-only: `.import`, `.export`, and `.macro` are not allowed inside them, and a macro parameter (including `.out`) may not be defined inside an arm. Everything else - including `.segment` switches, which persist past the `.endif` like any other statement - is ordinary.
+A value can also be selected by an expression (comparison operators return 1 or 0): `size = 2 + (big > 255)`. Arms are emit-only: `.import`, `.export`, and `.macro` are not allowed inside them, and a macro parameter (including `.out`) may not be defined inside an arm. Everything else - including `.segment` switches, which persist past the `.endif` like any other statement - is ordinary.
 
 **`.error message`** reports an assembly error with the given string. On its own it fires unconditionally; inside an `.if` it fires only when its arm is taken, and like all diagnostics it is evaluated against the _converged_ layout - so address-dependent bounds checks fire exactly when the final program actually overflows, never spuriously mid-iteration:
 

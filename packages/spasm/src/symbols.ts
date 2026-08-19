@@ -23,7 +23,9 @@ export type SymbolKind =
 	| "namespace"
 	| "function"
 	| "parameter"
-	| "variable";
+	| "variable"
+	/** An `.if` arm's placeholder for a name another arm defines. */
+	| "sentinel";
 
 interface Entry {
 	value: Value | undefined;

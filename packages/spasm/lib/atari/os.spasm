@@ -2,15 +2,86 @@
 
 .library
 
+; Boot and initialization locations
+
+.export CASINI := $02, size: 2 ; Cassette-boot init vector
+.export WARMST := $08          ; Warm start flag: 0 on power-up, $FF once the OS has been through a start
+.export BOOTQ  := $09          ; Boot flags: bit 0 = disk booted, bit 1 = cassette booted
+.export DOSVEC := $0A, size: 2 ; DOS entry vector (the OS jumps here after booting)
+.export DOSINI := $0C, size: 2 ; DOS/cassette-boot init vector (called on every start)
+
+.export COLDSV := $E477 ; Cold start entry point
+
+; SIO locations
+
+.export DCB := $0300, size: 12 ; Device control block
+
+.export DDEVIC := $0300 ; Device ID
+.export DUNIT  := $0301 ; Unit number
+.export DCOMND := $0302 ; Command
+.export DSTATS := $0303 ; I/O direction on entry, status on exit
+.export DBUFLO := $0304 ; Buffer low byte
+.export DBUFHI := $0305 ; Buffer high byte
+.export DTIMLO := $0306 ; Timeout in units of 64 frames
+.export DUNUSE := $0307 ; Unused
+.export DBYTLO := $0308 ; Byte count (low byte)
+.export DBYTHI := $0309 ; Byte count (high byte)
+.export DAUX1  := $030A ; Auxiliary register 1
+.export DAUX2  := $030B ; Auxiliary register 2
+
+.export SIOV := $E459 ; Serial I/O entry point
+
+; CIO locations
+
+.export ZIOCB := $20, size: 16 ; Zero page copy of current IOCB
+
+.export ICHIDZ := $20          ; Handler ID (HATABS index or $FF if closed)
+.export ICDNOZ := $21          ; Device number
+.export ICCOMZ := $22          ; Command
+.export ICSTAZ := $23          ; Status (Y is saved here)
+.export ICBALZ := $24          ; Buffer address, low byte
+.export ICBAHZ := $25          ; Buffer address, high byte
+.export ICPTLZ := $26          ; Put byte routine address - 1, low byte
+.export ICPTHZ := $27          ; Put byte routine address - 1, high byte
+.export ICBLLZ := $28          ; Buffer length, low byte
+.export ICBLHZ := $29          ; Buffer length, high byte
+.export ICAX1Z := $2A          ; Open mode
+.export ICAX2Z := $2B          ; Secondary open mode
+.export ICSPRZ := $2C, size: 2 ; Free to use within one handler invocation
+.export ICIDNO := $2E          ; Channel number
+.export CIOCHR := $2F          ; Character to be written
+
+.export IOCB := $0340, size: $80 ; I/O control blocks (8 x 16 bytes)
+
+.export ICHID   := $0340 ; Handler ID (HATABS index or $FF if closed)
+.export ICDNO   := $0341 ; Device number
+.export ICCOM   := $0342 ; Command
+.export ICSTA   := $0343 ; Status (Y is saved here)
+.export ICBAL   := $0344 ; Buffer address, low byte
+.export ICBAH   := $0345 ; Buffer address, high byte
+.export ICPTL   := $0346 ; Put byte routine address - 1, low byte
+.export ICPTH   := $0347 ; Put byte routine address - 1, high byte
+.export ICBLL   := $0348 ; Buffer length, low byte
+.export ICBLH   := $0349 ; Buffer length, high byte
+.export ICAX1   := $034A ; Auxiliary byte 1: Open mode
+.export ICAX2   := $034B ; Auxiliary byte 2: Secondary open mode
+.export ICAX3   := $034C ; Auxiliary byte 3: Sector address, low byte
+.export ICAX4   := $034D ; Auxiliary byte 4: Sector address, high byte
+.export ICAX5   := $034E ; Auxiliary byte 5: Offset within sector
+.export ICAX6   := $034F ; Auxiliary byte 6
+
+.export CIOV := $E456 ; CIO entry point
+
+; Screen handler locations
+
 .export SAVMSC  := $58, size: 2 ; Screen output address (value of memory scan counter)
+
+; DOS locations
+
+.export DSKFMS := $018, size: 2 ; (DOS file management system pointer)
+.export DSKUTL := $01A, size: 2 ; (DOS utility pointer)
+
+.export FMSZPG := $43, size: 7 ; DOS zero page area
 
 .export RUNAD  := $02E0, size: 2 ; DOS executable run address
 .export INITAD := $02E2, size: 2 ; DOS executable initialization address
-
-.export WARMST := $08 ; Warm start flag: 0 on power-up, $FF once the OS has been through a start
-.export BOOTQ  := $09 ; Boot flags: bit 0 = disk booted, bit 1 = cassette booted
-.export DOSVEC := $0A, size: 2 ; DOS entry vector (the OS jumps here after booting)
-.export DOSINI := $0C, size: 2 ; DOS/cassette-boot init vector (called on every start)
-.export CASINI := $02, size: 2 ; Cassette-boot init vector
-
-.export Z = .address(100)

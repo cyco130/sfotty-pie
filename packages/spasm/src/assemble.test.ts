@@ -1915,10 +1915,28 @@ describe("conditional assembly (.if/.elseif/.else/.endif)", () => {
 		expect(bytes).toEqual([0xd0, 0x01, 0xea]); // bne fwd; nop
 	});
 
-	test("arm-local names are invisible outside the arm", () => {
-		const { bytes, messages } = asm(".if 1\ntmp: .byte 5\n.endif\n\tlda tmp\n");
-		expect(messages).toEqual(['Undefined symbol "tmp"']);
-		expect(bytes).toEqual([5, 0xad, 0, 0]);
+	test("arm definitions are visible outside; an untaken arm's name is a sentinel", () => {
+		// Arms are not scopes: a name defined in an arm is defined by the
+		// block whichever arm wins - really by the arm that defines it, as a
+		// sentinel by the others - so reading it under the wrong arm is a
+		// specific error, not "undefined".
+		const taken = asm(".if 1\ntmp: .byte 5\n.endif\n\tlda tmp\n");
+		expect(taken.messages).toEqual([]);
+		expect(taken.bytes).toEqual([5, 0xa5, 0]); // lda tmp (zero page: tmp = 0)
+		const untaken = asm(".if 0\ntmp: .byte 5\n.endif\n\tlda tmp\n");
+		expect(untaken.messages).toEqual([
+			'"tmp" is defined in another arm of an `.if` - not in the one taken here',
+		]);
+		// The value idiom: each arm defines it, the winner's value is seen.
+		const value = asm(
+			"big = 1\n.if big\nsize = 2\n.else\nsize = 3\n.endif\n.byte size\n",
+		);
+		expect(value.messages).toEqual([]);
+		expect(value.bytes).toEqual([2]);
+		// Define-once still holds across the block and the outside.
+		expect(asm("v = 1\n.if 1\nv = 2\n.endif\n").messages).toContain(
+			'Symbol "v" is already defined',
+		);
 	});
 
 	test("both arms may define the same name without colliding", () => {
@@ -1938,12 +1956,17 @@ describe("conditional assembly (.if/.elseif/.else/.endif)", () => {
 		expect(bytes).toEqual([0xea, 0x00, 0x04]);
 	});
 
-	test("nested arms shadow the outer arm's locals", () => {
-		const { bytes, messages } = asm(
-			".if 1\nn = 1\n.if 1\nn = 2\n.byte n\n.endif\n.byte n\n.endif\n",
-		);
-		expect(messages).toEqual([]);
-		expect(bytes).toEqual([2, 1]);
+	test("a nested chain defines its union for the enclosing arm; no shadowing", () => {
+		// The inner chain defines `n` (really or as a sentinel), the outer arm
+		// too - the same name twice in one scope is a redefinition.
+		expect(
+			asm(".if 1\nn = 1\n.if 1\nn = 2\n.byte n\n.endif\n.byte n\n.endif\n")
+				.messages,
+		).toContain('Symbol "n" is already defined');
+		// An inner-only definition is visible past the outer .endif.
+		const r = asm(".if 1\n.if 1\nm = 2\n.endif\n.endif\n.byte m\n");
+		expect(r.messages).toEqual([]);
+		expect(r.bytes).toEqual([2]);
 	});
 
 	test("module-level directives are rejected inside arms", () => {
@@ -1975,13 +1998,19 @@ describe("conditional assembly (.if/.elseif/.else/.endif)", () => {
 		expect(bytes.slice(-5)).toEqual([0xf0, 0x03, 0x4c, 0x00, 0x04]);
 	});
 
-	test("a parameter defined inside an arm is rejected at the definition site", () => {
-		expect(
-			asm(".macro m .out name\n.if 1\nname: .byte 1\n.endif\n.endmacro\n")
-				.messages,
-		).toContain(
-			'Parameter "name" is defined inside an `.if` arm - arm definitions are arm-local',
+	test("an .out parameter may be defined inside an arm; the caller sees the winner or a sentinel", () => {
+		const r = asm(
+			".macro m .out name, c\n.if c\nname: .byte 1\n.endif\n.endmacro\nm foo, 1\n.byte <foo\n",
 		);
+		expect(r.messages).toEqual([]);
+		expect(r.bytes).toEqual([1, 0]);
+		expect(
+			asm(
+				".macro m .out name, c\n.if c\nname: .byte 1\n.endif\n.endmacro\nm foo, 0\n.byte <foo\n",
+			).messages,
+		).toEqual([
+			'"foo" is defined in another arm of an `.if` - not in the one taken here',
+		]);
 	});
 });
 

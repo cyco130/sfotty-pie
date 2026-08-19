@@ -108,6 +108,8 @@ function content(c: StatementContent): string {
 			return ".group";
 		case "endgroup":
 			return ".endgroup";
+		case "arm-sentinel":
+			return `<sentinel ${c.names.map((n) => n.text).join(", ")}>`;
 		case "library":
 			return ".library";
 		case "segment-map":

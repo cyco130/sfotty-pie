@@ -1979,13 +1979,15 @@ function evaluateBuiltin(
 			return typeof value === "string" ? 1n : 0n;
 		case "is_address":
 			return isAddressValue(value) ? 1n : 0n;
-		// The mark, not the range: `.is_zeropage(x)` answers exactly
-		// `.addrsize(x) = 1`. An unmarked address is neither - its encoding
-		// resolves by range, and range is a question for `<`/`>` arithmetic.
+		// "Would it encode as zero page / absolute?": the mark when there is
+		// one (`.zeropage(x)`, `addrsize:`), else the range - the encoder's
+		// own decision. An integer (an untyped literal, `.operand_value` of a
+		// literal operand) answers by range too. `.attributes(x)::addrsize`
+		// still exposes the raw mark (`.null` = unmarked).
 		case "is_zeropage":
-			return isAddressValue(value) && value.addrsize === 1 ? 1n : 0n;
+			return effectiveAddrsize(value) === 1 ? 1n : 0n;
 		case "is_absolute":
-			return isAddressValue(value) && value.addrsize === 2 ? 1n : 0n;
+			return effectiveAddrsize(value) === 2 ? 1n : 0n;
 		// `.zeropage(x)`/`.absolute(x)`: sugar for `.address(x, addrsize: N)`.
 		case "zeropage":
 			return constructAddress(value, { addrsize: 1 }, "`.zeropage`", span, env);
@@ -2313,6 +2315,17 @@ function aggregateDepth(value: Value | undefined): number {
 
 /** A value's list entries: a list's own, or the transparent empty `{}`'s
  *  (an empty dictionary is the empty list too); undefined = not a list. */
+/** The width a value would encode at: its mark, else by range (1 for
+ * $00-$FF, 2 otherwise); undefined for a non-address, non-integer. */
+function effectiveAddrsize(value: Value): 1 | 2 | 3 | undefined {
+	if (isAddressValue(value)) {
+		if (value.addrsize !== null) return value.addrsize;
+		return value.base >= 0n && value.base < 0x100n ? 1 : 2;
+	}
+	if (typeof value === "bigint") return value >= 0n && value < 0x100n ? 1 : 2;
+	return undefined;
+}
+
 /** IEEE CRC-32 (the zlib/PNG polynomial $EDB88320, reflected). */
 function crc32(bytes: readonly number[]): number {
 	let crc = 0xffffffff;

@@ -1,0 +1,111 @@
+.library
+
+.export .macro readable_buffer_address .out address, buffer
+	.if .is_string(buffer)
+		.push .segment()
+		.segment "RODATA"
+
+		emitted:
+			.byte buffer, $9B
+
+		.segment .pop()
+	.elseif !.is_simple_operand(buffer) && !.is_indirect_operand(buffer)
+		.error "Buffer must be a string literal, an address label, or an indirect label", buffer
+	.endif
+
+	address = \
+	  .is_string(buffer) ? .operand(#.integer(emitted)) : \
+	  .is_indirect_operand(buffer) ? .operand_value(buffer) : \
+	  buffer
+.endmacro
+
+; .export lda = {
+; 	immediate: $A9,
+; 	zeropage: $A5,
+; 	absolute: $AD,
+; 	zeropage_x_indexed: $B5,
+; 	absolute_x_indexed: $BD,
+; 	absolute_y_indexed: $B9,
+; 	x_indexed_indirect: $A1,
+; 	indirect_y_indexed: $B1,
+; }
+
+.export .macro lea out, in
+	.if .is_string(in)
+		.push .segment()
+		.segment "RODATA"
+
+		label:
+			.byte in
+
+		.segment .pop()
+
+		lda #<label
+		sta out
+		lda #>label
+		sta_hi out
+	.elseif .is_simple_operand(in)
+		lda #<in
+		sta out
+		lda #>in
+		sta_hi out
+	.elseif .is_x_indexed_operand(in)
+		txa
+		clc
+		adc #<.operand_value(in)
+		sta out
+		lda #>.operand_value(in)
+		.if .is_absolute(.operand_value(in))
+			adc #0
+		.endif
+		sta_hi out
+	.elseif .is_y_indexed_operand(in)
+		tya
+		clc
+		adc #<.operand_value(in)
+		sta out
+		lda #>.operand_value(in)
+		adc #0
+		sta_hi out
+	.elseif .is_indirect_operand(in)
+		lda .operand_value(in)
+		sta out
+		lda .operand_value(in) + 1
+		sta_hi out
+	.elseif .is_x_indexed_indirect_operand(in)
+		lda .operand_value(in),x
+		sta out
+		lda .operand_value(in) + 1,x
+		sta_hi out
+	.elseif .is_indirect_y_indexed_operand(in)
+		tya
+		clc
+		adc .operand_value(in)
+		sta out
+		lda .operand_value(in) + 1
+		adc #0
+		sta_hi out
+	.else
+		.error "Illegal argument", in
+	.endif
+.endmacro
+
+.macro sta_hi dst
+	.if .is_simple_operand(dst)
+		sta dst + 1
+	.elseif .is_x_indexed_operand(dst)
+		sta .operand_value(dst) + 1,x
+	.elseif .is_y_indexed_operand(dst)
+		sta .operand_value(dst) + 1,y
+	.elseif .is_x_indexed_indirect_operand(dst)
+		inc .operand_value(dst),x
+		bne :+
+		inc .operand_value(dst) + 1,x
+	:	sta dst
+	.elseif .is_indirect_y_indexed_operand(dst)
+		iny
+		sta dst
+	.else
+		.error "Illegal argument", dst
+	.endif
+.endmacro

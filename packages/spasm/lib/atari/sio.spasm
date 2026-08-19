@@ -1,3 +1,6 @@
+.import "spasm/move"
+.import "atari/_buffer"
+.import "atari/os"
 .library
 
 .export .scope Device
@@ -31,5 +34,16 @@
 ; .export DAUX1  := $030A ; Auxiliary register 1
 ; .export DAUX2  := $030B ; Auxiliary register 2
 
-.export .macro sio_out command, device, unit, buffer, aux, timeout
+.export .macro sio_out command, device, unit, aux, buffer, timeout = .operand(#7)
+	mva device, DDEVIC
+	mva unit, DUNIT
+	mva command, DCOMND
+	mva Direction::COMPUTER_TO_DEVICE, DSTATS
+	mva timeout, DTIMLO
+	mwa aux, DAUX1
+
+	readable_buffer_address addr, buffer
+	mwa addr, DBUFLO
+
+	jsr SIOV
 .endmacro

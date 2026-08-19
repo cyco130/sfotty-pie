@@ -2,6 +2,7 @@
 
 .import "spasm/move"
 .import "atari/os"
+.import "atari/_buffer"
 
 .library
 
@@ -48,23 +49,42 @@
 .endscope
 
 ; Open
-.export .macro open channel, mode, secondary_mode, device_spec
-	ldx channel
+;
+; Examples:
+; ```
+; ; Immediate values require a `#`
+; open #$10, #OpenMode::INPUT, #0, spec_label
+;
+; ; Device/file specifier can be an absolute or zeropage (pointer) variable
+; open #$10, #OpenMode::INPUT, #0, (spec_pointer)
+;
+; ; Device/file specifier can be a string literal, EOL is automatically appended
+; open #0, #OpenMode::OUTPUT, #0, "D1:MYFILE.TXT"
+;
+; ; If the channel index is already in X, pass .null for the channel argument
+; open .null, #OpenMode::OUTPUT, #0, "D1:MYFILE.TXT"
+; ```
+.export .macro open channel, mode, secondary_mode, spec
+	.if channel != .null
+		ldx channel
+	.endif
 
 	mva #OpenMode::OPEN, store_mode(channel, ICCOM)
 	mva mode, store_mode(channel, ICAX1)
 	mva secondary_mode, store_mode(channel, ICAX2)
 
-	readable_buffer_address addr, device_spec
+	readable_buffer_address addr, spec
 
-	mva device_spec, store_mode(channel, ICBAL)
+	mva spec, store_mode(channel, ICBAL)
 
 	jsr CIOV
 .endmacro
 
 ; Write until end of line
-.export .macro write_line channel, buffer
-	ldx channel
+.export .macro put_line channel, buffer
+	.if channel != .null
+		ldx channel
+	.endif
 
 	mva #Command::PUT_LINE, store_mode(channel, ICCOM)
 
@@ -77,21 +97,3 @@
 .endmacro
 
 store_mode(channel, addr) = channel == .operand(#0) ? addr : .operand(addr,x)
-
-.macro readable_buffer_address .out address, buffer
-	.var hack = 0 ; TODO: visibility in if branches
-
-	.if .is_string(buffer)
-		.push .segment()
-		.segment "RODATA"
-
-		emitted:
-			.byte buffer, $9B
-
-		.segment .pop()
-
-		.set hack = emitted
-	.endif
-
-	address = .is_string(buffer) ? .operand(#.integer(hack)) : buffer
-.endmacro

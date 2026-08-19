@@ -335,13 +335,17 @@ describe("addresses", () => {
 		);
 	});
 
-	test("predicates answer the mark, not the range", () => {
+	test("predicates answer the mark when marked, else the range (integers too)", () => {
 		expect(val(".is_address(.address(0))")).toBe(1n);
 		expect(val(".is_address(5)")).toBe(0n);
 		expect(val(".is_zeropage(.zeropage($10))")).toBe(1n);
-		expect(val(".is_zeropage(.address($10))")).toBe(0n);
-		expect(val(".is_absolute(.absolute($10))")).toBe(1n);
-		expect(val(".is_absolute(.zeropage($10))")).toBe(0n);
+		expect(val(".is_zeropage(.address($10))")).toBe(1n); // unmarked: by range
+		expect(val(".is_zeropage(.address($600))")).toBe(0n);
+		expect(val(".is_absolute(.absolute($10))")).toBe(1n); // marked wins
+		expect(val(".is_zeropage(.absolute($10))")).toBe(0n);
+		expect(val(".is_absolute($600)")).toBe(1n); // a plain integer, by range
+		expect(val(".is_zeropage($80)")).toBe(1n);
+		expect(val('.is_zeropage("x")')).toBe(0n);
 	});
 
 	test("addr +/- int moves the place; size drops, addrsize rides", () => {

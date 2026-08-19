@@ -1183,11 +1183,14 @@ function evaluateBuiltin(
 
 		const object = evaluate(positional[0]!, env);
 		if (object === undefined) return undefined;
-		const entries = listEntries(object);
+		// A string slices by character (code point) to a string; a list by
+		// element to a list - same bounds rules.
+		const chars = typeof object === "string" ? [...object] : undefined;
+		const entries = chars ?? listEntries(object);
 		if (entries === undefined) {
 			env.report(
 				Codes.SliceType,
-				`\`.slice\` takes a list, not ${aKind(object)}`,
+				`\`.slice\` takes a list or a string, not ${aKind(object)}`,
 				getExpressionLocation(positional[0]!),
 				origin,
 			);
@@ -1228,10 +1231,9 @@ function evaluateBuiltin(
 			if (value === undefined) return undefined;
 			end = fromEnd(value);
 		}
-		return {
-			type: "list",
-			entries: entries.slice(Number(begin), Number(clamp(end, begin))),
-		};
+		const taken = entries.slice(Number(begin), Number(clamp(end, begin)));
+		if (chars) return (taken as string[]).join("");
+		return { type: "list", entries: taken as Value[] };
 	}
 
 	// `.error(message)` - the expression form of the directive, for

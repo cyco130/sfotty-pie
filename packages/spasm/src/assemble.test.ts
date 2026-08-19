@@ -4154,6 +4154,22 @@ describe(".slice", () => {
 		expect(bytesOf(".slice(T)")).toEqual([10, 11, 12, 13, 14]);
 	});
 
+	test("a string slices by character to a string", () => {
+		const r = asm(
+			'S = "D1:FOO.TXT"\n.byte .slice(S, 3)\n.byte .slice(S, end: 2)\n.byte .slice("h\u00e9llo", 1, count: 2)\n' +
+				'.byte .slice(S, -4) == ".TXT", .slice(S, 0-100) == S, .slice(S, 100) == ""\n',
+		);
+		expect(r.messages).toEqual([]);
+		expect(String.fromCharCode(...r.bytes.slice(0, 7))).toBe("FOO.TXT");
+		expect(String.fromCharCode(...r.bytes.slice(7, 9))).toBe("D1");
+		// "\u00e9l": two characters, three UTF-8 bytes.
+		expect(r.bytes.slice(9, 12)).toEqual([0xc3, 0xa9, 0x6c]);
+		expect(r.bytes.slice(12)).toEqual([1, 1, 1]);
+		expect(asm(".byte .slice(5)\n").messages).toEqual([
+			"`.slice` takes a list or a string, not an integer",
+		]);
+	});
+
 	test("keyword forms: start, end (exclusive), count", () => {
 		expect(bytesOf(".slice(T, start: 1, end: 3)")).toEqual([11, 12]);
 		expect(bytesOf(".slice(T, start: 1, count: 2)")).toEqual([11, 12]);

@@ -627,13 +627,13 @@ const SPECS: SignatureSpec[] = [
 		name: "slice",
 		kind: "builtin",
 		params: [
-			p("list", "list"),
+			p("list", "list | string"),
 			opt("start", "integer", "0", "negative counts from the end"),
 			kw("end", "integer", ".null", "exclusive; negative from the end"),
 			kw("count", "integer", ".null", "instead of `end:`"),
 		],
-		doc: "A sub-list; bounds clamp.",
-		returns: "list",
+		doc: "A sub-list, or a sub-string by character; bounds clamp.",
+		returns: "list | string",
 	},
 	{
 		name: "range",

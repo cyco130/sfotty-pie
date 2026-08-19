@@ -724,8 +724,19 @@ function evaluateActuals(
 			});
 			continue;
 		}
+		// An argument that is itself a parameter of the enclosing application
+		// forwards that parameter's site: `outer(v) = inner(v)` lets
+		// `inner`'s `.error(msg, param)` point at what `outer`'s caller
+		// wrote, the way a macro argument's anchor follows the splice chain.
+		let site: { span: readonly [number, number]; file?: string } = {
+			span,
+			file,
+		};
+		if (arg.type === "identifier" && arg.origin === undefined) {
+			site = env.argumentSites?.get(arg.text) ?? site;
+		}
 		actuals.push({
-			value: { value: evaluate(arg, env), site: { span, file } },
+			value: { value: evaluate(arg, env), site },
 			name: argNames?.[i] ?? undefined,
 			span,
 		});

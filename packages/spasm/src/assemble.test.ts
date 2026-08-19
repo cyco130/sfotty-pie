@@ -5770,6 +5770,22 @@ describe(".error expression form", () => {
 		expect(src.slice(d.notes![0]!.start, d.notes![0]!.end)).toBe(
 			'.error("F: integer expected", v)',
 		);
+		// Forwarded through an outer application, the anchor follows the
+		// argument back to what the outermost caller wrote.
+		const nested =
+			"outer(arg) = inner(arg)\n" +
+			'inner(arg) = .error("Pong!", arg)\n' +
+			'.byte outer("Ping!")\n';
+		const r = assemble(nested, "t");
+		expect(errors(r)).toEqual(["Pong!"]);
+		expect(nested.slice(r.diagnostics[0]!.start, r.diagnostics[0]!.end)).toBe(
+			'"Ping!"',
+		);
+		expect(r.diagnostics[0]!.notes?.map((n) => n.message)).toEqual([
+			"Reported here",
+			'While applying "outer"',
+			'While applying "inner"',
+		]);
 	});
 
 	test("a symbol anchor points at its definition; other anchors at themselves", () => {

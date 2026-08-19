@@ -1608,9 +1608,13 @@ function collect(
 		locationsOf().get(name) ?? bases.get(name) ?? 0n;
 	// The attributes `*` carries in a segment: this pass's declarations once
 	// reached, else the previous pass's, else the defaults (applied by `*`).
-	const attributesOf = (segment: Segment): SegmentAttributes => ({
-		...previous.attributes.get(segment.name),
-		...segment.attributes,
+	// By name, creating nothing: a read (`*`'s attributes) must not conjure
+	// a segment the pass never switched to while live - a dead group's
+	// `.code` leaves `currentName` behind it, and a segment that exists only
+	// by that name would be "never placed".
+	const attributesNamed = (name: string): SegmentAttributes => ({
+		...previous.attributes.get(name),
+		...segments.get(name)?.attributes,
 	});
 	// `.segment(name)`: declared attributes (this pass so far, else last
 	// pass's), and placement from the previous render - or `null` placement
@@ -1856,7 +1860,7 @@ function collect(
 		let debugChannel = "";
 		const hooks: StackHooks = {
 			currentSegment: () => logicalName,
-			currentAttributes: () => attributesOf(current()),
+			currentAttributes: () => attributesNamed(currentName),
 			// `.segment("X")` names a segment as written here: through the
 			// maps (lexical, then the instance's).
 			segmentInfo: (name) => segmentInfo(mapSegmentName(name)),

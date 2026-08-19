@@ -444,6 +444,17 @@ test("default output: a `.library` entry is never wrapped - it lays out nothing"
 	]);
 });
 
+test("a dead group's segment switch conjures no segment for what follows", async () => {
+	// `.code` inside the (dead) group leaves the current segment name
+	// behind; a later definition reads `*`'s attributes there - which must
+	// not create a "CODE" segment nobody places.
+	const r = await build(
+		".library\n.group\n.code\nfoo: rts\n.endgroup\nK = 1\n.export K\n",
+		"atari",
+	);
+	expect(r.messages).toEqual([]);
+});
+
 test("default output: `format` picks a format the target knows; a wrapper-side error is reattributed", async () => {
 	const bin = await build(".code\n\tnop\n", "atari", { format: "bin" });
 	expect(bin.messages).toEqual([]);

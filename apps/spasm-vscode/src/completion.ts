@@ -86,6 +86,8 @@ export function buildCompletions(
 	if (segmentNames) return segmentNames;
 	if (inComment(linePrefix) || inString(linePrefix)) return [];
 
+	const macroParams = macroParamCompletions(linePrefix);
+	if (macroParams) return macroParams;
 	const statement = STATEMENT_PREFIX.test(linePrefix);
 	const path = PATH_PREFIX.exec(linePrefix);
 	if (path) {
@@ -114,6 +116,29 @@ export function buildCompletions(
 	const attributes = attributeCompletions(linePrefix);
 	if (attributes) return attributes;
 	return expressionCompletions(inputs);
+}
+
+// A `.macro NAME ` header with the cursor where a parameter starts: after
+// the name, or after a comma (a `.kwonly` marker may already be there).
+const MACRO_HEADER =
+	/^[ \t]*(?:\.export[ \t]+)?\.macro[ \t]+@?[A-Za-z_]\w*[ \t]+(.*)$/i;
+const PARAM_START = /(?:^|,)[ \t]*(\.kwonly[ \t]+)?\.?\w*$/i;
+
+/** `.out` / `.kwonly` in a macro header's parameter slots - the markers the
+ * statement and expression completions never offer. */
+function macroParamCompletions(
+	linePrefix: string,
+): CompletionCandidate[] | undefined {
+	const header = MACRO_HEADER.exec(linePrefix);
+	if (!header) return undefined;
+	const slot = PARAM_START.exec(header[1]!);
+	if (!slot) return undefined;
+	const markers = slot[1] ? ["out"] : ["out", "kwonly"];
+	return markers.map((name) => ({
+		label: "." + name,
+		kind: KIND.keyword,
+		...signatureDetail(name),
+	}));
 }
 
 // A `:=` definition, up to its RHS: the attribute tail follows at the first

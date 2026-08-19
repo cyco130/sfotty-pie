@@ -427,6 +427,23 @@ test("default output: unmapped exports are errors at the export; lenient skips t
 	]);
 });
 
+test("default output: a `.library` entry is never wrapped - it lays out nothing", async () => {
+	// Its groups are dead (nothing imports it), its exports are an API: no
+	// "nothing to emit", no unmapped-export errors, an empty output.
+	const src =
+		'.library\n.group\n.code\n.export foo\nfoo: rts\n.rodata\n.export bar\nbar: .byte 1\n.endgroup\n.export .macro m\n.segment "X"\n.byte 1\n.endmacro\n';
+	const r = await build(src, "atari");
+	expect(r.messages).toEqual([]);
+	expect(r.bytes).toEqual([]);
+	const explicit = await build(src, "atari", {
+		format: "xex",
+		explicitFormat: true,
+	});
+	expect(explicit.messages).toEqual([
+		'Format "xex" has no effect: the entry is a `.library`, which lays out nothing',
+	]);
+});
+
 test("default output: `format` picks a format the target knows; a wrapper-side error is reattributed", async () => {
 	const bin = await build(".code\n\tnop\n", "atari", { format: "bin" });
 	expect(bin.messages).toEqual([]);

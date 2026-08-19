@@ -363,16 +363,22 @@ async function assembleProject(
 	) {
 		return assembleModules(modules, entryId, loadDiagnostics, options);
 	}
-	if (!needsDefaultOutput(modules)) {
+	// A `.library` entry lays out nothing by declaration (its groups are
+	// dead until something imports and uses them), so there is nothing to
+	// wrap - and its exports are an API, not output arguments.
+	const library = entry.statements.some((s) => s.content?.type === "library");
+	if (library || !needsDefaultOutput(modules)) {
 		if (options?.explicitFormat && options.format) {
-			// An explicit format against an entry that lays itself out would
-			// be ignored - say so instead.
+			// An explicit format against an entry that lays itself out (or a
+			// library, which lays out nothing) would be ignored - say so.
 			loadDiagnostics.push({
 				type: "error",
 				code: Codes.FormatIgnored,
 				start: 0,
 				end: 0,
-				message: `Format "${options.format}" has no effect: the entry lays out its own output (the default output only applies to an entry that emits no segments itself)`,
+				message: library
+					? `Format "${options.format}" has no effect: the entry is a \`.library\`, which lays out nothing`
+					: `Format "${options.format}" has no effect: the entry lays out its own output (the default output only applies to an entry that emits no segments itself)`,
 				file: entryId,
 			});
 		}

@@ -5,9 +5,8 @@
 //
 // Formals: every parameter is named; a parameter may have a default; the
 // list may hold a `...` marker after which parameters are keyword-only
-// (they can't be filled positionally). Within each of the two groups
-// (positional-capable, keyword-only) a parameter without a default may not
-// follow one with a default - middle defaults are banned. A `...name`
+// (they can't be filled positionally). A default may sit anywhere - a
+// positional call skips it with `_`, a blank actual. A `...name`
 // spread parameter collects the positional overflow as a list (nameable by
 // keyword to pass a list directly; implicitly empty); parameters after it
 // are keyword-only.
@@ -17,6 +16,7 @@
 // positional-capable parameters (more than there are is an arity error);
 // each keyword names a parameter not yet filled (unknown or already-filled
 // names are errors); what's left takes its default, or is missing.
+// Positional `_` takes a slot and gives nothing (the default).
 import type { Token } from "./lexer.ts";
 import { Codes } from "./codes.ts";
 
@@ -171,24 +171,4 @@ export function bindArguments<T>(
 		}
 	}
 	return provided;
-}
-
-/**
- * Validate a formal list at definition: a parameter without a default may
- * not follow one with a default within its group. Returns the offending
- * parameter's index, or -1.
- */
-export function defaultOrderViolation(formals: readonly Formal[]): number {
-	let sawDefault = false;
-	let group: boolean | undefined;
-	for (const [i, formal] of formals.entries()) {
-		if (formal.keywordOnly !== group) {
-			group = formal.keywordOnly;
-			sawDefault = false;
-		}
-		if (formal.spread) continue; // implicit default; its own thing
-		if (formal.hasDefault) sawDefault = true;
-		else if (sawDefault) return i;
-	}
-	return -1;
 }

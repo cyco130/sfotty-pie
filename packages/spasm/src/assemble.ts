@@ -58,7 +58,7 @@ import {
 	getExpressionAnchorToken,
 } from "./parser.ts";
 import type { SubstitutionSite, Token } from "./lexer.ts";
-import { bindArguments, defaultOrderViolation } from "./signature.ts";
+import { bindArguments } from "./signature.ts";
 import { ADDRESS_ATTRIBUTE_PARAMS } from "./signatures.ts";
 import {
 	exportSites,
@@ -3356,25 +3356,6 @@ function defineAssignmentInner(
 				moduleId,
 			};
 			functionValues.set(assignment, fn);
-		}
-		// A defaulted param can only be followed by defaulted params (within
-		// its group) - positional call sites would be ambiguous otherwise.
-		const badDefault = defaultOrderViolation(
-			assignment.params.map((p) => ({
-				name: p.nameToken.text,
-				hasDefault: p.defaultExpression !== undefined,
-				keywordOnly: p.keywordOnly === true,
-				spread: p.spread === true,
-			})),
-		);
-		if (badDefault >= 0) {
-			const param = assignment.params[badDefault]!;
-			report(
-				Codes.DefaultParamOrder,
-				`Parameter "${param.nameToken.text}" without a default follows one with a default`,
-				[param.nameToken.start, param.nameToken.end],
-				definitionModule,
-			);
 		}
 		checkAttributes(assignment, report, definitionModule); // none allowed
 		// Params become table symbols under the function's name (like dict

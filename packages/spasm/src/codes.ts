@@ -192,7 +192,6 @@ export const Codes = {
 	ShapedArgumentInExpression: "SP4011",
 	ArgumentMustBeIdentifier: "SP4012",
 	UndefinedInMacroBody: "SP4013",
-	DefaultParamOrder: "SP4014",
 	OutParamDefault: "SP4015",
 	PositionalAfterKeyword: "SP4016",
 	UnknownKeywordArg: "SP4017",

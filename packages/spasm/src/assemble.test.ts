@@ -3282,9 +3282,14 @@ describe("default arguments", () => {
 		);
 	});
 
-	test("a required function param cannot follow a defaulted one", () => {
-		expect(asm("F(p = 1, q) = p\n\tnop\n").messages).toContain(
-			'Parameter "q" without a default follows one with a default',
+	test("a required function param may follow a defaulted one - `_` skips it", () => {
+		const { bytes, messages } = asm(
+			"F(p = 1, q) = p * 10 + q\n.byte F(_, 2), F(3, 4), F(q: 5)\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([12, 34, 15]);
+		expect(asm("F(p = 1, q) = p\n.byte F(2)\n").messages).toContain(
+			'"F" is missing the argument "q"',
 		);
 	});
 
@@ -3327,10 +3332,16 @@ describe("default arguments", () => {
 		expect(bytes).toEqual([5, 6, 5, 9]);
 	});
 
-	test("macro default rules: trailing-only, no .out defaults, arity range", () => {
+	test("macro default rules: .out defaults, arity range, middle defaults", () => {
+		// A middle default is reachable with `_`, so it is allowed.
+		const middle = asm(
+			".macro two p = 1, q\n\t.byte p, q\n.endmacro\ntwo _, 2\ntwo 3, 4\ntwo q: 5\n",
+		);
+		expect(middle.messages).toEqual([]);
+		expect(middle.bytes).toEqual([1, 2, 3, 4, 1, 5]);
 		expect(
-			asm(".macro bad p = 1, q\n\tnop\n.endmacro\n\tnop\n").messages,
-		).toContain('Parameter "q" without a default follows one with a default');
+			asm(".macro two p = 1, q\n\t.byte p, q\n.endmacro\ntwo 2\n").messages,
+		).toContain('Macro "two" is missing the argument "q"');
 		expect(
 			asm(".macro bad .out o = 1\n\tnop\n.endmacro\n\tnop\n").messages,
 		).toContain(
@@ -4251,17 +4262,16 @@ describe("keyword arguments and keyword-only parameters", () => {
 		]);
 	});
 
-	test("defaults must be trailing within each group; macros too", () => {
+	test("defaults may sit anywhere, in either group", () => {
 		expect(
 			asm(".macro m p = 1, q\n\t.byte p\n.endmacro\nm q: 1\n").messages,
-		).toContain('Parameter "q" without a default follows one with a default');
-		// A required keyword-only after defaulted positionals is fine.
+		).toEqual([]);
 		expect(asm("F(p = 1, .kwonly q) = p + q\n.byte F(q: 2)\n").bytes).toEqual([
 			3,
 		]);
 		expect(
-			asm("F(p, .kwonly q = 1, r) = p\n.byte F(1, r: 2)\n").messages,
-		).toContain('Parameter "r" without a default follows one with a default');
+			asm("F(p, .kwonly q = 1, r) = p + q + r\n.byte F(1, r: 2)\n").bytes,
+		).toEqual([4]);
 	});
 });
 

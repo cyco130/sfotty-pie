@@ -1,9 +1,5 @@
 import { Codes } from "./codes.ts";
-import {
-	bindArguments,
-	defaultOrderViolation,
-	type Actual,
-} from "./signature.ts";
+import { bindArguments, type Actual } from "./signature.ts";
 import type { Token } from "./lexer.ts";
 import type { LoadedModule } from "./loader.ts";
 import {
@@ -978,11 +974,10 @@ function recordKeywordRefs(
 	}
 }
 
-// Defaults are trailing-only (a positional call site could not skip a middle
-// argument), and `.out` params - caller-side name channels - can only default
-// to `_` (the caller may leave the name out; the definition is discarded).
+// `.out` params - caller-side name channels - can only default to `_` (the
+// caller may leave the name out; the definition is discarded). Defaults may
+// sit anywhere: a positional call skips one with `_`.
 function checkDefaults(macro: Macro, report: Reporter, file: string): void {
-	let sawDefault = false;
 	for (const param of macro.params) {
 		if (param.outToken && param.defaultOperand) {
 			if (!isBlankOperand(param.defaultOperand)) {
@@ -997,15 +992,6 @@ function checkDefaults(macro: Macro, report: Reporter, file: string): void {
 			report(
 				Codes.OutParamDefault,
 				`\`_\` is only a default for \`.out\` parameters ("${param.nameToken.text}" is not one)`,
-				tokenSpan(param.nameToken),
-				file,
-			);
-		}
-		if (param.defaultOperand) sawDefault = true;
-		else if (sawDefault) {
-			report(
-				Codes.DefaultParamOrder,
-				`Parameter "${param.nameToken.text}" without a default follows one with a default`,
 				tokenSpan(param.nameToken),
 				file,
 			);
@@ -2078,25 +2064,6 @@ function validateBody(
 	report: Reporter,
 	file: string,
 ): void {
-	// Defaults are trailing within each group (positional, keyword-only):
-	// a parameter without one may not follow one with one.
-	const bad = defaultOrderViolation(
-		macro.params.map((p) => ({
-			name: p.nameToken.text,
-			hasDefault: p.defaultOperand !== undefined,
-			keywordOnly: p.keywordOnly === true,
-			spread: p.spread === true,
-		})),
-	);
-	if (bad >= 0) {
-		const param = macro.params[bad]!;
-		report(
-			Codes.DefaultParamOrder,
-			`Parameter "${param.nameToken.text}" without a default follows one with a default`,
-			tokenSpan(param.nameToken),
-			file,
-		);
-	}
 	const bound = localNames(macro);
 	for (const param of macro.params) bound.add(param.nameToken.text);
 

@@ -302,6 +302,7 @@ function expansionNotes(
 				at.file,
 			),
 			...(asHops ? { hop: `\`${hops[i]!.macro}\`` } : {}),
+			...(splice !== undefined && { spliced: true as const }),
 		});
 	}
 	return notes;
@@ -689,7 +690,33 @@ function assembleModules(
 				});
 				return;
 			}
-			const inner = hops[hops.length - 1]!;
+			// The body the error's own span sits in: the innermost hop the
+			// value did NOT splice through - past a splice, the value's text
+			// was written one body further out. (Splices align innermost, so
+			// the last splice-less hop note names the owner; with none, the
+			// value came from the source level and the innermost hop stands.)
+			const owner = [...hops].reverse().find((n) => !n.spliced) ?? hops[0]!;
+			// Notes read outermost to innermost. A splice-carrying hop note
+			// sits *inside* that hop's body - one level deeper than the
+			// error's own span, which was written in `owner`'s body - so the
+			// body-site note goes before the spliced notes, not last.
+			const remaining = hops.slice(1);
+			const firstSpliced = remaining.findIndex((n) => n.spliced);
+			const bodyNote = {
+				message: `In the body of ${owner.hop}`,
+				start: span[0],
+				end: span[1],
+				file,
+				origin: true as const,
+			};
+			const chain =
+				firstSpliced === -1
+					? [...remaining, bodyNote]
+					: [
+							...remaining.slice(0, firstSpliced),
+							bodyNote,
+							...remaining.slice(firstSpliced),
+						];
 			diagnostics.push({
 				type: options?.warning ? "warning" : "error",
 				code,
@@ -697,17 +724,7 @@ function assembleModules(
 				end: outer.end,
 				message,
 				file: outer.file ?? file,
-				notes: [
-					...hops.slice(1),
-					{
-						message: `In the body of ${inner.hop}`,
-						start: span[0],
-						end: span[1],
-						file,
-						origin: true,
-					},
-					...others,
-				],
+				notes: [...chain, ...others],
 				symbol: options?.symbol,
 				symbolFile: options?.symbol !== undefined ? file : undefined,
 			});
@@ -3979,7 +3996,18 @@ function collectContent(
 			// Multi-operand lists only occur on macro calls (gone by now) and on
 			// misused real instructions - encode reports the arity error below.
 			const expr = operandExpression(content.operands[0] ?? null);
-			const value = expr ? evaluate(expr, env) : undefined;
+			// The operand's splice chain narrates evaluation errors too (a
+			// `#<in` on a spliced string fails in `evaluate`, not in encode),
+			// so the hop notes point into the body that used the value.
+			const splices = expr
+				? (getExpressionAnchorToken(expr)?.substitutedAt ?? [])
+				: [];
+			const value = expr
+				? evaluate(
+						expr,
+						splices.length ? narratedEnv(base, trail, moduleId, splices) : env,
+					)
+				: undefined;
 			// In a macro-expanded instruction (stamped mnemonic), an encode
 			// error attributed elsewhere - typically to a spliced call-site
 			// argument - gets `expansionNotes` narrating the expansion path.
@@ -3990,9 +4018,6 @@ function collectContent(
 			// spliced argument anywhere - the failure then depends on the
 			// call, and the reader needs to know which one.
 			const expansion = content.mnemonic.origin;
-			const splices = expr
-				? (getExpressionAnchorToken(expr)?.substitutedAt ?? [])
-				: [];
 			const bytes = encodeInstruction(content, value, {
 				location,
 				report: (code, message, span, file, options) => {

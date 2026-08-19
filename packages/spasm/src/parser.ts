@@ -1920,6 +1920,9 @@ export interface MessageNote {
 	/** An expansion/application hop: the note sits at the call of `hop`
 	 * (its display name), outermost hop first among such notes. */
 	hop?: string;
+	/** The hop note underlines a splice occurrence inside `hop`'s body (the
+	 * failing value passed through it), not the hop's call site. */
+	spliced?: true;
 	/** The site a narrated diagnostic was raised at - inside a macro or
 	 * function body - after the diagnostic itself moved to the call site. */
 	origin?: true;

@@ -1770,6 +1770,35 @@ describe("diagnostics with locations", () => {
 		expect(error.formatted).toMatch(/lib:2:8 - note: In the body of `put`/);
 	});
 
+	test("an evaluation error on a spliced value points into the using body", async () => {
+		// `wrap` passes its body-written value through `use`, whose body does
+		// `#<v_` on it. The hop note lands on the exact `v_` occurrence in
+		// `use`'s body (not `use`'s call site), and the body-site note names
+		// the body the value was *written* in - `wrap`'s, one hop out.
+		const host = memHost({
+			main: '.import "lib"\n.org $0600\nwrap\n',
+			lib:
+				".export .macro use v_\n\tlda #<v_\n.endmacro\n" +
+				'.export .macro wrap\n\tuse "S"\n.endmacro\n',
+		});
+		const r = await assemble("main", host);
+		const error = r.diagnostics.find((d) =>
+			d.message.includes("Expected an integer"),
+		)!;
+		expect(error.file).toBe("main");
+		// Outermost to innermost: the value as written in `wrap`'s body,
+		// then the `v_` occurrence inside `use`'s `lda #<v_`.
+		expect(error.notes?.map((n) => [n.message, n.file])).toEqual([
+			["In the body of `wrap`", "lib"],
+			["While expanding `use`", "lib"],
+		]);
+		const src = ".export .macro use v_\n\tlda #<v_\n.endmacro\n";
+		expect(error.notes![0]!.start).toBe(
+			src.length + ".export .macro wrap\n\tuse ".length,
+		);
+		expect(error.notes![1]!.start).toBe(src.indexOf("v_\n.endmacro"));
+	});
+
 	test("parse errors are attributed to their module", async () => {
 		const host = memHost({
 			main: '.import "lib"\nnop\n',

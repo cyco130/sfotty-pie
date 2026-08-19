@@ -242,37 +242,41 @@ async function validateAll(): Promise<void> {
 			fileDiags.set(file, [diagnostic]);
 		}
 
-		// A diagnostic narrated through a macro expansion also surfaces at the
-		// source-level call (the outermost "While expanding" note): the body
-		// site explains what failed, the call is where the reader is - and
-		// where the fix usually goes. Related information points back.
-		const call = message.notes?.find((note) =>
-			note.message.startsWith("While expanding"),
-		);
-		if (call) {
-			const callFile = call.file ?? file;
-			if (
-				callFile !== file ||
-				call.start !== message.start ||
-				call.end !== message.end
-			) {
+		// A diagnostic raised inside a macro or function body reports at the
+		// source-level call (that is where the reader is) with the body site
+		// as its `origin` note; the body deserves a mark too - the defect is
+		// usually there - so mirror it, with related information pointing at
+		// the call. Many calls of one body dedup to one mirror (the key).
+		const origin = message.notes?.find((note) => note.origin);
+		if (origin) {
+			const originFile = origin.file ?? file;
+			const mirrorKey = [
+				"origin",
+				originFile,
+				message.code,
+				origin.start,
+				origin.end,
+				message.message,
+			].join("\0");
+			if (!seen.has(mirrorKey)) {
+				seen.add(mirrorKey);
 				const mirror: Diagnostic = {
 					...diagnostic,
-					range: rangeIn(callFile, call.start, call.end),
-					message: `${message.message} (${call.message.charAt(0).toLowerCase()}${call.message.slice(1)})`,
+					range: rangeIn(originFile, origin.start, origin.end),
+					message: `${message.message} (${origin.message.charAt(0).toLowerCase()}${origin.message.slice(1)})`,
 					relatedInformation: [
 						{
 							location: {
 								uri: uriFor(file),
 								range: rangeIn(file, message.start, message.end),
 							},
-							message: "Reported here",
+							message: "Reported at this call",
 						},
 					],
 				};
-				const callList = fileDiags.get(callFile);
-				if (callList) callList.push(mirror);
-				else fileDiags.set(callFile, [mirror]);
+				const originList = fileDiags.get(originFile);
+				if (originList) originList.push(mirror);
+				else fileDiags.set(originFile, [mirror]);
 			}
 		}
 	}

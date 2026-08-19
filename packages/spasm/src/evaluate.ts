@@ -78,7 +78,14 @@ export interface EvalEnv {
 		message: string,
 		span: readonly [number, number],
 		file?: string,
-		options?: { notes?: MessageNote[]; symbol?: string; warning?: boolean },
+		options?: {
+			notes?: MessageNote[];
+			symbol?: string;
+			warning?: boolean;
+			/** The span is a deliberately chosen site (an `.error` anchor):
+			 * narration must not relocate the diagnostic to the call. */
+			anchored?: boolean;
+		},
 	): void;
 	/**
 	 * When set, an unresolved symbol is reported as undefined. The assemble loop
@@ -960,14 +967,17 @@ function applyFunction(
 		report: (code, message, reportSpan, file, options) =>
 			env.report(code, message, reportSpan, file ?? fn.moduleId, {
 				...options,
+				// Outer hops first: this application wraps whatever the body
+				// reports (including inner applications' own hop notes).
 				notes: [
-					...(options?.notes ?? []),
 					{
 						message: `While applying ${display}`,
 						start: span[0],
 						end: span[1],
 						file: applicationFile,
+						hop: display,
 					},
+					...(options?.notes ?? []),
 				],
 			}),
 		strict: env.strict,
@@ -1288,6 +1298,7 @@ function evaluateBuiltin(
 						},
 					],
 					warning,
+					anchored: true,
 				},
 			);
 			return result;

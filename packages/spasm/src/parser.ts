@@ -1863,6 +1863,12 @@ export interface MessageNote {
 	message: string;
 	/** Module id the span refers into, for file:line:col attribution. */
 	file?: string;
+	/** An expansion/application hop: the note sits at the call of `hop`
+	 * (its display name), outermost hop first among such notes. */
+	hop?: string;
+	/** The site a narrated diagnostic was raised at - inside a macro or
+	 * function body - after the diagnostic itself moved to the call site. */
+	origin?: true;
 }
 
 export interface Message {
@@ -1877,6 +1883,9 @@ export interface Message {
 	/** For symbol-related diagnostics (undefined symbol, ...): the qualified
 	 * symbol name, machine-readable (dictionary paths NUL-joined). */
 	symbol?: string;
+	/** The module `symbol` is resolved from - the site that raised the
+	 * diagnostic, which for a narrated one is the body, not `file`. */
+	symbolFile?: string;
 	/** Related locations, rendered as `note:` lines after the message. */
 	notes?: MessageNote[];
 	/**

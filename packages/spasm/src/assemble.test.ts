@@ -1751,18 +1751,23 @@ describe("diagnostics with locations", () => {
 		expect(error.formattedColor).toContain("\x1b[31merror SP2001\x1b[0m");
 	});
 
-	test("an error inside a macro body points into the macro's file", async () => {
+	test("an error inside a macro body reports at the call, noting the body", async () => {
 		const host = memHost({
 			main: '.import "lib"\nput\n',
 			lib: ".export .macro put\n\t.byte MISSING\n.endmacro\n",
 		});
 		const r = await assemble("main", host);
 		const error = r.diagnostics.find((d) => d.message.includes("MISSING"))!;
-		// The span is a body token: hygiene's origin doubles as the file.
-		expect(error.file).toBe("lib");
+		// The call is where the reader is; the body site follows as a note
+		// (its span is a body token: hygiene's origin doubles as the file).
+		expect(error.file).toBe("main");
 		expect(error.formatted).toMatch(
-			/^lib:2:8 - error SP2001: Undefined symbol/,
+			/^main:2:1 - error SP2001: Undefined symbol/,
 		);
+		expect(error.notes?.map((n) => [n.message, n.file, n.origin])).toEqual([
+			["In the body of `put`", "lib", true],
+		]);
+		expect(error.formatted).toMatch(/lib:2:8 - note: In the body of `put`/);
 	});
 
 	test("parse errors are attributed to their module", async () => {
@@ -2774,7 +2779,7 @@ describe("macro-expansion diagnostics", () => {
 		]);
 	});
 
-	test("a body expression's range error attributes to the macro file, without a note", async () => {
+	test("a body expression's range error reports at the call, noting the body", async () => {
 		const bigLib = ".export .macro emit\nBIG = $1234\n\tlda #BIG\n.endmacro\n";
 		const main = '.import "lib"\n\temit\n';
 		const host = memHost({ main, lib: bigLib });
@@ -2783,10 +2788,13 @@ describe("macro-expansion diagnostics", () => {
 		expect(result.diagnostics).toHaveLength(1);
 		const error = result.diagnostics[0]!;
 		expect(error.code).toBe("SP3004");
-		expect(error.file).toBe("lib");
+		expect(error.file).toBe("main");
+		const call = main.indexOf("emit");
+		expect([error.start, error.end]).toEqual([call, call + 4]);
 		const use = bigLib.indexOf("BIG", bigLib.indexOf("#"));
-		expect([error.start, error.end]).toEqual([use, use + 3]);
-		expect(error.notes).toBeUndefined();
+		expect(
+			error.notes!.map((n) => [n.message, n.file, n.start, n.end]),
+		).toEqual([["In the body of `emit`", "lib", use, use + 3]]);
 	});
 
 	test("a spliced operand's mode error spans the call-site arg, with a note", async () => {
@@ -2859,21 +2867,25 @@ describe("macro-expansion diagnostics", () => {
 		expect(error.notes![0]!.file).toBe("lib");
 	});
 
-	test("a body-written mode error attributes to the macro file, once", async () => {
+	test("a body-written mode error reports at each call, noting the body", async () => {
 		const badLib = ".export .macro bump\n\tadc ($80)\n.endmacro\n";
 		const main = '.import "lib"\n\tbump\n\tbump\n';
 		const host = memHost({ main, lib: badLib });
 		const result = await assemble("main", host);
 
-		// The shape is the body's own; two expansions dedup to one error.
-		expect(result.diagnostics).toHaveLength(1);
-		const error = result.diagnostics[0]!;
-		expect(error.code).toBe("SP3003");
-		expect(error.file).toBe("lib");
-		// Fully body-owned, so the span widens to the whole operand.
+		// One report per call; the body site is the note each time. Fully
+		// body-owned, so the note's span widens to the whole operand.
+		expect(result.diagnostics).toHaveLength(2);
 		const bad = badLib.indexOf("($80)");
-		expect([error.start, error.end]).toEqual([bad, bad + 5]);
-		expect(error.notes).toBeUndefined();
+		for (const [i, error] of result.diagnostics.entries()) {
+			expect(error.code).toBe("SP3003");
+			expect(error.file).toBe("main");
+			const call = main.indexOf("bump", i === 0 ? 0 : main.indexOf("bump") + 1);
+			expect([error.start, error.end]).toEqual([call, call + 4]);
+			expect(
+				error.notes!.map((n) => [n.message, n.file, n.start, n.end]),
+			).toEqual([["In the body of `bump`", "lib", bad, bad + 5]]);
+		}
 	});
 
 	test("a plain range error spans the expression, not the # marker", () => {
@@ -5385,7 +5397,7 @@ describe("address data statements", () => {
 });
 
 describe("render-time diagnostics in macro expansions", () => {
-	test("an unknown segment attributes to the macro body, with the trail", async () => {
+	test("an unknown segment in a macro body reports at the call, noting the body", async () => {
 		const lib = '.export .macro boot_output\n.emit "PUBLIC"\n.endmacro\n';
 		const main = '.import "lib"\n.org $0600\nboot_output\n\tnop\n';
 		const host = memHost({ main, lib });
@@ -5393,18 +5405,21 @@ describe("render-time diagnostics in macro expansions", () => {
 		expect(r.diagnostics).toHaveLength(1);
 		const error = r.diagnostics[0]!;
 		expect(error.message).toBe('Unknown segment "PUBLIC"');
-		expect(error.file).toBe("lib");
-		expect([error.start, error.end]).toEqual([
-			lib.indexOf('"PUBLIC"'),
-			lib.indexOf('"PUBLIC"') + 8,
+		expect(error.file).toBe("main");
+		expect(error.start).toBe(main.indexOf("boot_output"));
+		expect(
+			error.notes!.map((n) => [n.message, n.file, n.start, n.end]),
+		).toEqual([
+			[
+				"In the body of `boot_output`",
+				"lib",
+				lib.indexOf('"PUBLIC"'),
+				lib.indexOf('"PUBLIC"') + 8,
+			],
 		]);
-		expect(error.notes!.map((n) => [n.message, n.file])).toEqual([
-			["While expanding `boot_output`", "main"],
-		]);
-		expect(error.notes![0]!.start).toBe(main.indexOf("boot_output"));
 	});
 
-	test("a macro-body .res error attributes to the body, with the trail", async () => {
+	test("a macro-body .res error reports at the call, noting the body", async () => {
 		const lib = '.export .macro pad\n.res "x"\n.endmacro\n';
 		const main = '.import "lib"\npad\n';
 		const host = memHost({ main, lib });
@@ -5412,9 +5427,9 @@ describe("render-time diagnostics in macro expansions", () => {
 		const error = r.diagnostics.find(
 			(d) => d.message === "`.res` requires a numeric count",
 		)!;
-		expect(error.file).toBe("lib");
-		expect(error.notes!.map((n) => n.message)).toEqual([
-			"While expanding `pad`",
+		expect(error.file).toBe("main");
+		expect(error.notes!.map((n) => [n.message, n.file])).toEqual([
+			["In the body of `pad`", "lib"],
 		]);
 	});
 });
@@ -5436,14 +5451,16 @@ describe("collect-time evaluation errors in macro expansions", () => {
 		]);
 	});
 
-	test("a body-written data error stays bare", async () => {
+	test("a body-written data error reports at the call, noting the body", async () => {
 		const lib = '.export .macro pad\n.byte "x" + 1\n.endmacro\n';
 		const main = '.import "lib"\npad\n';
 		const host = memHost({ main, lib });
 		const r = await assemble("main", host);
 		const error = r.diagnostics[0]!;
-		expect(error.file).toBe("lib");
-		expect(error.notes ?? []).toEqual([]);
+		expect(error.file).toBe("main");
+		expect(error.notes!.map((n) => [n.message, n.file])).toEqual([
+			["In the body of `pad`", "lib"],
+		]);
 	});
 });
 
@@ -5689,17 +5706,19 @@ describe(".segment(name)", () => {
 });
 
 describe(".error expression form", () => {
-	test("reports where it stands, narrated to the application, and yields unresolved", () => {
-		const result = assemble(
+	test("reports at the application, noting the body, and yields unresolved", () => {
+		const src =
 			'low(v) = .is_immediate_operand(v) ? <.operand_value(v) : .error("low: immediate expected")\n' +
-				".byte low(.immediate_operand($1234))\n" +
-				".byte low(5)\n",
-			"t",
-		);
+			".byte low(.immediate_operand($1234))\n" +
+			".byte low(5)\n";
+		const result = assemble(src, "t");
 		expect(errors(result)).toEqual(["low: immediate expected"]);
-		expect(result.diagnostics[0]!.notes?.map((n) => n.message)).toEqual([
-			'While applying "low"',
-		]);
+		const d = result.diagnostics[0]!;
+		expect(src.slice(d.start, d.end)).toBe("low(5)");
+		expect(d.notes?.map((n) => n.message)).toEqual(['In the body of "low"']);
+		expect(src.slice(d.notes![0]!.start, d.notes![0]!.end)).toBe(
+			'.error("low: immediate expected")',
+		);
 		// The good application emitted; the failed one is unresolved (zero).
 		expect([...result.output]).toEqual([0x34, 0]);
 	});
@@ -5781,24 +5800,28 @@ describe("expansion narration for splice-dependent body errors", () => {
 			"`lda` has no indirect addressing mode",
 			"`lda` has no indirect addressing mode",
 		]);
-		// Attributed to the body operand, narrated to each call.
+		// Reported at each call, the body operand noted.
 		for (const [i, d] of result.diagnostics.entries()) {
-			expect(src.slice(d.start, d.end)).toBe("lo(src)");
-			expect(d.notes?.map((n) => n.message)).toEqual(["While expanding `mwa`"]);
-			expect(src.slice(d.notes![0]!.start, d.notes![0]!.end)).toBe("mwa");
-			expect(d.notes![0]!.start).toBe(
+			expect(src.slice(d.start, d.end)).toBe("mwa");
+			expect(d.start).toBe(
 				src.indexOf("mwa (") + i * "mwa (1234), $6000\n".length,
 			);
+			expect(d.notes?.map((n) => n.message)).toEqual(["In the body of `mwa`"]);
+			expect(src.slice(d.notes![0]!.start, d.notes![0]!.end)).toBe("lo(src)");
 		}
 	});
 
-	test("a body-only error stays bare and reports once", () => {
-		const result = assemble(
-			".macro bad\n\tlda (5)\n.endmacro\nbad\nbad\n",
-			"t",
-		);
-		expect(errors(result)).toEqual(["`lda` has no indirect addressing mode"]);
-		expect(result.diagnostics[0]!.notes ?? []).toEqual([]);
+	test("a body-only error reports once per call, noting the body", () => {
+		const src = ".macro bad\n\tlda (5)\n.endmacro\nbad\nbad\n";
+		const result = assemble(src, "t");
+		expect(errors(result)).toEqual([
+			"`lda` has no indirect addressing mode",
+			"`lda` has no indirect addressing mode",
+		]);
+		for (const d of result.diagnostics) {
+			expect(src.slice(d.start, d.end)).toBe("bad");
+			expect(d.notes?.map((n) => n.message)).toEqual(["In the body of `bad`"]);
+		}
 	});
 
 	test("an evaluation error in a body expression carrying an argument narrates across modules", async () => {
@@ -6856,14 +6879,16 @@ describe(".from_entries", () => {
 });
 
 describe("diagnostic spans across spliced text", () => {
-	test("an infix error mixing body text and a spliced default points at the operator", () => {
+	test("an infix error mixing body text and a spliced default notes the operator", () => {
 		const src = '.macro m v = "x"\n\tK = {} + v\n.endmacro\nm\n';
 		const r = assemble(src, "t");
 		const error = r.diagnostics.find((d) => d.type === "error")!;
 		expect(error.message).toBe(
 			"Cannot add an empty `{}` and a string - `+` combines like with like: strings, lists, or dictionaries",
 		);
-		expect(src.slice(error.start, error.end)).toBe("+");
+		expect(src.slice(error.start, error.end)).toBe("m");
+		const body = error.notes!.find((n) => n.origin)!;
+		expect(src.slice(body.start, body.end)).toBe("+");
 	});
 
 	test("a segment named by a body expression with a spliced argument reports over the whole expression", () => {

@@ -23,10 +23,8 @@ import {
 import { render, Segment } from "./layout.ts";
 import { loadModules, type Host, type LoadedModule } from "./loader.ts";
 import {
-	containsSplice,
 	directNames,
 	expandModules,
-	expressionContainsSplice,
 	macroKey,
 	visitContentExpressions,
 	visitExpression,
@@ -131,7 +129,14 @@ type Reporter = (
 	message: string,
 	span: readonly [number, number],
 	file?: string,
-	options?: { notes?: MessageNote[]; symbol?: string; warning?: boolean },
+	options?: {
+		notes?: MessageNote[];
+		symbol?: string;
+		warning?: boolean;
+		/** The span is a deliberately chosen site (an `.error` anchor, a
+		 * caller's argument): narration must not relocate it to the call. */
+		anchored?: boolean;
+	},
 ) => void;
 
 /** Report the directives a `.for` body may not contain. */
@@ -271,6 +276,7 @@ function expansionNotes(
 	span: readonly [number, number],
 	file: string,
 	instruction?: { start: number; bodyFile: string | undefined },
+	asHops = true,
 ): MessageNote[] {
 	const hops = [...trail].reverse();
 	const notes: MessageNote[] = [];
@@ -288,13 +294,14 @@ function expansionNotes(
 		if (at.file === file && at.start === span[0] && at.end === span[1]) {
 			continue;
 		}
-		notes.push(
-			noteAt(
+		notes.push({
+			...noteAt(
 				`While expanding \`${hops[i]!.macro}\``,
 				[at.start, at.end],
 				at.file,
 			),
-		);
+			...(asHops ? { hop: `\`${hops[i]!.macro}\`` } : {}),
+		});
 	}
 	return notes;
 }
@@ -557,6 +564,74 @@ function assembleModules(
 							: 0),
 			0,
 		);
+	// Where definition bodies lie, per file: a narrated diagnostic raised
+	// inside one (a macro body, an expression macro's definition) relocates
+	// to the source-level call; one raised in the caller's own text (a
+	// spliced argument) stays where it is.
+	const bodyRanges = new Map<string, [number, number][]>();
+	const addBodyRange = (file: string, range: [number, number]): void => {
+		const list = bodyRanges.get(file);
+		if (list) list.push(range);
+		else bodyRanges.set(file, [range]);
+	};
+	const lastEnd = (statements: readonly Statement[], from: number): number => {
+		let end = from;
+		for (const statement of statements) {
+			if (statement.newline) end = Math.max(end, statement.newline.end);
+			const content = statement.content;
+			if (content?.type === "if-block") {
+				for (const arm of content.arms) end = lastEnd(arm.body, end);
+			} else if (
+				content?.type === "for-block" ||
+				content?.type === "repeat-block" ||
+				content?.type === "scope-block" ||
+				content?.type === "macro"
+			) {
+				end = lastEnd(content.body, end);
+			}
+		}
+		return end;
+	};
+	const collectBodyRanges = (
+		file: string,
+		statements: readonly Statement[],
+	): void => {
+		for (const statement of statements) {
+			let content = statement.content;
+			if (content?.type === "export") content = content.content;
+			if (!content) continue;
+			if (content.type === "macro") {
+				addBodyRange(file, [
+					content.macroToken.start,
+					lastEnd(content.body, content.nameToken.end),
+				]);
+			} else if (content.type === "assignment" && content.params) {
+				addBodyRange(file, [
+					content.identifier.start,
+					statement.newline?.end ??
+						getExpressionLocation(content.expression)[1],
+				]);
+			} else if (content.type === "if-block") {
+				for (const arm of content.arms) collectBodyRanges(file, arm.body);
+			} else if (
+				content.type === "for-block" ||
+				content.type === "repeat-block" ||
+				content.type === "scope-block"
+			) {
+				collectBodyRanges(file, content.body);
+			}
+		}
+	};
+	for (const module of loaded) collectBodyRanges(module.id, module.statements);
+	const inBody = (
+		file: string | undefined,
+		span: readonly [number, number],
+	): boolean =>
+		file !== undefined &&
+		(bodyRanges
+			.get(file)
+			?.some(([start, end]) => span[0] >= start && span[1] <= end) ??
+			false);
 	const statementCount = modules.reduce(
 		(n, m) => n + countStatements(m.statements),
 		0,
@@ -579,30 +654,61 @@ function assembleModules(
 		// once per expansion; distinct problems always differ in span or file.
 		const seen = new Set<string>();
 		const report: Reporter = (code, message, span, file, options) => {
-			// A narrated diagnostic (expansion notes) is one per expansion: the
-			// first note - the outermost hop, the source-level call - joins
-			// the key, so the same body span reached from two calls reports
-			// twice, each with its call.
-			const first = options?.notes?.[0];
+			// A narrated diagnostic - raised inside a macro or function body,
+			// reached through expansion/application hops - reports at the
+			// outermost hop, the source-level call: that is where the reader
+			// is, and usually where the fix goes. The remaining hops follow
+			// as notes, inward, ending with the body site ("In the body of").
+			// One report per expansion: the same body span reached from two
+			// calls reports twice, each at its call.
+			const hops = options?.notes?.filter((n) => n.hop !== undefined) ?? [];
+			const others = options?.notes?.filter((n) => n.hop === undefined) ?? [];
+			const outer =
+				options?.anchored || !inBody(file, span) ? undefined : hops[0];
 			const key = [
 				code,
 				file ?? "",
 				span[0],
 				span[1],
 				message,
-				first ? `${first.file ?? ""}:${first.start}:${first.end}` : "",
+				outer ? `${outer.file ?? ""}:${outer.start}:${outer.end}` : "",
 			].join("\0");
 			if (seen.has(key)) return;
 			seen.add(key);
+			if (!outer) {
+				diagnostics.push({
+					type: options?.warning ? "warning" : "error",
+					code,
+					start: span[0],
+					end: span[1],
+					message,
+					file,
+					notes: options?.notes?.length ? [...others, ...hops] : undefined,
+					symbol: options?.symbol,
+				});
+				return;
+			}
+			const inner = hops[hops.length - 1]!;
 			diagnostics.push({
 				type: options?.warning ? "warning" : "error",
 				code,
-				start: span[0],
-				end: span[1],
+				start: outer.start,
+				end: outer.end,
 				message,
-				file,
-				notes: options?.notes,
+				file: outer.file ?? file,
+				notes: [
+					...hops.slice(1),
+					{
+						message: `In the body of ${inner.hop}`,
+						start: span[0],
+						end: span[1],
+						file,
+						origin: true,
+					},
+					...others,
+				],
 				symbol: options?.symbol,
+				symbolFile: options?.symbol !== undefined ? file : undefined,
 			});
 		};
 
@@ -788,7 +894,6 @@ function assembleModules(
 						// The hop notes then underline the value as written in
 						// each macro body, not just the call sites.
 						getExpressionAnchorToken(expression)?.substitutedAt ?? [],
-						expressionContainsSplice(expression),
 					),
 				),
 			// Render-time diagnostics from macro-expanded statements carry the
@@ -796,10 +901,10 @@ function assembleModules(
 			(code, message, span, file, options) =>
 				report(code, message, span, file, {
 					notes: [
-						...(options?.notes ?? []),
 						...(options?.trail?.length
 							? expansionNotes(options.trail, [], span, file ?? "")
 							: []),
+						...(options?.notes ?? []),
 					],
 					symbol: options?.symbol,
 				}),
@@ -1053,7 +1158,10 @@ function assembleModules(
 			const diagnostic = diagnostics[i]!;
 			if (
 				diagnostic.code === Codes.UndefinedSymbol &&
-				unplacedLabelFor(diagnostic.file, diagnostic.symbol)
+				unplacedLabelFor(
+					diagnostic.symbolFile ?? diagnostic.file,
+					diagnostic.symbol,
+				)
 			) {
 				diagnostics.splice(i, 1);
 			}
@@ -1071,7 +1179,10 @@ function assembleModules(
 			) {
 				continue;
 			}
-			const hit = discardedLabelFor(diagnostic.file, diagnostic.symbol);
+			const hit = discardedLabelFor(
+				diagnostic.symbolFile ?? diagnostic.file,
+				diagnostic.symbol,
+			);
 			if (!hit) continue;
 			(diagnostic.notes ??= []).push(
 				hit.label,
@@ -2174,8 +2285,6 @@ function collect(
 						),
 						statement.expansionTrail,
 						moduleId,
-						[],
-						containsSplice(content),
 					);
 					const outerDefining = defining.key;
 					defining.key = key; // the set's references are the var's deps
@@ -2796,8 +2905,6 @@ function selectArm(
 		),
 		trail,
 		moduleId,
-		[],
-		containsSplice(block),
 	);
 	for (const arm of block.arms) {
 		if (arm.condition === null) return arm; // `.else`
@@ -2908,11 +3015,14 @@ function reportUserDiagnostic(
 						getExpressionAnchorToken(anchor)?.substitutedAt ?? [],
 						anchorSpan,
 						anchorFile,
+						undefined,
+						false,
 					)
 				: [];
 		report(code, message, anchorSpan, anchorFile, {
 			notes: notes.length ? notes : undefined,
 			warning,
+			anchored: true,
 		});
 		return;
 	}
@@ -3168,30 +3278,27 @@ function moduleEnv(
 
 /**
  * Wrap an env so its evaluation diagnostics narrate a macro-expansion
- * `trail`: a spliced argument's error attributes to the call site, which is
- * baffling without the "while expanding" chain. An error attributed to a
- * macro's own file stays bare, like encode errors - the body source explains
- * itself - unless the statement carries a spliced argument (`spliced`): then
- * the failure depends on the call, and every diagnostic narrates.
+ * `trail` with the "while expanding" chain - every diagnostic, a spliced
+ * argument's (attributed to the call site, baffling without the chain) and a
+ * body's own (which the chain then relocates to the source-level call, one
+ * report per call: the body site follows as a note). `splices` are the
+ * failing value's substitution sites, for hop notes that underline the
+ * value as written in each body.
  */
 function narratedEnv(
 	env: EvalEnv,
 	trail: readonly ExpansionSite[] | undefined,
 	moduleId: string,
 	splices: readonly SubstitutionSite[] = [],
-	spliced = false,
 ): EvalEnv {
 	if (!trail?.length) return env;
 	return {
 		...env,
 		report: (code, message, span, file, options) => {
-			const notes =
-				(file ?? moduleId) === moduleId || spliced
-					? expansionNotes(trail, splices, span, file ?? moduleId)
-					: [];
+			const notes = expansionNotes(trail, splices, span, file ?? moduleId);
 			env.report(code, message, span, file, {
 				...options,
-				notes: [...(options?.notes ?? []), ...notes],
+				notes: [...notes, ...(options?.notes ?? [])],
 			});
 		},
 	};
@@ -3295,13 +3402,7 @@ function defineAssignmentInner(
 	// if it ever is (and a use pulls the group).
 	const base = moduleEnv(moduleId, scopes, location, report, target, hooks);
 	base.unresolvedIsError = false;
-	const env = narratedEnv(
-		scopedEnv(base, scope),
-		trail,
-		moduleId,
-		[],
-		containsSplice(assignment),
-	);
+	const env = narratedEnv(scopedEnv(base, scope), trail, moduleId);
 	const { start, end, origin } = assignment.identifier;
 	// Inside a `.for` iteration, a body-local assignment defines under its
 	// iteration-hygiene rename.
@@ -3708,7 +3809,7 @@ function collectContent(
 		moduleEnv(moduleId, scopes, location, report, target, hooks),
 		scope,
 	);
-	const env = narratedEnv(base, trail, moduleId, [], containsSplice(content));
+	const env = narratedEnv(base, trail, moduleId);
 
 	switch (content.type) {
 		case "org": {
@@ -3806,14 +3907,11 @@ function collectContent(
 			const splices = expr
 				? (getExpressionAnchorToken(expr)?.substitutedAt ?? [])
 				: [];
-			const spliced = expr !== null && expressionContainsSplice(expr);
 			const bytes = encodeInstruction(content, value, {
 				location,
 				report: (code, message, span, file, options) => {
 					const notes =
-						expansion !== undefined &&
-						((file ?? moduleId) !== expansion || spliced) &&
-						trail?.length
+						expansion !== undefined && trail?.length
 							? expansionNotes(
 									trail,
 									splices,

@@ -3265,6 +3265,10 @@ describe("operand values", () => {
 			);
 			expect(messages).toEqual([]);
 			expect(bytes).toEqual([0x34, 0x12, 0xcd, 0xab, 0xff, 0xff]);
+			// A mark does not survive the lowering: `#.absolute($20)` is `#$20`.
+			expect(
+				asm(".macro w v\n\tlda v\n.endmacro\nw #.absolute($20)\n").bytes,
+			).toEqual([0xa9, 0x20]);
 			// Unwrapped, an immediate is an integer whatever named it.
 			expect(
 				asm(
@@ -5538,14 +5542,14 @@ describe("operand typing", () => {
 		expect(asm(".org $0600\ntable:\nlda #table\n").messages).toEqual([
 			"A 16-bit address does not fit an 8-bit immediate - `#<`/`#>` take its bytes",
 		]);
-		// Forced absolute is wide whatever its value; a zeropage address is
-		// the byte-sized `#zpaddr` pattern and encodes as its byte.
-		expect(asm("lda #.absolute($20)\n").messages).toEqual([
-			"A 16-bit address does not fit an 8-bit immediate - `#<`/`#>` take its bytes",
-		]);
-		const { bytes, messages } = asm("ptr := $20\nlda #ptr\n");
+		// A zeropage address is the byte-sized `#zpaddr` pattern and encodes
+		// as its byte; an `addrsize` mark sizes a place, not a number, so
+		// it does not widen an immediate (`#.absolute($20)` is `#$20`).
+		const { bytes, messages } = asm(
+			"ptr := $20\nlda #ptr\nlda #.absolute($20)\n",
+		);
 		expect(messages).toEqual([]);
-		expect(bytes).toEqual([0xa9, 0x20]);
+		expect(bytes).toEqual([0xa9, 0x20, 0xa9, 0x20]);
 	});
 
 	test("literals and proper spellings stay frictionless", () => {

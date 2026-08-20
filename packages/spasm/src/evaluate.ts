@@ -368,7 +368,7 @@ export function evaluate(expr: Expression, env: EvalEnv): Value | undefined {
 			if (!checkOperandValue(shape, value, operand.expression, env)) {
 				return undefined;
 			}
-			return { type: "operand", shape, value };
+			return { type: "operand", shape, value: immediateValue(shape, value) };
 		}
 		case "null-literal":
 			return NULL;
@@ -1086,6 +1086,24 @@ const REGISTER_SHAPES: ReadonlySet<string> = new Set(["a", "x", "y"]);
 
 function isOperand(value: Value): value is OperandValue {
 	return typeof value === "object" && value.type === "operand";
+}
+
+/**
+ * An immediate's value is a number, whatever named it: `#label` immediates
+ * the address's *measure* (the word a `mwa` moves), so construction lowers
+ * an address to its integer as `.integer()` would, and an `addrsize` mark
+ * does not survive (`#.absolute($20)` is `#$20`). Width for immediates is a
+ * property integers do not carry yet; when relocation brings symbolic
+ * bases, it arrives on integers (derived from the base's segment), not by
+ * keeping addresses inside immediates.
+ */
+function immediateValue(
+	shape: OperandShape,
+	value: Value | undefined,
+): Value | undefined {
+	return shape === "immediate" && value !== undefined && isAddressValue(value)
+		? value.base
+		: value;
 }
 
 /** The shape an operand's syntax selects; `null` for a simple operand,
@@ -2175,7 +2193,11 @@ function evaluateBuiltin(
 		if (!checkOperandValue(constructed, wrapped, expr.args[0]!, env)) {
 			return undefined;
 		}
-		return { type: "operand", shape: constructed, value: wrapped };
+		return {
+			type: "operand",
+			shape: constructed,
+			value: immediateValue(constructed, wrapped),
+		};
 	}
 
 	const value = evaluate(expr.args[0]!, env);
@@ -2393,12 +2415,6 @@ function evaluateBuiltin(
 					origin,
 				);
 				return undefined;
-			}
-			// An immediate's value is a number, whatever named it: `#label`
-			// immediates the address's *measure* (the word a `mwa` moves),
-			// so unwrapping lowers the address, as `.integer()` would.
-			if (value.shape === "immediate" && isAddressValue(value.value)) {
-				return value.value.base;
 			}
 			return value.value;
 		}

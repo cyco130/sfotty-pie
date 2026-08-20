@@ -229,12 +229,12 @@ export function encodeInstruction(
 	// made (`checkOperandValue`); what is left is whether the value fits the
 	// form the instruction has. An address rides in an immediate as its
 	// word (`#label` for a `mwa`), so the 8-bit immediate only takes one
-	// that encodes zeropage.
+	// whose *value* fits - by range alone: an `addrsize` mark sizes a place,
+	// and an immediate is a number, so `#.absolute($20)` is `#$20` here as
+	// it is when lowered into an operand value. (Integers that arrive
+	// lowered answer to the byte-range check below.)
 	if (mode === "imm" && isAddress(value)) {
-		const wide =
-			value.addrsize === 2 ||
-			(value.addrsize === null && (value.base < 0n || value.base > 0xffn));
-		if (wide) {
+		if (value.base < 0n || value.base > 0xffn) {
 			context.report(
 				Codes.AddressInImmediate,
 				"A 16-bit address does not fit an 8-bit immediate - `#<`/`#>` take its bytes",

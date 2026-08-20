@@ -257,6 +257,47 @@ class Parser {
 				};
 			}
 
+			// `{ a, b: c } = ...` - a destructuring pattern. `{` starts no
+			// other statement (a brace literal is an expression, and no
+			// statement begins with one), so this is unambiguous.
+			case "{": {
+				const openingBraceToken = token;
+				this.#consume();
+				const names = this.#destructureNames();
+				const closingBraceToken = this.#expect("}");
+				const operatorToken = this.#expect("=");
+				// `= .import "m"` - a filtered splat; anything else is a value.
+				if ((this.#token.type as TokenType) === "import") {
+					const importToken = this.#token as Token<"import">;
+					this.#consume();
+					const specToken = this.#expect("string");
+					for (const name of names) {
+						if (!name.defaultExpression) continue;
+						const error = new ParseError(name.nameToken, ["an import name"]);
+						error.code = Codes.ImportDefault;
+						error.message = `"${name.nameToken.text}" cannot have a default - a module's exports are known, so a missing name is a mistake, not a fallback`;
+						throw error;
+					}
+					return {
+						type: "import",
+						importToken,
+						specToken,
+						binding: null,
+						names,
+						patternBraces: [openingBraceToken, closingBraceToken],
+						attributes: this.#attributeTail(),
+					};
+				}
+				return {
+					type: "destructure",
+					openingBraceToken,
+					names,
+					closingBraceToken,
+					operatorToken,
+					expression: this.#expression(1),
+				};
+			}
+
 			// Segment-naming statements take any string-valued expression (a
 			// literal in the common case; `prefix + "CODE"` in a format macro
 			// parameterized over a segment set).
@@ -467,7 +508,11 @@ class Parser {
 			// importing it has no layout effect. Root content is an error.
 			case "library": {
 				this.#consume();
-				return { type: "library", libraryToken: token };
+				const nameToken =
+					(this.#token.type as TokenType) === "identifier"
+						? this.#expect("identifier")
+						: undefined;
+				return { type: "library", libraryToken: token, nameToken };
 			}
 
 			// `.reference sym, ...` - a reference from here (reference-driven
@@ -1645,6 +1690,43 @@ class Parser {
 		};
 	}
 
+	// The names of a destructuring pattern, between the braces: `name`,
+	// `name: local`, `name = default`, `name: local = default`. Trailing
+	// comma tolerated, like everywhere else.
+	#destructureNames(): DestructureName[] {
+		const names: DestructureName[] = [];
+		this.#skipNewlines();
+		while (this.#token.type === "identifier") {
+			const nameToken = this.#expect("identifier");
+			let localToken: Token<"identifier"> | undefined;
+			if ((this.#token.type as TokenType) === ":") {
+				this.#consume();
+				localToken = this.#expect("identifier");
+			}
+			let defaultExpression: Expression | undefined;
+			if ((this.#token.type as TokenType) === "=") {
+				this.#consume();
+				defaultExpression = this.#expression(1);
+			}
+			const entry: DestructureName = {
+				nameToken,
+				localToken,
+				defaultExpression,
+			};
+			if ((this.#token.type as TokenType) === ",") {
+				entry.commaToken = this.#token as Token as Token<",">;
+				names.push(entry);
+				this.#consume();
+				this.#skipNewlines();
+				continue;
+			}
+			names.push(entry);
+			break;
+		}
+		this.#skipNewlines();
+		return names;
+	}
+
 	// The parameter list of a `.macro` header, up to (not including) the
 	// newline.
 	#macroParams(params: MacroParam[]): void {
@@ -2556,7 +2638,8 @@ export type StatementContent =
 	| ForBlock
 	| RepeatBlock
 	| ScopeBlock
-	| ContractCheck;
+	| ContractCheck
+	| Destructure;
 
 /**
  * `.for element : list ... .endfor` (C++ range-for style). Iterative, like
@@ -2890,6 +2973,10 @@ export interface EndGroupMarker {
 export interface LibraryDirective {
 	type: "library";
 	libraryToken: Token<"library">;
+	/** `.library name` - a *namespace module*: `name` is the canonical
+	 * binding importers should use, and splat-importing it is an error (an
+	 * explicit `{ a, b } = .import "m"` stays legal). */
+	nameToken?: Token<"identifier">;
 }
 
 /** `.reference sym, ...` (a reference from here, emitting nothing) and
@@ -3147,12 +3234,61 @@ export interface Discard {
 	name: Expression;
 }
 
+/**
+ * One name in a destructuring pattern: `name`, `name: local` (rename), or
+ * `name = default` / `name: local = default` (value forms only - an import's
+ * export set is static, so a default there would paper over a typo).
+ */
+export interface DestructureName {
+	/** The name as exported, or the key indexed out of the value. */
+	nameToken: Token<"identifier">;
+	/** `name: local` - the local binding (defaults to `nameToken`). */
+	localToken?: Token<"identifier">;
+	/** `= expr` - bound when the key is missing (value destructuring only). */
+	defaultExpression?: Expression;
+	/** Set during expansion when the name bound a MACRO: the value side then
+	 * tolerates its absence (a macro is not a value). */
+	macroBound?: true;
+	commaToken?: Token<",">;
+}
+
+/**
+ * `{ a, b: c } = expr` - destructuring assignment. `{ n } = X` binds `n` to
+ * whatever `X::n` means, in every namespace where it means something: a
+ * statically-known scope or dictionary path binds macros too (the import
+ * form, below, is the special case where the path is a module), a computed
+ * right-hand side binds values only. A list right-hand side binds
+ * positionally (no renaming - a list has no names to rename).
+ */
+/** The local names a destructuring pattern binds. */
+export function destructureLocals(
+	names: readonly DestructureName[],
+): Token<"identifier">[] {
+	return names.map((n) => n.localToken ?? n.nameToken);
+}
+
+export interface Destructure {
+	type: "destructure";
+	openingBraceToken: Token<"{">;
+	names: DestructureName[];
+	closingBraceToken: Token<"}">;
+	operatorToken: Token<"=">;
+	expression: Expression;
+}
+
 export interface Import {
 	type: "import";
 	importToken: Token<"import">;
 	specToken: Token<"string">;
 	/** `name = .import "m"` binds the module's export dict; null = splat. */
 	binding: Token<"identifier"> | null;
+	/** `{ a, b: c } = .import "m"` - a *filtered* splat: only these exports
+	 * enter the scope, under their local names, in every namespace (a name
+	 * that is both a macro and a symbol brings both - the two can never
+	 * interfere, and a rename renames both sides). */
+	names?: DestructureName[];
+	/** The pattern's braces, for diagnostics. */
+	patternBraces?: readonly [Token<"{">, Token<"}">];
 	/** `segment_map: { ... }` - instancing: the imported module (and its
 	 * imports) collected under that segment map, as a distinct module. The
 	 * value must be a literal (it's module identity, decided at load). */

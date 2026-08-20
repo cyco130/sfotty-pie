@@ -95,6 +95,15 @@ function content(c: StatementContent): string {
 	switch (c.type) {
 		case "contract-check": // synthesized at expansion, never parsed
 			return "<contract-check>";
+		case "destructure":
+			return `{ ${c.names
+				.map(
+					(n) =>
+						n.nameToken.text +
+						(n.localToken ? `: ${n.localToken.text}` : "") +
+						(n.defaultExpression ? ` = ${expr(n.defaultExpression)}` : ""),
+				)
+				.join(", ")} } = ${expr(c.expression)}`;
 		case "instruction": {
 			const head = [c.mnemonic, ...(c.memberTokens ?? [])]
 				.map((t) => t.text)

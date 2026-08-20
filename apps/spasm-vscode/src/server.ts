@@ -513,6 +513,31 @@ async function scannedExportsOf(
 
 /** Where an inserted `.import` line goes: after the last import in the
  * file, else after the leading comment block, else the very top. */
+/**
+ * An existing `{ a, b } = .import "spec"` in the document: where its last
+ * name ends, so another name can join the pattern instead of adding a second
+ * import statement. (Auto-import never writes a bare splat, so growing the
+ * manifest is the normal path.)
+ */
+function destructuringImportOf(
+	text: string,
+	spec: string,
+): { insertAt: number; empty: boolean } | undefined {
+	const quoted = spec.replaceAll(/[^\w/.-]/g, "");
+	const pattern = new RegExp(
+		String.raw`^[^\S\n]*\{([^}]*)\}[^\S\n]*=[^\S\n]*\.import[^\S\n]+"${quoted}"`,
+		"m",
+	);
+	const match = pattern.exec(text);
+	if (!match) return undefined;
+	const names = match[1]!;
+	const trimmedEnd = names.replace(/\s+$/, "");
+	return {
+		insertAt: match.index + match[0].indexOf("{") + 1 + trimmedEnd.length,
+		empty: trimmedEnd.trim() === "",
+	};
+}
+
 function importInsertionOffset(text: string): number {
 	const imports = [
 		...text.matchAll(
@@ -574,11 +599,18 @@ async function autoImportItems(
 		modules.set(spec.startsWith(".") ? spec : `./${spec}`, file);
 	}
 
-	// Already-imported modules are reachable - nothing to add.
+	// Already-reachable modules: a bare splat or a namespace binding brings
+	// everything, so there is nothing to add. A *destructuring* import brings
+	// only what it lists - its other names stay on offer, and accepting one
+	// extends the pattern rather than adding a statement.
 	const imported = new Set<string>();
+	const partial = new Set<string>();
 	const scope = analysis.moduleScopes.get(docPath);
 	if (scope) {
-		for (const id of scope.splats) imported.add(id);
+		for (const splat of scope.splats) {
+			if (splat.only) partial.add(splat.id);
+			else imported.add(splat.id);
+		}
 		for (const id of scope.bindings.values()) imported.add(id);
 	}
 
@@ -592,6 +624,68 @@ async function autoImportItems(
 		const importEdit = (statement: string): TextEdit[] => [
 			{ range: { start: insertAt, end: insertAt }, newText: statement + "\n" },
 		];
+		// Growing an existing manifest, when there is one for this module.
+		const existing = destructuringImportOf(text, spec);
+		const nameEdit = (name: string): TextEdit[] => {
+			if (!existing) return importEdit(`{ ${name} } = .import "${spec}"`);
+			const at = doc.positionAt(existing.insertAt);
+			return [
+				{
+					range: { start: at, end: at },
+					newText: existing.empty ? ` ${name} ` : `, ${name}`,
+				},
+			];
+		};
+		// A namespace module (`.library name`) is never splatted, but its
+		// names must still be *findable* by typing them - so each one is
+		// offered twice, under the two spellings the declaration allows:
+		// `cio::open` (the canonical binding, listed first) and a
+		// destructuring import that keeps the bare call site.
+		if (scanned.namespaceName !== undefined && !partial.has(file)) {
+			const binding = scanned.namespaceName;
+			const free = !existingLabels.has(binding);
+			if (free && !seen.has(binding)) {
+				seen.add(binding);
+				items.push({
+					label: binding,
+					kind: 9,
+					labelDetails: { description: `= .import "${spec}"` },
+					textEdit: { range, newText: binding },
+					additionalTextEdits: importEdit(`${binding} = .import "${spec}"`),
+					sortText: `~${binding}`,
+				});
+			}
+			for (const [names, kind] of [
+				[scanned.symbols, 21],
+				[scanned.macros, 3],
+			] as const) {
+				for (const name of names) {
+					if (existingLabels.has(name) || seen.has(name)) continue;
+					seen.add(name);
+					// Through the namespace: `cio::open`, plus the binding.
+					if (free) {
+						items.push({
+							label: name,
+							kind,
+							labelDetails: { description: `${binding}::${name}` },
+							textEdit: { range, newText: `${binding}::${name}` },
+							additionalTextEdits: importEdit(`${binding} = .import "${spec}"`),
+							sortText: `~${name}`,
+						});
+					}
+					// Or bare, by naming it in a destructuring import.
+					items.push({
+						label: name,
+						kind,
+						labelDetails: { description: `{ ${name} } = .import "${spec}"` },
+						textEdit: { range, newText: name },
+						additionalTextEdits: nameEdit(name),
+						sortText: `~${name}~`,
+					});
+				}
+			}
+			continue;
+		}
 		for (const [names, kind] of [
 			[scanned.symbols, 21],
 			[scanned.macros, 3],
@@ -604,11 +698,12 @@ async function autoImportItems(
 					kind,
 					labelDetails: { description: spec },
 					textEdit: { range, newText: name },
-					additionalTextEdits: importEdit(`.import "${spec}"`),
+					additionalTextEdits: nameEdit(name),
 					sortText: `~${name}`, // below what's already in scope
 				});
 			}
 		}
+		if (partial.has(file)) continue; // already imported, just not wholly
 		const binding = bindingNameFor(spec);
 		if (binding && !existingLabels.has(binding) && !seen.has(binding)) {
 			seen.add(binding);
@@ -696,6 +791,18 @@ connection.onCompletion(async (params) => {
 		return items;
 	}
 
+	// Inside a destructuring import's braces: the module's exports, and
+	// nothing else - the pattern is a manifest of that one module.
+	const patternItems = await destructurePatternItems(
+		doc,
+		path,
+		text,
+		offset,
+		lineStart,
+		linePrefix,
+	);
+	if (patternItems) return patternItems;
+
 	const candidates = buildCompletions({
 		path,
 		offset,
@@ -736,6 +843,68 @@ connection.onCompletion(async (params) => {
 	}
 	return items;
 });
+
+/**
+ * `{ open, cl| } = .import "atari/cio"` - the cursor sits in a destructuring
+ * import's pattern: complete that module's exports (minus the ones the
+ * pattern already lists). Returns undefined when the cursor is elsewhere.
+ */
+async function destructurePatternItems(
+	doc: TextDocument,
+	docPath: string,
+	text: string,
+	offset: number,
+	lineStart: number,
+	linePrefix: string,
+): Promise<CompletionItem[] | undefined> {
+	// A pattern under construction: `{` then names, no `}` yet before us.
+	const head = /^[^\S\n]*\{([^}]*)$/.exec(linePrefix);
+	if (!head) return undefined;
+	const lineEnd = text.indexOf("\n", offset);
+	const rest = text.slice(offset, lineEnd === -1 ? text.length : lineEnd);
+	const tail = /^[^}]*\}[^\S\n]*=[^\S\n]*\.import[^\S\n]+"([^"]+)"/.exec(rest);
+	if (!tail) return undefined;
+	const spec = tail[1]!;
+	const configPath = await findConfig(dirname(docPath));
+	const options = configPath ? (await readConfig(configPath)).options : {};
+	let file = (await libraryModules(options)).get(spec);
+	if (file === undefined && spec.startsWith(".")) {
+		file = resolve(dirname(docPath), spec);
+	}
+	if (file === undefined) return undefined;
+	const scanned = await scannedExportsOf(file);
+	if (!scanned) return undefined;
+	const listed = new Set(
+		head[1]!
+			.split(",")
+			.map((part) => part.split(":")[0]!.trim())
+			.filter(Boolean),
+	);
+	let wordStart = offset;
+	while (wordStart > lineStart && /[\w@]/.test(text[wordStart - 1]!)) {
+		wordStart--;
+	}
+	const range = {
+		start: doc.positionAt(wordStart),
+		end: doc.positionAt(offset),
+	};
+	const items: CompletionItem[] = [];
+	for (const [names, kind] of [
+		[scanned.symbols, 21],
+		[scanned.macros, 3],
+	] as const) {
+		for (const name of names) {
+			if (listed.has(name)) continue;
+			items.push({
+				label: name,
+				kind,
+				labelDetails: { description: spec },
+				textEdit: { range, newText: name },
+			});
+		}
+	}
+	return items;
+}
 
 /** Directory listing completions for a partial `.import` specifier. */
 async function importPathItems(

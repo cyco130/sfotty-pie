@@ -208,6 +208,46 @@ function rejectInForBodies(
  * written inside macro *bodies* are covered by `checkBody`'s blanket ban on
  * these directives there.
  */
+/**
+ * `.library name` declares a *namespace module*: importers bind it under a
+ * name (`cio = .import "atari/cio"`) or take an explicit list
+ * (`{ open } = .import "atari/cio"`). A bare splat would dump the whole API
+ * into the importer's scope, which is exactly what the declaration says not
+ * to do - so it is an error, with the canonical spelling in the message.
+ */
+function rejectNamespaceSplats(
+	modules: readonly LoadedModule[],
+	report: Reporter,
+): void {
+	const namespaceNames = new Map<string, string>();
+	for (const module of modules) {
+		for (const statement of module.statements) {
+			const content = statement.content;
+			if (content?.type === "library" && content.nameToken) {
+				namespaceNames.set(module.id, content.nameToken.text);
+			}
+		}
+	}
+	if (!namespaceNames.size) return;
+	for (const module of modules) {
+		for (const record of module.imports) {
+			if (record.binding !== null || record.only) continue;
+			const name = namespaceNames.get(record.id);
+			if (name === undefined) continue;
+			const spec = module.sourceFile.source.slice(
+				record.span[0],
+				record.span[1],
+			);
+			report(
+				Codes.NamespaceModuleSplat,
+				`Module ${spec} is a namespace module - bind it (\`${name} = .import ${spec}\`) or name what you need (\`{ ... } = .import ${spec}\`)`,
+				record.span,
+				module.id,
+			);
+		}
+	}
+}
+
 function rejectInScopeBodies(
 	modules: readonly LoadedModule[],
 	report: Reporter,
@@ -507,6 +547,8 @@ function assembleModules(
 	// `.scope` body restrictions are checked pre-expansion, while `.macro`
 	// statements are still in the stream.
 	rejectInScopeBodies(loaded, expandReport);
+	// `.library name` modules refuse bare splat imports.
+	rejectNamespaceSplats(loaded, expandReport);
 	// Qualify written `.scope`s (static, run-once): members rename to their
 	// dict-entry table spelling *before* expansion, so scope-body macros
 	// collect with final names and spliced macro bodies land in
@@ -532,6 +574,29 @@ function assembleModules(
 	scopeScopes(modules, expandReport, scopeCounter);
 
 	const scopes = new Scopes(modules);
+	// A destructuring import names exports: a name the module exports in
+	// neither namespace is a mistake (structural - export sets never change
+	// across passes, so this belongs here, not in the pass loop).
+	for (const module of modules) {
+		for (const record of module.imports) {
+			if (!record.only) continue;
+			for (const [local, exported] of record.only) {
+				if (
+					scopes.isExported(record.id, exported) ||
+					(macroNav.exports.get(record.id)?.has(exported) ?? false)
+				) {
+					continue;
+				}
+				expandReport(
+					Codes.ImportNameNotExported,
+					`"${exported}" is not exported by this module`,
+					record.onlySpans?.get(local) ?? record.span,
+					module.id,
+					{ symbol: exported },
+				);
+			}
+		}
+	}
 	let output: number[] = [];
 	let outputs = new Map<string, number[]>();
 	let rootOf = new Map<string, string>();
@@ -1400,7 +1465,7 @@ function assembleModules(
 				toPath(id)!,
 				{
 					...scope,
-					splats: scope.splats.map((s) => toPath(s)!),
+					splats: scope.splats.map((s) => ({ ...s, id: toPath(s.id)! })),
 					bindings: new Map(
 						[...scope.bindings].map(([name, bound]) => [name, toPath(bound)!]),
 					),
@@ -2355,6 +2420,137 @@ function collect(
 						statement.expansionTrail,
 					);
 					break;
+				case "destructure": {
+					// `{ a, b: c } = X` binds each name to `X::name` (a
+					// dictionary's entry, a scope's member, a namespace
+					// binding's export) or, for a list, positionally. The macro
+					// side of a static path is aliased during expansion; this
+					// is the value side.
+					const env = narratedEnv(
+						scopedEnv(
+							moduleEnv(
+								moduleId,
+								scopes,
+								locationOf(currentName),
+								report,
+								target,
+								hooks,
+							),
+							scope,
+						),
+						statement.expansionTrail,
+						moduleId,
+					);
+					// A bare namespace binding is not a value: reach its
+					// exports the way `lib::name` does, per name.
+					const root = content.expression;
+					const viaBinding =
+						root.type === "identifier" &&
+						root.origin === undefined &&
+						scopes.hasBinding(moduleId, root.text);
+					const source = viaBinding ? undefined : evaluate(root, env);
+					const entries =
+						source !== undefined && typeof source === "object"
+							? source.type === "dict"
+								? source.entries
+								: undefined
+							: undefined;
+					const elements =
+						source !== undefined ? listEntriesOf(source) : undefined;
+					if (
+						!viaBinding &&
+						source !== undefined &&
+						entries === undefined &&
+						elements === undefined
+					) {
+						report(
+							Codes.DestructureType,
+							"Destructuring takes a dictionary, a scope, a list, or a namespace import",
+							getExpressionLocation(root),
+							getExpressionOrigin(root) ?? moduleId,
+						);
+						break;
+					}
+					for (const [index, entry] of content.names.entries()) {
+						const local = entry.localToken ?? entry.nameToken;
+						const span: readonly [number, number] = [local.start, local.end];
+						const definitionModule = local.origin ?? moduleId;
+						const name = scope?.renames.get(local.text) ?? local.text;
+						let value: Value | undefined;
+						let missing = false;
+						if (viaBinding) {
+							// `lib::name`, evaluated as written.
+							value = evaluate(
+								{
+									type: "member-expression",
+									object: root,
+									colonColonToken: {
+										...(root as Token),
+										type: "::",
+										text: "::",
+									},
+									member: entry.nameToken,
+								} as Expression,
+								env,
+							);
+						} else if (elements !== undefined) {
+							if (entry.localToken) {
+								report(
+									Codes.DestructureType,
+									"A list destructures positionally - it has no names to rename",
+									[entry.nameToken.start, entry.localToken.end],
+									entry.nameToken.origin ?? moduleId,
+								);
+							}
+							missing = index >= elements.length;
+							value = missing ? undefined : elements[index];
+						} else if (entries !== undefined) {
+							missing = !entries.has(entry.nameToken.text);
+							value = missing ? undefined : entries.get(entry.nameToken.text);
+						}
+						if (missing) {
+							if (entry.defaultExpression) {
+								value = evaluate(entry.defaultExpression, env);
+							} else if (entry.macroBound) {
+								// The name bound a macro during expansion; a
+								// macro is not a value, so there is nothing to
+								// define here.
+								continue;
+							} else {
+								report(
+									Codes.DestructureMissing,
+									elements !== undefined
+										? `The list has no element ${index}`
+										: `"${entry.nameToken.text}" is not in the destructured value`,
+									[entry.nameToken.start, entry.nameToken.end],
+									entry.nameToken.origin ?? moduleId,
+									{ symbol: entry.nameToken.text },
+								);
+							}
+						}
+						const prior = scopes.defineLocal(
+							definitionModule,
+							name,
+							value,
+							"constant",
+							span,
+						);
+						if (prior) {
+							report(
+								Codes.AlreadyDefined,
+								`Symbol "${local.text}" is already defined`,
+								span,
+								definitionModule,
+								{
+									notes: [
+										noteAt("First defined here", prior, definitionModule),
+									],
+								},
+							);
+						}
+					}
+					break;
+				}
 				case "set": {
 					// `.set name = expr`: the name must be a variable defined
 					// above - own, or splat-imported (an exported `.var`); a
@@ -4820,6 +5016,29 @@ function lint(
 			if (collected.rootsWithContent.has(record.id)) continue;
 			if (record.binding !== null && isIgnored(module.id, record.binding)) {
 				usedIgnores.add(module.id + SEP + record.binding); // (an ignore of a binding is never "of a used" - it earns its keep by existing)
+				continue;
+			}
+			// A destructuring import reports per name - the pattern is a
+			// manifest, so an unused entry is the actionable thing.
+			if (record.only) {
+				for (const [local, exported] of record.only) {
+					if (isIgnored(module.id, local)) {
+						usedIgnores.add(module.id + SEP + local);
+						continue;
+					}
+					if (
+						own.has(scopes.exportKeyOf(record.id, exported)) ||
+						own.has(macroKey(record.id, exported))
+					) {
+						continue;
+					}
+					warn(
+						Codes.UnusedImport,
+						`Import "${local}" is never used - \`.ignore ${local}\` silences this`,
+						record.onlySpans?.get(local) ?? record.span,
+						module.id,
+					);
+				}
 				continue;
 			}
 			let used = false;

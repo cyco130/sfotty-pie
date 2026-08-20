@@ -1,4 +1,9 @@
-import type { LoadedModule } from "./loader.ts";
+import {
+	splatEntries,
+	splatName,
+	type LoadedModule,
+	type SplatEntry,
+} from "./loader.ts";
 import type { Statement } from "./parser.ts";
 import {
 	SEP,
@@ -25,8 +30,8 @@ export interface Reference {
  * for tooling that needs scope-aware candidate sets (completion).
  */
 export interface ModuleScope {
-	/** Splat-imported module ids, in import order. */
-	splats: readonly string[];
+	/** Splat-imported modules, in import order (with their name filters). */
+	splats: readonly SplatEntry[];
 	/** Namespace binding name -> bound module id. */
 	bindings: ReadonlyMap<string, string>;
 	/** Symbol names this module exports. */
@@ -46,7 +51,7 @@ export interface ModuleScope {
 export class Scopes {
 	#table = new SymbolTable();
 	#exports = new Map<string, ReadonlySet<string>>();
-	#splats = new Map<string, readonly string[]>();
+	#splats = new Map<string, readonly SplatEntry[]>();
 	#bindings = new Map<string, ReadonlyMap<string, string>>();
 	#references = new Map<string, Reference[]>();
 	#referenceSpans = new Set<string>();
@@ -56,10 +61,7 @@ export class Scopes {
 
 	constructor(modules: readonly LoadedModule[]) {
 		for (const module of modules) {
-			this.#splats.set(
-				module.id,
-				module.imports.filter((i) => i.binding === null).map((i) => i.id),
-			);
+			this.#splats.set(module.id, splatEntries(module));
 			this.#bindings.set(
 				module.id,
 				new Map(
@@ -81,6 +83,14 @@ export class Scopes {
 			if (!reexports.length) continue;
 			const union = new Set(this.#exports.get(module.id));
 			for (const record of reexports) {
+				// A filtered re-export exports the pattern's local names, not
+				// the whole module (a curated facade, not a barrel).
+				if (record.only) {
+					for (const [local, exported] of record.only) {
+						if (this.#exports.get(record.id)?.has(exported)) union.add(local);
+					}
+					continue;
+				}
 				for (const name of this.#exports.get(record.id) ?? []) {
 					union.add(name);
 				}
@@ -195,6 +205,11 @@ export class Scopes {
 		return this.#references;
 	}
 
+	/** The qualified key one export denotes (re-exports followed). */
+	exportKeyOf(moduleId: string, name: string): string {
+		return this.#exportKey(moduleId, name);
+	}
+
 	/** The qualified keys `moduleId`'s exports denote (re-exports followed) -
 	 * what a reference through an import of the module resolves to. */
 	exportKeys(moduleId: string): Set<string> {
@@ -299,9 +314,14 @@ export class Scopes {
 			return undefined;
 		}
 
-		for (const importId of this.#splats.get(moduleId) ?? []) {
-			if (this.#exports.get(importId)?.has(root)) {
-				return this.#exportKey(importId, name);
+		for (const splat of this.#splats.get(moduleId) ?? []) {
+			// A filtered splat (`{ a, b: c } = .import "m"`) supplies only the
+			// names the pattern lists, under their local spellings.
+			const exported = splatName(splat, root);
+			if (exported === undefined) continue;
+			if (this.#exports.get(splat.id)?.has(exported)) {
+				const rest = sep === -1 ? "" : name.slice(sep);
+				return this.#exportKey(splat.id, exported + rest);
 			}
 		}
 		return undefined;
@@ -336,9 +356,12 @@ export class Scopes {
 				return this.#exportKey(bound, rest, seen);
 			}
 		}
-		for (const importId of this.#splats.get(moduleId) ?? []) {
-			if (this.#exports.get(importId)?.has(root)) {
-				return this.#exportKey(importId, name, seen);
+		for (const splat of this.#splats.get(moduleId) ?? []) {
+			const exported = splatName(splat, root);
+			if (exported === undefined) continue;
+			if (this.#exports.get(splat.id)?.has(exported)) {
+				const rest = sep === -1 ? "" : name.slice(sep);
+				return this.#exportKey(splat.id, exported + rest, seen);
 			}
 		}
 		return own;

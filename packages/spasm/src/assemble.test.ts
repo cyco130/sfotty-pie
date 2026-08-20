@@ -2770,7 +2770,7 @@ describe("module scopes", () => {
 		expect(errors(result)).toEqual([]);
 
 		const main = result.moduleScopes.get("main")!;
-		expect(main.splats).toEqual(["lib"]);
+		expect(main.splats).toEqual([{ id: "lib" }]);
 		expect([...main.bindings]).toEqual([["ns", "lib2"]]);
 
 		const lib = result.moduleScopes.get("lib")!;
@@ -6923,6 +6923,218 @@ describe("load vs run placement: .emit_load / .emplace_run", () => {
 			'.emit_load "DATA"\n.org $4000\n.emplace_run "DATA"\n';
 		// (needs the file host for the library; check the shape only)
 		expect(src).toContain("mwa");
+	});
+});
+
+describe("namespace modules and destructuring imports", () => {
+	test("`.library name` refuses a bare splat and names the two fixes", async () => {
+		const host = memHost({
+			main: '.import "lib"\n.byte FOO\n',
+			lib: ".library cio\n.export FOO = 1\n",
+		});
+		const r = await assemble("main", host);
+		expect(errors(r)).toEqual([
+			'Module "lib" is a namespace module - bind it (`cio = .import "lib"`) or name what you need (`{ ... } = .import "lib"`)',
+		]);
+	});
+
+	test("both escape hatches work on a namespace module", async () => {
+		const lib =
+			".library cio\n.export FOO = 1\n.export .macro emit\n\t.byte 2\n.endmacro\n";
+		const bound = await assemble(
+			"main",
+			memHost({ main: 'c = .import "lib"\n.byte c::FOO\nc::emit\n', lib }),
+		);
+		expect(errors(bound)).toEqual([]);
+		expect([...bound.output]).toEqual([1, 2]);
+		const named = await assemble(
+			"main",
+			memHost({
+				main: '{ FOO, emit } = .import "lib"\n.byte FOO\nemit\n',
+				lib,
+			}),
+		);
+		expect(errors(named)).toEqual([]);
+		expect([...named.output]).toEqual([1, 2]);
+	});
+
+	test("a destructuring import binds symbols, macros, and scopes - and nothing else", async () => {
+		const lib =
+			".export FOO = 1\n.export BAR = 2\n" +
+			".export .macro one\n\t.byte 1\n.endmacro\n" +
+			".export .macro two\n\t.byte 2\n.endmacro\n" +
+			".export .scope Cmd\nOPEN = 3\n.macro go\n\t.byte OPEN\n.endmacro\n.endscope\n";
+		const r = await assemble(
+			"main",
+			memHost({
+				main: '{ FOO, one, Cmd } = .import "lib"\n.byte FOO, Cmd::OPEN\none\nCmd::go\n',
+				lib,
+			}),
+		);
+		expect(errors(r)).toEqual([]);
+		expect([...r.output]).toEqual([1, 3, 1, 3]);
+		// The names left out are not in scope, in either namespace.
+		const left = await assemble(
+			"main",
+			memHost({ main: '{ FOO } = .import "lib"\n.byte BAR\ntwo\n', lib }),
+		);
+		expect(errors(left)).toEqual([
+			'Undefined symbol "BAR"',
+			'Unknown mnemonic "two"',
+		]);
+	});
+
+	test("renaming renames both namespaces", async () => {
+		const r = await assemble(
+			"main",
+			memHost({
+				main: '{ FOO: F_, go: run, Cmd: C_ } = .import "lib"\n.byte F_, C_::OPEN\nrun\n',
+				lib:
+					".export FOO = 1\n.export .macro go\n\t.byte 9\n.endmacro\n" +
+					".export .scope Cmd\nOPEN = 3\n.endscope\n",
+			}),
+		);
+		expect(errors(r)).toEqual([]);
+		expect([...r.output]).toEqual([1, 3, 9]);
+	});
+
+	test("a name the module does not export is an error; defaults are refused", async () => {
+		const r = await assemble(
+			"main",
+			memHost({
+				main: '{ FOO, NOPE } = .import "lib"\n.byte FOO\n',
+				lib: ".export FOO = 1\n",
+			}),
+		);
+		expect(errors(r)).toEqual(['"NOPE" is not exported by this module']);
+		expect(asm('{ FOO = 1 } = .import "lib"\n').messages).toEqual([
+			'"FOO" cannot have a default - a module\'s exports are known, so a missing name is a mistake, not a fallback',
+		]);
+	});
+
+	test("`.export { ... } = .import` is a curated facade, not a barrel", async () => {
+		const r = await assemble(
+			"main",
+			memHost({
+				main: '.import "facade"\n.byte FOO\none\n',
+				facade: '.library\n.export { FOO, emit: one } = .import "lib"\n',
+				lib:
+					".export FOO = 1\n.export BAR = 2\n" +
+					".export .macro emit\n\t.byte 9\n.endmacro\n",
+			}),
+		);
+		expect(errors(r)).toEqual([]);
+		expect([...r.output]).toEqual([1, 9]);
+		// What the pattern left out does not travel.
+		const leaked = await assemble(
+			"main",
+			memHost({
+				main: '.import "facade"\n.byte BAR\n',
+				facade: '.library\n.export { FOO } = .import "lib"\n',
+				lib: ".export FOO = 1\n.export BAR = 2\n",
+			}),
+		);
+		expect(errors(leaked)).toEqual(['Undefined symbol "BAR"']);
+	});
+
+	test("unused destructured names report one by one", async () => {
+		const r = await assemble(
+			"main",
+			memHost({
+				main: '{ FOO, BAR } = .import "lib"\n.byte FOO\n',
+				lib: ".export FOO = 1\n.export BAR = 2\n",
+			}),
+		);
+		expect(
+			r.diagnostics.filter((d) => d.type === "warning").map((d) => d.message),
+		).toEqual(['Import "BAR" is never used - `.ignore BAR` silences this']);
+	});
+});
+
+describe("destructuring assignment", () => {
+	test("dictionaries, scopes, and renaming", () => {
+		const { bytes, messages } = asm(
+			"D = { one: 1, two: 2 }\n{ one, two: dos } = D\n.byte one, dos\n" +
+				".scope S_\nM1 = 10\nM2 = 11\n.endscope\n" +
+				"{ M1, M2: m2 } = S_\n.byte M1, m2\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([1, 2, 10, 11]);
+	});
+
+	test("lists destructure positionally; renaming one is an error", () => {
+		expect(
+			asm("L = { 7, 8, 9 }\n{ a_, b_ } = L\n.byte a_, b_\n").bytes,
+		).toEqual([7, 8]);
+		expect(asm("L = { 7 }\n{ a_: b_ } = L\n.byte b_\n").messages).toEqual([
+			"A list destructures positionally - it has no names to rename",
+		]);
+	});
+
+	test("a missing name errors unless it has a default", () => {
+		expect(asm("D = { a_: 1 }\n{ nope } = D\n").messages).toEqual([
+			'"nope" is not in the destructured value',
+		]);
+		expect(
+			asm("D = { a_: 1 }\n{ a_, nope = 42 } = D\n.byte a_, nope\n").bytes,
+		).toEqual([1, 42]);
+		expect(asm("L = { 7 }\n{ a_, b_ = 5 } = L\n.byte a_, b_\n").bytes).toEqual([
+			7, 5,
+		]);
+	});
+
+	test("only a dictionary, scope, list, or namespace import destructures", () => {
+		expect(asm("{ a_ } = 5\n").messages).toEqual([
+			"Destructuring takes a dictionary, a scope, a list, or a namespace import",
+		]);
+	});
+
+	test("a static path binds macros too; a computed one binds values only", () => {
+		const src =
+			".scope Cmd\nOPEN = 3\n.macro go\n\t.byte OPEN\n.endmacro\n.endscope\n";
+		// Scope path: the macro is callable bare, renamed or not.
+		expect(asm(src + "{ go, OPEN } = Cmd\ngo\n.byte OPEN\n").bytes).toEqual([
+			3, 3,
+		]);
+		expect(asm(src + "{ go: run } = Cmd\nrun\n").bytes).toEqual([3]);
+		// A value alias is not a static path to the scope: values only.
+		expect(asm(src + "T_ = Cmd\n{ OPEN } = T_\n.byte OPEN\n").bytes).toEqual([
+			3,
+		]);
+		expect(asm(src + "T_ = Cmd\n{ go } = T_\n").messages).toEqual([
+			'"go" is not in the destructured value',
+		]);
+	});
+
+	test("a namespace import destructures by name, macros included", async () => {
+		const r = await assemble(
+			"main",
+			memHost({
+				main: 'l = .import "lib"\n{ FOO } = l\n{ go } = l::Cmd\n.byte FOO\ngo\n',
+				lib:
+					".export FOO = 1\n.export .scope Cmd\nOPEN = 3\n" +
+					".macro go\n\t.byte OPEN\n.endmacro\n.endscope\n",
+			}),
+		);
+		expect(errors(r)).toEqual([]);
+		expect([...r.output]).toEqual([1, 3]);
+	});
+
+	test("names are hygienic in a macro body and members inside a scope", () => {
+		const { bytes, messages } = asm(
+			"D = { one: 1, two: 2 }\n" +
+				".macro emit\n{ one, two } = D\n.byte one, two\n.endmacro\n" +
+				"emit\nemit\n" +
+				".scope W_\n{ one, two: dos } = D\n.endscope\n.byte W_::one, W_::dos\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([1, 2, 1, 2, 1, 2]);
+	});
+
+	test("define-once applies to destructured names", () => {
+		expect(
+			asm("D = { a_: 1 }\n{ a_ } = D\n{ a_ } = D\n.byte a_\n").messages,
+		).toEqual(['Symbol "a_" is already defined']);
 	});
 });
 

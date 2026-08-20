@@ -151,6 +151,18 @@ const IMPORT_HEAD =
 // The cursor is on an attribute key: a top-level comma, then a partial word.
 const ATTRIBUTE_KEY = /,[ \t]*[A-Za-z_]?\w*$/;
 
+/**
+ * The name a splat entry supplies for `local` - `local` itself for a plain
+ * splat, the export a `{ a, b: c } = .import "m"` pattern named for it, and
+ * undefined when the pattern does not carry the name at all.
+ */
+function throughSplat(
+	splat: { only?: ReadonlyMap<string, string> },
+	local: string,
+): string | undefined {
+	return splat.only ? splat.only.get(local) : local;
+}
+
 /** A registry entry's signature and doc, for a candidate's detail. */
 function signatureDetail(name: string): {
 	detail?: string;
@@ -307,8 +319,8 @@ function statementCompletions(inputs: CompletionInputs): CompletionCandidate[] {
 		out.set(label, { label, kind: KIND.keyword });
 	}
 	addMacros(out, inputs, inputs.path, false);
-	for (const importId of scopeOf(inputs)?.splats ?? []) {
-		addMacros(out, inputs, importId, true);
+	for (const splat of scopeOf(inputs)?.splats ?? []) {
+		addMacros(out, inputs, splat.id, true, splat.only);
 	}
 	addBindings(out, inputs);
 	// `.out` params are defined in label position, so bodies offer them here.
@@ -322,8 +334,8 @@ function expressionCompletions(
 ): CompletionCandidate[] {
 	const out = new Map<string, CompletionCandidate>();
 	addOwnSymbols(out, inputs);
-	for (const importId of scopeOf(inputs)?.splats ?? []) {
-		addModuleExports(out, inputs, importId);
+	for (const splat of scopeOf(inputs)?.splats ?? []) {
+		addModuleExports(out, inputs, splat.id, splat.only);
 	}
 	addBindings(out, inputs);
 	addLocals(out, inputs);
@@ -390,9 +402,13 @@ function addKeywordArgs(
 	} else if (inputs.definitions.has(inputs.path + "\0\0" + head)) {
 		key = inputs.path + "\0\0" + head;
 	} else {
-		for (const importId of scope?.splats ?? []) {
-			if (inputs.moduleScopes.get(importId)?.macroExports.has(head)) {
-				key = importId + "\0\0" + head;
+		for (const splat of scope?.splats ?? []) {
+			const exported = throughSplat(splat, head);
+			if (
+				exported !== undefined &&
+				inputs.moduleScopes.get(splat.id)?.macroExports.has(exported)
+			) {
+				key = splat.id + "\0\0" + exported;
 				break;
 			}
 		}
@@ -549,9 +565,13 @@ function resolveSymbolKey(
 	if (inputs.definitions.has(inputs.path + "\0" + head)) {
 		return inputs.path + "\0" + head;
 	}
-	for (const importId of scope?.splats ?? []) {
-		if (inputs.moduleScopes.get(importId)?.exports.has(head)) {
-			return importId + "\0" + head;
+	for (const splat of scope?.splats ?? []) {
+		const exported = throughSplat(splat, head);
+		if (
+			exported !== undefined &&
+			inputs.moduleScopes.get(splat.id)?.exports.has(exported)
+		) {
+			return splat.id + "\0" + exported;
 		}
 	}
 	return undefined;
@@ -653,11 +673,14 @@ function pathCompletions(
 		inputs.definitions.has(module + SEP + root) ? module : undefined;
 	const owner =
 		ownerOf(inputs.path) ??
-		(scopeOf(inputs)?.splats ?? []).find(
-			(id) =>
-				inputs.moduleScopes.get(id)?.exports.has(root) &&
-				ownerOf(id) !== undefined,
-		);
+		(scopeOf(inputs)?.splats ?? []).find((splat) => {
+			const exported = throughSplat(splat, root);
+			return (
+				exported !== undefined &&
+				inputs.moduleScopes.get(splat.id)?.exports.has(exported) &&
+				ownerOf(splat.id) !== undefined
+			);
+		})?.id;
 	if (owner !== undefined) addDictKeys(out, inputs, owner, segments);
 	if (out.size === 0) {
 		// Nothing structural (a dict that came from an expression, say -
@@ -764,9 +787,14 @@ function lookupValue(
 	if (!scope) return undefined;
 	const sep = name.indexOf(SEP);
 	const root = sep === -1 ? name : name.slice(0, sep);
-	for (const importId of scope.splats) {
-		if (inputs.moduleScopes.get(importId)?.exports.has(root)) {
-			return inputs.definitions.get(importId + SEP + name)?.value;
+	for (const splat of scope.splats) {
+		const exported = throughSplat(splat, root);
+		if (
+			exported !== undefined &&
+			inputs.moduleScopes.get(splat.id)?.exports.has(exported)
+		) {
+			const rest = sep === -1 ? "" : name.slice(sep);
+			return inputs.definitions.get(splat.id + SEP + exported + rest)?.value;
 		}
 	}
 	const bound = scope.bindings.get(root);
@@ -814,6 +842,8 @@ function addMacros(
 	inputs: CompletionInputs,
 	moduleId: string,
 	exportedOnly: boolean,
+	/** A destructuring import's filter: local name -> the export it names. */
+	only?: ReadonlyMap<string, string>,
 ): void {
 	const prefix = moduleId + SEP + SEP;
 	const exported = inputs.moduleScopes.get(moduleId)?.macroExports;
@@ -822,6 +852,14 @@ function addMacros(
 		const name = key.slice(prefix.length);
 		if (name.includes(SEP)) continue;
 		if (exportedOnly && !exported?.has(name)) continue;
+		// A filtered splat offers its names under their local spellings only.
+		if (only) {
+			for (const [local, target] of only) {
+				if (target === name)
+					out.set(local, { label: local, kind: KIND.method });
+			}
+			continue;
+		}
 		out.set(name, { label: name, kind: KIND.method });
 	}
 }
@@ -846,10 +884,18 @@ function addModuleExports(
 	out: Map<string, CompletionCandidate>,
 	inputs: CompletionInputs,
 	moduleId: string,
+	only?: ReadonlyMap<string, string>,
 ): void {
 	for (const name of inputs.moduleScopes.get(moduleId)?.exports ?? []) {
 		const definition = exportDefinition(inputs, moduleId, name);
-		if (definition) out.set(name, candidateFor(name, definition));
+		if (!definition) continue;
+		if (only) {
+			for (const [local, target] of only) {
+				if (target === name) out.set(local, candidateFor(local, definition));
+			}
+			continue;
+		}
+		out.set(name, candidateFor(name, definition));
 	}
 }
 
@@ -868,9 +914,13 @@ function exportDefinition(
 	const own = inputs.definitions.get(moduleId + SEP + name);
 	if (own) return own;
 	const scope = inputs.moduleScopes.get(moduleId);
-	for (const importId of scope?.splats ?? []) {
-		if (inputs.moduleScopes.get(importId)?.exports.has(name)) {
-			return exportDefinition(inputs, importId, name, seen);
+	for (const splat of scope?.splats ?? []) {
+		const exported = throughSplat(splat, name);
+		if (
+			exported !== undefined &&
+			inputs.moduleScopes.get(splat.id)?.exports.has(exported)
+		) {
+			return exportDefinition(inputs, splat.id, exported, seen);
 		}
 	}
 	return undefined;

@@ -31,6 +31,7 @@ For the JavaScript API and the CLI, see the [readme](./readme.md); for the assem
   - [The default output](#the-default-output)
 - [Expression macros](#expression-macros)
 - [Dictionaries](#dictionaries)
+- [Destructuring](#destructuring)
 - [Scopes](#scopes)
 - [Integers and addresses](#integers-and-addresses)
 - [The multipass model](#the-multipass-model)
@@ -422,7 +423,7 @@ A module's symbols are **private by default**. `.export` publishes them, in seve
 
 Bare `.export name` may appear anywhere in the module relative to the definition; it is an error if `name` is never defined at all. Each symbol may be exported only once. Exporting a [dictionary](#dictionaries) exports its entries.
 
-Importing has two forms:
+Importing has three forms:
 
 **Splat import** - `.import "m"` makes all of `m`'s exports resolvable by their bare names in the importing module:
 
@@ -446,6 +447,32 @@ utils = .import "./utils.spasm"
 ```
 
 Nothing leaks into the bare namespace; the binding name itself is define-once, and bare `pia` is not a value - only `pia::something` is.
+
+**Destructuring import** - `{ a, b } = .import "m"` takes exactly the names it lists, under their bare spellings: a splat with a manifest.
+
+```
+{ open, close, Command } = .import "atari/cio"
+{ println: puts } = .import "atari/cio"    ; `name: local` renames
+
+	open #0, #Command::OPEN, #0, spec
+	puts #0, #"hello"
+```
+
+A name brings whatever the module exports under it - a symbol, a macro, a scope, or several at once (the macro and symbol namespaces are separate, so they can never collide with each other), and a rename renames every side of it. A name the module does not export is an error, so the pattern can't drift from the module. Defaults (`{ a = 1 }`) are refused here: a module's exports are known, so a missing name is a mistake rather than a fallback. Unused names are reported one by one. Prefixing the statement with `.export` re-exports exactly those names - a curated facade, where a bare `.export .import "m"` would be a barrel.
+
+**`.library name`: namespace modules.** A library whose `.library` declares a name is a _namespace module_ - it expects to be imported under a name, and a bare splat of it is an error:
+
+```
+.library cio          ; in atari/cio.spasm
+```
+
+```
+.import "atari/cio"                    ; error: it is a namespace module
+cio = .import "atari/cio"              ; the canonical binding
+{ open } = .import "atari/cio"         ; or name what you need
+```
+
+The declared name is what importers should call it and what the editor auto-imports; it binds nothing by itself. Libraries with a small, self-evident vocabulary (`spasm/move`'s `mva`/`mwa`) stay unnamed and splat happily; libraries with a broad API (`atari/cio`, `atari/os`) name themselves so an importer's scope stays legible.
 
 There is no global scope shared between modules. The idiomatic way to connect a program to an output format is the [format macro pattern](#the-format-macro-pattern): the only cross-module channels are exports, imports, and macro parameters.
 
@@ -722,6 +749,26 @@ A dictionary is an ordinary value. It can be aliased (`Alias = JoystickBits`), p
 
 Entries live inside the value rather than as separate symbols, so a dictionary with an unresolved entry is still a perfectly good dictionary - only that entry is missing. The multipass engine settles entries like anything else, which costs one pass per level of indirection.
 
+## Destructuring
+
+`{ a, b } = X` binds each name to what `X::a` / `X::b` mean - one rule across dictionaries, [scopes](#scopes), namespace imports, and [modules](#modules):
+
+```
+Config = { width: 40, height: 24 }
+{ width, height } = Config
+	lda #width
+
+cio = .import "atari/cio"
+{ Command } = cio                 ; a namespace import's export
+{ open, close } = cio::Command    ; a scope's members - macros included
+```
+
+- **Renaming** is `exported: local` - `{ println: puts } = cio` binds `puts`. It is also the only way to alias a macro, since macros are not values.
+- **Defaults** are `name = expr`, taken when the name is missing: `{ width, depth = 1 } = Config`. Without one, a missing name is an error.
+- **Lists destructure positionally** - `{ first, second } = { 7, 8, 9 }` - and have no names to rename.
+- **Macros come along when the right-hand side is a statically written path** (a scope, a namespace import, a module) - that is the same condition that makes `X::name` callable in the first place. A computed right-hand side (`T = Cmd` then `{ go } = T`) binds values only.
+- The names are ordinary definitions: define-once, module-scoped, hygienic per expansion inside a macro body, and members of the enclosing `.scope` when written in one.
+
 ## Scopes
 
 A `.scope NAME ... .endscope` block groups definitions under a name, like a dictionary built from statements instead of entries: the block's labels, constants, and nested scopes are its **members**, reached from outside as `NAME::member`, and `NAME` itself is a dictionary value (`Alias = NAME`, `.entries(NAME)`, pass it to a macro). Unlike a dictionary literal a scope body is ordinary text - it lays out bytes, and it may define macros, which are called as `NAME::macro` (an exported scope carries them to importers).
@@ -817,36 +864,38 @@ If the pass cap is hit without convergence (rare - it requires pathological layo
 
 ## Directive reference
 
-| Directive                                                  | Section                                                            |
-| ---------------------------------------------------------- | ------------------------------------------------------------------ |
-| `.byte values...`                                          | [Data and fill directives](#data-and-fill-directives)              |
-| `.word values...`                                          | [Data and fill directives](#data-and-fill-directives)              |
-| `.res count`                                               | [Data and fill directives](#data-and-fill-directives)              |
-| `.fill count, value`                                       | [Data and fill directives](#data-and-fill-directives)              |
-| `.org address`                                             | [Segments and output layout](#segments-and-output-layout)          |
-| `.segment "NAME"`                                          | [Segments and output layout](#segments-and-output-layout)          |
-| `.define_segment "NAME"[, addrspace: id]`                  | [Segments and output layout](#segments-and-output-layout)          |
-| `.code` `.rodata` `.data` `.bss` `.zeropage`               | [Segments and output layout](#segments-and-output-layout)          |
-| `.emit "NAME"`                                             | [Segments and output layout](#segments-and-output-layout)          |
-| `.emit_load "NAME"` / `.emplace_run "NAME"`                | [Segments and output layout](#segments-and-output-layout)          |
-| `.emplace "NAME"`                                          | [Segments and output layout](#segments-and-output-layout)          |
-| `.discard "NAME"`                                          | [Segments and output layout](#segments-and-output-layout)          |
-| `.group` ... `.endgroup` / `.reference sym, ...`           | [Reference-driven layout: groups](#reference-driven-layout-groups) |
-| `.segment_map dict` / `.import "m", segment_map: dict`     | [Segment maps](#segment-maps)                                      |
-| `.ignore sym, ...`                                         | [Lints](#lints)                                                    |
-| `.var name = expr` / `.set name = expr`                    | [Settable symbols](#settable-symbols)                              |
-| `.if cond` / `.elseif cond` / `.else` / `.endif`           | [Conditional assembly](#conditional-assembly)                      |
-| `.error message`                                           | [Conditional assembly](#conditional-assembly)                      |
-| `.warning message`                                         | [Conditional assembly](#conditional-assembly)                      |
-| `.import "spec"` / `name = .import "spec"`                 | [Modules](#modules)                                                |
-| `.export ...`                                              | [Modules](#modules)                                                |
-| `.macro name params` ... `.endmacro`                       | [Macros](#macros)                                                  |
-| `.out` (parameter marker)                                  | [Macros](#macros)                                                  |
-| `name: contract = default` (parameter contract)            | [Parameter contracts](#parameter-contracts)                        |
-| `.scope NAME` ... `.endscope`                              | [Scopes](#scopes)                                                  |
-| `.outer::name` (one scope level out; chains)               | [Scopes](#scopes)                                                  |
-| `_` (argument: take the default / discard an `.out`)       | [Macros](#macros)                                                  |
-| `name := expr, size: n, addrsize: n, ...` (attribute tail) | [Integers and addresses](#integers-and-addresses)                  |
+| Directive                                                                | Section                                                            |
+| ------------------------------------------------------------------------ | ------------------------------------------------------------------ |
+| `.byte values...`                                                        | [Data and fill directives](#data-and-fill-directives)              |
+| `.word values...`                                                        | [Data and fill directives](#data-and-fill-directives)              |
+| `.res count`                                                             | [Data and fill directives](#data-and-fill-directives)              |
+| `.fill count, value`                                                     | [Data and fill directives](#data-and-fill-directives)              |
+| `.org address`                                                           | [Segments and output layout](#segments-and-output-layout)          |
+| `.segment "NAME"`                                                        | [Segments and output layout](#segments-and-output-layout)          |
+| `.define_segment "NAME"[, addrspace: id]`                                | [Segments and output layout](#segments-and-output-layout)          |
+| `.code` `.rodata` `.data` `.bss` `.zeropage`                             | [Segments and output layout](#segments-and-output-layout)          |
+| `.emit "NAME"`                                                           | [Segments and output layout](#segments-and-output-layout)          |
+| `.emit_load "NAME"` / `.emplace_run "NAME"`                              | [Segments and output layout](#segments-and-output-layout)          |
+| `.emplace "NAME"`                                                        | [Segments and output layout](#segments-and-output-layout)          |
+| `.discard "NAME"`                                                        | [Segments and output layout](#segments-and-output-layout)          |
+| `.group` ... `.endgroup` / `.reference sym, ...`                         | [Reference-driven layout: groups](#reference-driven-layout-groups) |
+| `.segment_map dict` / `.import "m", segment_map: dict`                   | [Segment maps](#segment-maps)                                      |
+| `.ignore sym, ...`                                                       | [Lints](#lints)                                                    |
+| `.var name = expr` / `.set name = expr`                                  | [Settable symbols](#settable-symbols)                              |
+| `.if cond` / `.elseif cond` / `.else` / `.endif`                         | [Conditional assembly](#conditional-assembly)                      |
+| `.error message`                                                         | [Conditional assembly](#conditional-assembly)                      |
+| `.warning message`                                                       | [Conditional assembly](#conditional-assembly)                      |
+| `.import "spec"` / `name = .import "spec"` / `{ a, b } = .import "spec"` | [Modules](#modules)                                                |
+| `.export ...`                                                            | [Modules](#modules)                                                |
+| `{ a, b: c } = expr` (destructuring)                                     | [Destructuring](#destructuring)                                    |
+| `.library` / `.library name` (namespace module)                          | [Modules](#modules)                                                |
+| `.macro name params` ... `.endmacro`                                     | [Macros](#macros)                                                  |
+| `.out` (parameter marker)                                                | [Macros](#macros)                                                  |
+| `name: contract = default` (parameter contract)                          | [Parameter contracts](#parameter-contracts)                        |
+| `.scope NAME` ... `.endscope`                                            | [Scopes](#scopes)                                                  |
+| `.outer::name` (one scope level out; chains)                             | [Scopes](#scopes)                                                  |
+| `_` (argument: take the default / discard an `.out`)                     | [Macros](#macros)                                                  |
+| `name := expr, size: n, addrsize: n, ...` (attribute tail)               | [Integers and addresses](#integers-and-addresses)                  |
 
 ## Not yet implemented
 

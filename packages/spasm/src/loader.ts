@@ -48,12 +48,46 @@ export interface Host {
 export interface ImportRecord {
 	id: string;
 	binding: string | null;
+	/** `{ a, b: c } = .import "m"` - a filtered splat: local name -> the
+	 * export it names. Only these names enter the scope (in every namespace:
+	 * a name that is both a macro and a symbol brings both). */
+	only?: ReadonlyMap<string, string>;
+	/** The pattern's name spans, for diagnostics (local name -> span). */
+	onlySpans?: ReadonlyMap<string, readonly [number, number]>;
 	/** The specifier string token's span, in the importing module's source. */
 	span: readonly [number, number];
 	/** A barrel re-export (`.export .import "x"`): the import is a normal
 	 * splat, and every export of the imported module joins this module's
 	 * export set - symbols and macros both, transitively. */
 	reexport?: boolean;
+}
+
+/** One splat-imported module, with its name filter (if it has one). */
+export interface SplatEntry {
+	id: string;
+	/** Local name -> the export it names; absent = every export, as written. */
+	only?: ReadonlyMap<string, string>;
+}
+
+/** The splat entries of a module's imports, in source order. */
+export function splatEntries(module: {
+	imports: readonly ImportRecord[];
+}): SplatEntry[] {
+	return module.imports
+		.filter((record) => record.binding === null)
+		.map((record) => ({
+			id: record.id,
+			...(record.only && { only: record.only }),
+		}));
+}
+
+/**
+ * The name a splat entry supplies for `root` - `root` itself for an
+ * unfiltered splat, the export the pattern named for a filtered one, and
+ * undefined when the filter does not carry the name at all.
+ */
+export function splatName(entry: SplatEntry, root: string): string | undefined {
+	return entry.only ? entry.only.get(root) : root;
 }
 
 export interface LoadedModule {
@@ -568,6 +602,22 @@ export async function loadModules(
 							: undefined;
 				if (importContent) {
 					const { specToken, binding } = importContent;
+					const only = importContent.names
+						? new Map(
+								importContent.names.map((n) => [
+									(n.localToken ?? n.nameToken).text,
+									n.nameToken.text,
+								]),
+							)
+						: undefined;
+					const onlySpans = importContent.names
+						? new Map(
+								importContent.names.map((n) => [
+									(n.localToken ?? n.nameToken).text,
+									[n.nameToken.start, n.nameToken.end] as const,
+								]),
+							)
+						: undefined;
 					const reexport = statement.content?.type === "export";
 					const span: readonly [number, number] = [
 						specToken.start,
@@ -605,6 +655,7 @@ export async function loadModules(
 							id: depId,
 							binding: binding?.text ?? null,
 							span,
+							...(only && { only, onlySpans }),
 							...(reexport && { reexport }),
 						});
 						await load(depPath, depMap, span, id);

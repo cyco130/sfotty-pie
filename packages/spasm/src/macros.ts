@@ -1,12 +1,18 @@
 import { Codes } from "./codes.ts";
 import { bindArguments, type Actual } from "./signature.ts";
 import type { Token } from "./lexer.ts";
-import type { LoadedModule } from "./loader.ts";
+import {
+	splatEntries,
+	splatName,
+	type LoadedModule,
+	type SplatEntry,
+} from "./loader.ts";
 import {
 	ANONYMOUS_LABEL,
 	forEachIdentifier,
 	getExpressionAnchorToken,
 	getExpressionLocation,
+	destructureLocals,
 	getOperandLocation,
 	getOperandPunctuationTokens,
 	type Expression,
@@ -53,6 +59,9 @@ export function macroKey(moduleId: string, name: string): string {
 }
 
 const MAX_DEPTH = 64;
+
+// Destructuring aliases resolve to a fixpoint; the cap is a backstop.
+const MAX_ALIAS_ROUNDS = 8;
 
 /** A collected macro with its lexical scope context. `chain` lists the
  * enclosing `.scope` names innermost-first (empty at module level);
@@ -132,16 +141,13 @@ export function expandModules(
 	};
 	// Collect each module's macro definitions, removing them from its stream.
 	const macros = new Map<string, ModuleMacros>();
-	const splats = new Map<string, readonly string[]>();
+	const splats = new Map<string, readonly SplatEntry[]>();
 	const bindings = new Map<string, ReadonlyMap<string, string>>();
 	const symbolExports = new Map<string, ReadonlySet<string>>();
 	const stripped = new Map<string, Statement[]>();
 	for (const module of modules) {
 		const symbolNames = new Set(exportedNames(module));
-		splats.set(
-			module.id,
-			module.imports.filter((i) => i.binding === null).map((i) => i.id),
-		);
+		splats.set(module.id, splatEntries(module));
 		bindings.set(
 			module.id,
 			new Map(
@@ -272,14 +278,29 @@ export function expandModules(
 			}
 			const theirs = macros.get(record.id);
 			if (!theirs) continue;
-			for (const name of theirs.exported) {
-				if (own.has(name)) continue;
-				const scoped = theirs.own.get(name)!;
-				own.set(name, {
+			// A filtered re-export (`.export { open } = .import "m"`) is a
+			// curated facade: only the pattern's names travel, under their
+			// local spellings.
+			const pairs: [string, string][] = record.only
+				? [...record.only]
+				: [...theirs.exported].map((name) => [name, name]);
+			for (const [local, exportedName] of pairs) {
+				if (own.has(local)) continue;
+				const scoped = theirs.own.get(exportedName);
+				if (!scoped || !theirs.exported.has(exportedName)) continue;
+				own.set(local, {
 					...scoped,
 					definingId: scoped.definingId ?? record.id,
 				});
-				exported.add(name);
+				exported.add(local);
+			}
+			if (record.only) {
+				for (const [local, exportedName] of record.only) {
+					if (symbolExports.get(record.id)?.has(exportedName)) {
+						symbolNames.add(local);
+					}
+				}
+				continue;
 			}
 			for (const name of symbolExports.get(record.id) ?? []) {
 				symbolNames.add(name);
@@ -319,10 +340,14 @@ export function expandModules(
 			const hit = mod.own.get(name);
 			if (hit) return found(fromId, name, hit);
 		}
-		for (const importId of splats.get(fromId) ?? []) {
-			const theirs = macros.get(importId);
-			if (theirs?.exported.has(name)) {
-				return found(importId, name, theirs.own.get(name)!);
+		for (const splat of splats.get(fromId) ?? []) {
+			// A filtered splat carries macros exactly like symbols: the local
+			// name names the export, and a rename renames both sides.
+			const exported = splatName(splat, name);
+			if (exported === undefined) continue;
+			const theirs = macros.get(splat.id);
+			if (theirs?.exported.has(exported)) {
+				return found(splat.id, exported, theirs.own.get(exported)!);
 			}
 		}
 		return undefined;
@@ -349,9 +374,11 @@ export function expandModules(
 		}
 		const bound = bindings.get(moduleId)?.get(name);
 		if (bound !== undefined) return bound;
-		for (const importId of splats.get(moduleId) ?? []) {
-			if (symbolExports.get(importId)?.has(name)) {
-				const hit = namespaceTarget(importId, name, true, seen);
+		for (const splat of splats.get(moduleId) ?? []) {
+			const exported = splatName(splat, name);
+			if (exported === undefined) continue;
+			if (symbolExports.get(splat.id)?.has(exported)) {
+				const hit = namespaceTarget(splat.id, exported, true, seen);
 				if (hit !== undefined) return hit;
 			}
 		}
@@ -368,11 +395,18 @@ export function expandModules(
 		fromId: string,
 		call: Extract<StatementContent, { type: "instruction" }>,
 		chain: readonly string[],
+	): FoundMacro | undefined =>
+		lookupSegments(
+			fromId,
+			[call.mnemonic.text, ...call.memberTokens!.map((t) => t.text)],
+			chain,
+		);
+
+	const lookupSegments = (
+		fromId: string,
+		segments: readonly string[],
+		chain: readonly string[],
 	): FoundMacro | undefined => {
-		const segments = [
-			call.mnemonic.text,
-			...call.memberTokens!.map((t) => t.text),
-		];
 		const joined = segments.join(SEP);
 		const mod = macros.get(fromId);
 		if (mod) {
@@ -383,11 +417,14 @@ export function expandModules(
 		}
 		// An exported scope of a splat import: `Command::open` resolves for
 		// `.import "lib"` the way `Command::OPEN` does on the symbol side.
-		for (const importId of splats.get(fromId) ?? []) {
-			if (symbolExports.get(importId)?.has(segments[0]!)) {
-				const theirs = macros.get(importId);
-				if (theirs?.exported.has(joined)) {
-					return found(importId, joined, theirs.own.get(joined)!);
+		for (const splat of splats.get(fromId) ?? []) {
+			const exported = splatName(splat, segments[0]!);
+			if (exported === undefined) continue;
+			if (symbolExports.get(splat.id)?.has(exported)) {
+				const theirs = macros.get(splat.id);
+				const key = [exported, ...segments.slice(1)].join(SEP);
+				if (theirs?.exported.has(key)) {
+					return found(splat.id, key, theirs.own.get(key)!);
 				}
 			}
 		}
@@ -404,6 +441,64 @@ export function expandModules(
 		}
 		return undefined;
 	};
+
+	// Destructuring a statically-known scope, dictionary, or namespace import
+	// binds MACROS too: `{ open } = cio::Command` makes `open` callable. The
+	// pattern's names are aliased into the module's own macro table - the
+	// same table a bare call looks in - so nothing downstream changes. Only
+	// module level and `.scope` bodies participate (where `.macro` itself may
+	// appear); inside `.if`/`.for` a destructure binds values only, since
+	// macro visibility may not depend on iteration. Runs to a fixpoint: an
+	// alias may itself be destructured further along.
+	for (let round = 0; round < MAX_ALIAS_ROUNDS; round++) {
+		let added = false;
+		const aliasIn = (
+			module: LoadedModule,
+			statements: readonly Statement[],
+			chain: readonly string[],
+		): void => {
+			for (const statement of statements) {
+				const content = statement.content;
+				if (content?.type === "scope-block" && content.scopeName) {
+					aliasIn(module, content.body, [...chain, content.scopeName]);
+					continue;
+				}
+				if (
+					content?.type === "export" &&
+					content.content?.type === "scope-block" &&
+					content.content.scopeName
+				) {
+					aliasIn(module, content.content.body, [
+						...chain,
+						content.content.scopeName,
+					]);
+					continue;
+				}
+				if (content?.type !== "destructure") continue;
+				const path = pathSegments(content.expression);
+				if (!path) continue;
+				const mod = macros.get(module.id)!;
+				for (const entry of content.names) {
+					const local = entry.localToken ?? entry.nameToken;
+					// Inside a scope the local is already qualified (the
+					// scope-scoping pass renamed it), and that is the key.
+					const key = local.text;
+					if (mod.own.has(key)) continue;
+					const hit = lookupSegments(
+						module.id,
+						[...path, entry.nameToken.text],
+						chain,
+					);
+					if (!hit) continue;
+					mod.own.set(key, { ...hit.scoped, definingId: hit.definingId });
+					entry.macroBound = true;
+					added = true;
+				}
+			}
+		};
+		for (const module of modules) aliasIn(module, module.statements, []);
+		if (!added) break;
+	}
 
 	// `.out` contract checks, for every macro, used or not. The callee's
 	// signature is known here, so forwarding (passing a param on to a nested
@@ -1057,6 +1152,11 @@ function validateParams(macro: Macro, report: Reporter, file: string): void {
 			for (const label of statement.labels) defs.add(label.identifier.text);
 			const content = statement.content;
 			if (content?.type === "assignment") defs.add(content.identifier.text);
+			if (content?.type === "destructure") {
+				for (const local of destructureLocals(content.names)) {
+					defs.add(local.text);
+				}
+			}
 			if (content?.type === "if-block") {
 				for (const arm of content.arms) walk(arm.body, true);
 			}
@@ -1489,6 +1589,11 @@ function localNames(macro: Macro): Set<string> {
 			if (content?.type === "assignment" && !atScopeLevel) {
 				names.add(content.identifier.text);
 			}
+			if (content?.type === "destructure" && !atScopeLevel) {
+				for (const local of destructureLocals(content.names)) {
+					names.add(local.text);
+				}
+			}
 			if (content?.type === "if-block") {
 				for (const arm of content.arms) walk(arm.body, false);
 			}
@@ -1531,12 +1636,27 @@ function scopeMemberSubst(block: {
 // Names defined directly by these statements - labels, assignments, and
 // named `.scope`s, but NOT inside nested `.if` blocks (those belong to the
 // nested arms) or block bodies.
+/** A statically-spelled path (`Scope`, `lib::Scope`), or undefined. */
+function pathSegments(expr: Expression): string[] | undefined {
+	if (expr.type === "identifier") return [expr.text];
+	if (expr.type === "member-expression") {
+		const head = pathSegments(expr.object);
+		return head ? [...head, expr.member.text] : undefined;
+	}
+	return undefined;
+}
+
 export function directNames(statements: readonly Statement[]): Set<string> {
 	const names = new Set<string>();
 	for (const statement of statements) {
 		for (const label of statement.labels) names.add(label.identifier.text);
 		const content = statement.content;
 		if (content?.type === "assignment") names.add(content.identifier.text);
+		if (content?.type === "destructure") {
+			for (const local of destructureLocals(content.names)) {
+				names.add(local.text);
+			}
+		}
 		if (content?.type === "scope-block" && content.nameToken) {
 			names.add(content.nameToken.text);
 		}
@@ -1670,6 +1790,33 @@ function substituteContent(
 				content.fill = substituteExpr(content.fill, subst, origin, report);
 			}
 			break;
+		case "destructure": {
+			// The locals are defining occurrences (renamed per expansion like
+			// any body definition); the right-hand side and the defaults are
+			// ordinary expressions.
+			for (const entry of content.names) {
+				const local = entry.localToken ?? entry.nameToken;
+				const substituted = substituteName(local, subst, origin, report);
+				// The key stays as written - only the local binding renames, so
+				// a shorthand `{ one }` becomes the explicit `{ one: one@3 }`.
+				if (substituted !== local) entry.localToken = substituted;
+				if (entry.defaultExpression) {
+					entry.defaultExpression = substituteExpr(
+						entry.defaultExpression,
+						subst,
+						origin,
+						report,
+					);
+				}
+			}
+			content.expression = substituteExpr(
+				content.expression,
+				subst,
+				origin,
+				report,
+			);
+			break;
+		}
 		case "assignment": {
 			// An expression macro's params shadow the (code) macro's substitution
 			// inside its body - `F(x) = x + 1` keeps its own `x`.
@@ -1804,6 +1951,11 @@ function substituteContent(
 				const c = statement.content;
 				if (c?.type === "assignment") {
 					c.identifier.origin = c.identifier.origin ?? origin;
+				}
+				if (c?.type === "destructure") {
+					for (const local of destructureLocals(c.names)) {
+						local.origin = local.origin ?? origin;
+					}
 				}
 				if (c?.type === "scope-block" && c.nameToken) {
 					c.nameToken.origin = c.nameToken.origin ?? origin;
@@ -2247,6 +2399,16 @@ function definedNames(statements: readonly Statement[]): Set<string> {
 		for (const label of statement.labels) names.add(label.identifier.text);
 		const content = statement.content;
 		if (content?.type === "assignment") names.add(content.identifier.text);
+		if (content?.type === "destructure") {
+			for (const local of destructureLocals(content.names)) {
+				names.add(local.text);
+			}
+		}
+		if (content?.type === "import" && content.names) {
+			for (const local of destructureLocals(content.names)) {
+				names.add(local.text);
+			}
+		}
 		if (content?.type === "export" && content.content?.type === "assignment") {
 			names.add(content.content.identifier.text);
 		}

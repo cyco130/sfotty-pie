@@ -15,14 +15,21 @@ export interface ScannedExports {
 	macros: string[];
 	/** Specifiers of `.export .import "..."` barrels, undecoded further. */
 	reexports: string[];
+	/** `.library name` - the canonical binding name of a namespace module
+	 * (absent for a plain module or an unnamed library). */
+	namespaceName?: string;
 }
 
 export function scanExports(source: string, id = "scan"): ScannedExports {
 	const { module } = parse(new SourceFile(id, source));
 	const macros: string[] = [];
 	const reexports: string[] = [];
+	let namespaceName: string | undefined;
 	for (const statement of module.statements) {
 		const content = statement.content;
+		if (content?.type === "library" && content.nameToken) {
+			namespaceName = content.nameToken.text;
+		}
 		if (content?.type !== "export") continue;
 		if (content.content?.type === "macro") {
 			macros.push(content.content.nameToken.text);
@@ -33,5 +40,10 @@ export function scanExports(source: string, id = "scan"): ScannedExports {
 			);
 		}
 	}
-	return { symbols: [...exportedNames(module)], macros, reexports };
+	return {
+		symbols: [...exportedNames(module)],
+		macros,
+		reexports,
+		...(namespaceName !== undefined && { namespaceName }),
+	};
 }

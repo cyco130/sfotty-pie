@@ -19,6 +19,7 @@ export const Codes = {
 	MixedAggregateEntries: "SP1004",
 	RegisterAsName: "SP1005",
 	ContractEquals: "SP1006",
+	ImportDefault: "SP1007",
 
 	// 2xxx - symbols, values, and evaluation
 	UndefinedSymbol: "SP2001",
@@ -172,6 +173,8 @@ export const Codes = {
 	NegativeAddress: "SP3065",
 	ArmSentinelRead: "SP2091",
 	OuterBeyondScopes: "SP2092",
+	DestructureMissing: "SP2093",
+	DestructureType: "SP2094",
 	RunWithoutLoad: "SP3052",
 
 	// 6xxx - lints (warnings)
@@ -211,6 +214,8 @@ export const Codes = {
 	ImportCycle: "SP5001",
 	ModuleReadFailed: "SP5002",
 	ModuleResolveFailed: "SP5003",
+	NamespaceModuleSplat: "SP5004",
+	ImportNameNotExported: "SP5005",
 } as const;
 
 /** One of the `Codes` values ("SP1001", ...). */

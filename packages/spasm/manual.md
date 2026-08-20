@@ -214,13 +214,13 @@ Two boundaries are worth knowing:
 
 Operands, data values, and the right-hand sides of definitions are all expressions. Binary operators, from lowest to highest precedence:
 
-| Precedence | Operators                     | Meaning                                 |
-| ---------- | ----------------------------- | --------------------------------------- |
-| 1 (lowest) | `\|\|`                        | logical OR                              |
-| 2          | `&&`                          | logical AND                             |
-| 3          | `=` `!=` `<` `>` `<=` `>=`    | comparison (`==` and `<>` are aliases)  |
-| 4          | `+` `-` `\|`                  | additive, bitwise OR                    |
-| 5          | `*` `/` `%` `&` `^` `<<` `>>` | multiplicative, bitwise AND/XOR, shifts |
+| Precedence | Operators                     | Meaning                                         |
+| ---------- | ----------------------------- | ----------------------------------------------- |
+| 1 (lowest) | `\|\|`                        | logical OR                                      |
+| 2          | `&&`                          | logical AND                                     |
+| 3          | `=` `!=` `<` `>` `<=` `>=`    | comparison (`==` and `<>` are aliases)          |
+| 4          | `+` `-` `+&` `-&` `\|`        | additive (`+&`/`-&` wrap addresses), bitwise OR |
+| 5          | `*` `/` `%` `&` `^` `<<` `>>` | multiplicative, bitwise AND/XOR, shifts         |
 
 Prefix operators bind tighter than any binary operator: `+` `-` (sign), `<` (low byte), `>` (high byte), `!` (logical NOT), `~` (bitwise complement). Tighter still are `::` ([scope resolution](#dictionaries)) and function application (`F(v)`).
 
@@ -864,7 +864,7 @@ An address carries five attributes; `X := base, size, key: value, ...` is sugar 
 
 Wrapping an existing address in `.address(x, ...)` copies it with the given attributes overridden. `.attributes(x)` returns all five as a dictionary (`.attributes(x)::writable`, `.null` where unknown) - the one introspection door; `.sizeof(x)` (ca65's name) and the two encoding predicates are the only per-attribute conveniences.
 
-**Arithmetic.** Construction asserts the unsigned range (`.zeropage($100)` is an error); `+`/`-` with an integer move the place and _wrap_ within its space (`.zeropage($FF) + 1` is `$00`; the 64K bus wraps too), keeping the mark and the space but dropping the size (an interior pointer's extent is unknown - re-wrap to re-attribute). `addr - addr` is a distance (a signed integer); `addr + addr` is an error. `<addr`/`>addr` extract bytes _as integers_ (a byte of an address is not a place). Every other operator is an error on an address - lower deliberately with `.integer(addr)`, and re-raise with `.address(...)`. Comparisons work address-to-address and integer-to-integer; a mixed comparison is an error unless the integer side is an all-literal expression, which is untyped and adopts (`.if * > $7FFF` and `.assert CIOV = $E456` read as they look). `=` compares places (space and base), ignoring size and mark. Predicates: `.is_address(x)`, `.is_integer(x)`.
+**Arithmetic.** Construction asserts the unsigned range (`.zeropage($100)` is an error). `+`/`-` with an integer move the place: the integer must be within `-32768..65535`, the result is as wide as the wider of the address and the offset (`-128..255` fits a byte, so `zp + 2` is still zeropage and `zp + 256` is absolute - decided from the offset alone, which is what lets a symbolic base behave the same once relocation arrives), and a result that does not fit that width is an error (`.zeropage($FF) + 1` leaves page zero, `$FFFF + 1` leaves the 64K space). **`+&`/`-&`** are the wrapping forms: same rules, but the result is reduced modulo the width's space with no diagnostic (`.zeropage($FF) +& 1` is `$00`) - the tool for macros walking zeropage tables. An unmarked address has the target's width, so only a marked zeropage address can leave page zero. The result keeps the mark (or the promoted one) and the space but drops the size (an interior pointer's extent is unknown - re-wrap to re-attribute). `addr - addr` is a distance (a signed integer); `addr -& addr` the distance modulo the wider side's width (a ring's `head -& tail`); `addr + addr` is an error. `<addr`/`>addr` extract bytes _as integers_ (a byte of an address is not a place). Every other operator is an error on an address - lower deliberately with `.integer(addr)`, and re-raise with `.address(...)`. Comparisons work address-to-address and integer-to-integer; a mixed comparison is an error unless the integer side is an all-literal expression, which is untyped and adopts (`.if * > $7FFF` and `.assert CIOV = $E456` read as they look). `=` compares places (space and base), ignoring size and mark. Predicates: `.is_address(x)`, `.is_integer(x)`.
 
 **Operands and data.** A memory operand wants an address (or a non-negative literal - a negative names no place and would have to guess its width, `lda -1` as $FF or $FFFF, so it is an error); an immediate wants an integer (byte-encoded with two's-complement latitude: `#-1` is `#$FF`). `.byte`/`.word`take integers only, widening and asserting, never truncating; addresses go through the address emitters -`.addr`(2 bytes),`.zpaddr`(1 byte, asserts zeropage), and`.rtsaddr` (`addr - 1`, for RTS-dispatch tables). Data statements take no attribute tail.
 

@@ -1667,6 +1667,8 @@ class Parser {
 			// multiplicative ones - the ca65 split.
 			case "+":
 			case "-":
+			case "+&":
+			case "-&":
 			case "|":
 				return this.#infix(this.#token, precedence, 5, head);
 
@@ -2199,6 +2201,8 @@ const ALWAYS_BINARY: ReadonlySet<TokenType> = new Set<TokenType>([
 	"|",
 	"<<",
 	">>",
+	"+&",
+	"-&",
 	"::",
 	"?",
 ]);
@@ -3745,6 +3749,8 @@ export interface InfixExpression {
 		| ">>"
 		| "+"
 		| "-"
+		| "+&"
+		| "-&"
 		| "|"
 		| "="
 		| "!="

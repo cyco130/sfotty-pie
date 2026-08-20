@@ -362,11 +362,100 @@ describe("addresses", () => {
 		expect(addr(".address($0604) - 4").base).toBe(0x600n);
 	});
 
-	test("arithmetic wraps in the address's space", () => {
-		expect(addr(".zeropage($FF) + 1").base).toBe(0n);
-		expect(addr(".zeropage($10) + $F0 + 1").base).toBe(1n);
-		expect(addr(".address(2) - 5").base).toBe(0xfffdn);
-		expect(addr(".address($FFFF) + 2").base).toBe(1n);
+	describe("addr +/- int", () => {
+		test("the result must fit the result width", () => {
+			expect(evalSrc(".zeropage($FF) + 1").reports).toEqual([
+				"`+` leaves page zero - `+&` wraps within it, `.absolute()` widens",
+			]);
+			expect(evalSrc(".zeropage(0) - 1").reports).toEqual([
+				"`-` leaves page zero - `-&` wraps within it, `.absolute()` widens",
+			]);
+			expect(evalSrc(".address($FFFF) + 2").reports).toEqual([
+				"`+` leaves the 64K address space - `+&` wraps within it",
+			]);
+			expect(evalSrc(".address(2) - 5").reports).toEqual([
+				"`-` leaves the 64K address space - `-&` wraps within it",
+			]);
+			expect(evalSrc("2 + .address($FFFF)").reports).toEqual([
+				"`+` leaves the 64K address space - `+&` wraps within it",
+			]);
+		});
+
+		test("the offset alone promotes a zeropage address to absolute", () => {
+			const wide = addr(".zeropage($10) + 256");
+			expect(wide.base).toBe(0x110n);
+			expect(wide.addrsize).toBe(2);
+			// ...and then the 64K rule applies to the promoted result.
+			expect(evalSrc(".zeropage($10) - 300").reports).toEqual([
+				"`-` leaves the 64K address space - `-&` wraps within it",
+			]);
+			// Within the zeropage range it stays zeropage.
+			const narrow = addr(".zeropage($10) + 200 - 200");
+			expect(narrow.base).toBe(0x10n);
+			expect(narrow.addrsize).toBe(1);
+			// Unmarked has the target's width: only a mark can leave page zero.
+			const unmarked = addr(".address($20) + 300");
+			expect(unmarked.base).toBe(0x14cn);
+			expect(unmarked.addrsize).toBe(null);
+		});
+
+		test("the integer operand is range-checked as written", () => {
+			expect(evalSrc(".zeropage($10) + 256").reports).toEqual([]);
+			expect(evalSrc(".zeropage($10) + 65536").reports).toEqual([
+				"An address offset is -32768..65535, got 65536",
+			]);
+			expect(evalSrc(".address($10) + 65536").reports).toEqual([
+				"An address offset is -32768..65535, got 65536",
+			]);
+			expect(evalSrc(".address($10) + -32769").reports).toEqual([
+				"An address offset is -32768..65535, got -32769",
+			]);
+			// `- 65535` is well-formed (the operand is in range) even though
+			// the result then leaves the space; `+ -65535` is not.
+			expect(evalSrc(".address($FFFF) - 65535").reports).toEqual([]);
+			expect(evalSrc(".address($FFFF) + -65535").reports).toEqual([
+				"An address offset is -32768..65535, got -65535",
+			]);
+		});
+
+		test("`+&`/`-&` wrap within the result width, silently", () => {
+			const zp = addr(".zeropage($FF) +& 1");
+			expect(zp.base).toBe(0n);
+			expect(zp.addrsize).toBe(1);
+			expect(addr("1 +& .zeropage($FF)").base).toBe(0n);
+			expect(addr(".zeropage(0) -& 1").base).toBe(0xffn);
+			expect(addr(".address($FFFF) +& 2").base).toBe(1n);
+			expect(addr(".address(2) -& 5").base).toBe(0xfffdn);
+			// Promotion still happens from the offset, then the wider wrap.
+			const wide = addr(".zeropage($FF) +& 256");
+			expect(wide.base).toBe(0x1ffn);
+			expect(wide.addrsize).toBe(2);
+			// Same operand range rules.
+			expect(evalSrc(".zeropage($10) +& 300").reports).toEqual([]);
+			expect(evalSrc(".zeropage($10) +& 65536").reports).toEqual([
+				"An address offset is -32768..65535, got 65536",
+			]);
+		});
+
+		test("`addr -& addr` is the distance modulo the wider width", () => {
+			expect(val(".zeropage($02) -& .zeropage($FE)")).toBe(4n);
+			expect(val(".zeropage($FE) -& .zeropage($02)")).toBe(0xfcn);
+			expect(val(".address($0100) -& .address($FFFF)")).toBe(0x101n);
+			// A zeropage and an absolute side wrap at 64K.
+			expect(val(".zeropage($02) -& .address($FFFF)")).toBe(3n);
+			expect(evalSrc(".address(1) +& .address(2)").reports[0]).toContain(
+				"Cannot add two addresses",
+			);
+		});
+
+		test("the wrapping forms need an address", () => {
+			expect(evalSrc("3 +& 4").reports).toEqual([
+				"`+&` wraps an address within its width - integers have no width (`& $FF` masks one)",
+			]);
+			expect(evalSrc("3 -& .address(4)").reports).toEqual([
+				"Cannot subtract an address from an integer - `.integer()` lowers deliberately",
+			]);
+		});
 	});
 
 	test("addr - addr is a signed distance", () => {

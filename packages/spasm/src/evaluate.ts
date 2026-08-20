@@ -2691,11 +2691,80 @@ function reportCrossSpace(
 	);
 }
 
-// `+`/`-` wrap within the address's space - hardware-true (zeropage-indexed
-// addressing wraps in page zero; the bus wraps at 64K), and it means address
-// arithmetic can never go negative or out of range.
+// The location counter wraps in the target's space (the bus has nothing
+// beyond it); address *arithmetic* has its own rules in `addressOffset`.
 function wrapBase(base: bigint, space: bigint): bigint {
 	return ((base % space) + space) % space;
+}
+
+/**
+ * `addr + int`, `addr - int`, and their wrapping forms `+&`/`-&`. Rules
+ * chosen so the static case behaves exactly as the symbolic one will once
+ * relocation brings bases the assembler cannot see:
+ *
+ * - The integer operand (as written, after the operator) must be within
+ *   `-32768..65535` - the 16-bit target's range, until tribytes.
+ * - The result's width is the larger of the address's and the one the
+ *   integer needs (`-128..255` fits a byte) - `zp + 2` stays zeropage,
+ *   `zp + 256` is absolute. The offset alone decides, so it is decided at
+ *   assembly time either way.
+ * - `+`/`-`: the result must fit that width, else an error - at assembly
+ *   time here, at link time for a symbolic base (a byte fixup's value is
+ *   range-checked; nothing can promote it any more by then).
+ * - `+&`/`-&`: the result is reduced modulo the width's space, never a
+ *   diagnostic. Macros over zeropage tables meet this all the time.
+ *
+ * An unmarked address has the target's width (16 bits today), so only a
+ * *marked* zeropage address can leave page zero. The mark, the space, and
+ * the access flags ride along (they describe the region; an interior
+ * pointer is still in it); `size` drops to null - re-wrap to re-attribute.
+ */
+function addressOffset(
+	addr: AddressValue,
+	offset: bigint,
+	subtract: boolean,
+	wrap: boolean,
+	expr: InfixExpression,
+	env: EvalEnv,
+): AddressValue | undefined {
+	const addrWidth = addr.addrsize ?? 2;
+	if (offset < -32768n || offset > 65535n) {
+		env.report(
+			Codes.AddressOffsetRange,
+			`An address offset is -32768..65535, got ${offset}`,
+			infixErrorLocation(expr),
+			infixErrorOrigin(expr),
+		);
+		return undefined;
+	}
+	const offsetWidth = offset < -128n || offset > 255n ? 2 : 1;
+	const width = addrWidth > offsetWidth ? addrWidth : offsetWidth;
+	const space = 1n << (8n * BigInt(width));
+	const raw = subtract ? addr.base - offset : addr.base + offset;
+	let base = raw;
+	if (wrap) {
+		base = ((raw % space) + space) % space;
+	} else if (raw < 0n || raw >= space) {
+		const op = expr.operator.type;
+		env.report(
+			Codes.AddressOverflow,
+			`\`${op}\` leaves ${width === 1 ? "page zero" : "the 64K address space"} - \`${op}&\` wraps within it${width === 1 ? ", `.absolute()` widens" : ""}`,
+			infixErrorLocation(expr),
+			infixErrorOrigin(expr),
+		);
+		return undefined;
+	}
+	return {
+		type: "address",
+		base,
+		size: null,
+		// Unmarked stays unmarked (its width is the target's anyway); a
+		// marked address keeps its mark or is promoted by the offset.
+		addrsize: addr.addrsize === null ? null : width === 1 ? 1 : 2,
+		addrspace: addr.addrspace,
+		readable: addr.readable,
+		writable: addr.writable,
+	};
 }
 
 function compareOrder(
@@ -3342,24 +3411,56 @@ function infix(expr: InfixExpression, env: EvalEnv): Value | undefined {
 			const otherExpr = isAddressValue(lv) ? expr.right : expr.left;
 			const offset = asNumber(otherValue, otherExpr, env);
 			if (offset === undefined) return undefined;
-			// Wraps within the address's space; the interior pointer's extent
-			// is unknown, so `size` drops to null - re-wrap to re-attribute.
-			// The mark, the address space, and the access flags ride along
-			// (they describe the region; an interior pointer is still in it).
-			return {
-				type: "address",
-				base: wrapBase(addr.base + offset, addressSpace(addr.addrsize)),
-				size: null,
-				addrsize: addr.addrsize,
-				addrspace: addr.addrspace,
-				readable: addr.readable,
-				writable: addr.writable,
-			};
+			return addressOffset(addr, offset, false, false, expr, env);
 		}
 		const lNum = asNumber(lv, expr.left, env);
 		const rNum = asNumber(rv, expr.right, env);
 		if (lNum === undefined || rNum === undefined) return undefined;
 		return lNum + rNum;
+	}
+
+	// The wrapping forms exist for addresses only - an integer has no width
+	// to wrap in. `addr -& addr` is the distance modulo the wider side's
+	// space (a ring's `head -& tail`).
+	if (op === "+&" || op === "-&") {
+		const lv = evaluate(expr.left, env);
+		const rv = evaluate(expr.right, env);
+		if (lv === undefined || rv === undefined) return undefined;
+		if (isAddressValue(lv) && isAddressValue(rv)) {
+			if (op === "+&") {
+				env.report(
+					Codes.AddressAddAddress,
+					"Cannot add two addresses - only distances (`-`, `-&`) combine places",
+					infixErrorLocation(expr),
+					infixErrorOrigin(expr),
+				);
+				return undefined;
+			}
+			if (!sameSpace(lv, rv)) {
+				reportCrossSpace("take the distance between", lv, rv, expr, env);
+				return undefined;
+			}
+			const width = Math.max(lv.addrsize ?? 2, rv.addrsize ?? 2);
+			const space = 1n << (8n * BigInt(width));
+			return (((lv.base - rv.base) % space) + space) % space;
+		}
+		if (isAddressValue(lv) || (op === "+&" && isAddressValue(rv))) {
+			const addr = isAddressValue(lv) ? lv : (rv as AddressValue);
+			const otherValue = isAddressValue(lv) ? rv : lv;
+			const otherExpr = isAddressValue(lv) ? expr.right : expr.left;
+			const offset = asNumber(otherValue, otherExpr, env);
+			if (offset === undefined) return undefined;
+			return addressOffset(addr, offset, op === "-&", true, expr, env);
+		}
+		env.report(
+			isAddressValue(rv) ? Codes.AddressOperator : Codes.WrapRequiresAddress,
+			isAddressValue(rv)
+				? "Cannot subtract an address from an integer - `.integer()` lowers deliberately"
+				: `\`${op}\` wraps an address within its width - integers have no width (\`& $FF\` masks one)`,
+			infixErrorLocation(expr),
+			infixErrorOrigin(expr),
+		);
+		return undefined;
 	}
 
 	const lv = evaluate(expr.left, env);
@@ -3381,15 +3482,7 @@ function infix(expr: InfixExpression, env: EvalEnv): Value | undefined {
 			if (isAddressValue(lv)) {
 				const offset = asNumber(rv, expr.right, env);
 				if (offset === undefined) return undefined;
-				return {
-					type: "address",
-					base: wrapBase(lv.base - offset, addressSpace(lv.addrsize)),
-					size: null,
-					addrsize: lv.addrsize,
-					addrspace: lv.addrspace,
-					readable: lv.readable,
-					writable: lv.writable,
-				};
+				return addressOffset(lv, offset, true, false, expr, env);
 			}
 			// An all-literal left side is untyped and adopts address-ness:
 			// `$2000 - *` is the classic fill-to-boundary distance.

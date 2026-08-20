@@ -245,6 +245,11 @@ const REGEXES = [
 	[/::/, "::"],
 	[/<</, "<<"],
 	[/>>/, ">>"],
+	// `+&`/`-&`: add/subtract, then mask to the address's width - the
+	// wrapping forms of address arithmetic. `&` is never a prefix operator,
+	// so nothing that parses today changes meaning.
+	[/\+&/, "+&"],
+	[/-&/, "-&"],
 	[/<=/, "<="],
 	[/>=/, ">="],
 

@@ -178,6 +178,9 @@ export const Codes = {
 	ImmediateType: "SP2095",
 	MemoryOperandType: "SP2096",
 	PointerNotZeropage: "SP2097",
+	AddressOffsetRange: "SP2098",
+	AddressOverflow: "SP2099",
+	WrapRequiresAddress: "SP2100",
 	RunWithoutLoad: "SP3052",
 
 	// 6xxx - lints (warnings)

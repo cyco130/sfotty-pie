@@ -445,6 +445,17 @@ function foldDebugExpr(expr: Expression, ctx: FoldContext): DebugExpr {
 			break;
 		}
 		case "infix-expression":
+			// `+&`/`-&` wrap within an *address's* width; a run-time term is a
+			// plain number, so the form has nothing to wrap in.
+			if (expr.operator.type === "+&" || expr.operator.type === "-&") {
+				env.report(
+					Codes.WrapRequiresAddress,
+					`\`${expr.operator.type}\` wraps an address within its width - a run-time term has none`,
+					getExpressionLocation(expr),
+					getExpressionOrigin(expr),
+				);
+				return 0;
+			}
 			return [
 				expr.operator.type,
 				foldDebugExpr(expr.left, ctx),

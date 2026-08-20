@@ -169,6 +169,8 @@ type Reporter = (
 		/** The diagnostic carries its own complete location story: narration
 		 * wrappers must not prepend expansion/application hops. */
 		bare?: true;
+		/** The symbol whose definition was evaluating (see `Message.definer`). */
+		definer?: string;
 	},
 ) => void;
 
@@ -799,6 +801,7 @@ function assembleModules(
 					file,
 					notes: options?.notes?.length ? [...others, ...hops] : undefined,
 					symbol: options?.symbol,
+					definer: options?.definer,
 				});
 				return;
 			}
@@ -839,6 +842,7 @@ function assembleModules(
 				notes: [...chain, ...others],
 				symbol: options?.symbol,
 				symbolFile: options?.symbol !== undefined ? file : undefined,
+				definer: options?.definer,
 			});
 		};
 
@@ -1294,6 +1298,51 @@ function assembleModules(
 					diagnostic.symbolFile ?? diagnostic.file,
 					diagnostic.symbol,
 				)
+			) {
+				diagnostics.splice(i, 1);
+			}
+		}
+	}
+
+	// Errored definitions. A definition that reported an error leaves its
+	// symbol unresolved, and so does every definition that read it (the
+	// liveness dependency graph already records what each definition
+	// touched). Reading such a symbol then reports it as undefined - true,
+	// but an echo of the real error. Close over the graph and drop those.
+	const errored = new Set<string>();
+	for (const diagnostic of diagnostics) {
+		if (diagnostic.type === "error" && diagnostic.definer !== undefined) {
+			errored.add(diagnostic.definer);
+		}
+	}
+	if (errored.size) {
+		for (let grew = true; grew; ) {
+			grew = false;
+			for (const [from, to] of liveness.dependencies) {
+				if (errored.has(from)) continue;
+				for (const dependency of to) {
+					if (errored.has(dependency)) {
+						errored.add(from);
+						grew = true;
+						break;
+					}
+				}
+			}
+		}
+		const erroredFor = (
+			fromModule: string | undefined,
+			symbol: string | undefined,
+		): boolean => {
+			if (fromModule === undefined || symbol === undefined) return false;
+			if (errored.has(fromModule + SEP + symbol)) return true;
+			const target = scopes.resolutionTarget(fromModule, symbol);
+			return target !== undefined && errored.has(target);
+		};
+		for (let i = diagnostics.length - 1; i >= 0; i--) {
+			const diagnostic = diagnostics[i]!;
+			if (
+				diagnostic.code === Codes.UndefinedSymbol &&
+				erroredFor(diagnostic.symbolFile ?? diagnostic.file, diagnostic.symbol)
 			) {
 				diagnostics.splice(i, 1);
 			}
@@ -3848,14 +3897,23 @@ function defineAssignment(
 		assignment.identifier.text;
 	const defining = hooks?.defining;
 	const outer = defining?.key;
-	if (defining) defining.key = definitionModule + SEP + text;
+	const key = definitionModule + SEP + text;
+	if (defining) defining.key = key;
+	// Diagnostics raised while the definition evaluates name it as their
+	// definer: the symbol ends up unresolved *because of* them, and the
+	// reports of reading it are echoes (dropped after the final pass).
+	const tagged: Reporter = (code, message, span, file, options) =>
+		report(code, message, span, file, {
+			...options,
+			definer: options?.definer ?? key,
+		});
 	try {
 		defineAssignmentInner(
 			assignment,
 			moduleId,
 			scopes,
 			location,
-			report,
+			tagged,
 			target,
 			hooks,
 			scope,

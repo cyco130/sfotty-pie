@@ -251,10 +251,10 @@ describe("staging", () => {
 		expect(asm("lda #a\n").messages).toEqual([
 			"Runtime CPU state is only available inside `.dbgtrace`/`.dbgassert`",
 		]);
-		// The definition errors; the undefined FOO in `.byte` is the knock-on.
+		// The definition errors; reading the errored FOO in `.byte` is an
+		// echo, not a second report.
 		expect(asm("FOO = .cpu::pc\n.byte FOO\n").messages).toEqual([
 			"Runtime CPU state is only available inside `.dbgtrace`/`.dbgassert`",
-			'Undefined symbol "FOO"',
 		]);
 	});
 });

@@ -113,6 +113,10 @@ export interface EvalEnv {
 	/** Whether a name is defined (structurally, any value state), for the
 	 * `unresolvedIsError` distinction. Absent = unknown, treated as not. */
 	isDefined?: (name: string, origin?: string) => boolean;
+	/** Whether a name is bound to a value whose computation already reported
+	 * an error (a function parameter given a failing argument): reading it
+	 * yields unresolved *silently* - the error was the report. */
+	isErrored?: (name: string, origin?: string) => boolean;
 	/** Whether the name resolves to an `.if` arm's sentinel - defined by
 	 * another arm of the chain than the one taken. */
 	isSentinel?: (name: string, origin?: string) => boolean;
@@ -231,7 +235,11 @@ export function evaluate(expr: Expression, env: EvalEnv): Value | undefined {
 		}
 		case "identifier": {
 			const value = env.resolve(expr.text, expr.origin, [expr.start, expr.end]);
-			if (value === undefined && env.strict) {
+			if (
+				value === undefined &&
+				env.strict &&
+				!env.isErrored?.(expr.text, expr.origin)
+			) {
 				if (env.isSentinel?.(expr.text, expr.origin)) {
 					env.report(
 						Codes.ArmSentinelRead,
@@ -652,6 +660,9 @@ export function evaluate(expr: Expression, env: EvalEnv): Value | undefined {
 interface ArgumentPayload {
 	value: Value | undefined;
 	site?: { span: readonly [number, number]; file?: string };
+	/** Evaluating the argument reported an error: the parameter binds as
+	 * errored, and the body reading it stays silent. */
+	errored?: true;
 	/** `_`: takes the slot, gives nothing - the parameter's default. */
 	blank?: true;
 }
@@ -723,8 +734,16 @@ function evaluateActuals(
 		if (arg.type === "identifier" && arg.origin === undefined) {
 			site = env.argumentSites?.get(arg.text) ?? site;
 		}
+		let errored = false;
+		const value = evaluate(arg, {
+			...env,
+			report: (code, message, reportSpan, file, options) => {
+				if (!options?.warning) errored = true;
+				env.report(code, message, reportSpan, file, options);
+			},
+		});
 		actuals.push({
-			value: { value: evaluate(arg, env), site },
+			value: errored ? { value, site, errored: true } : { value, site },
 			name: argNames?.[i] ?? undefined,
 			span,
 		});
@@ -947,9 +966,11 @@ function applyFunction(
 		string,
 		{ span: readonly [number, number]; file?: string }
 	>();
+	const errored = new Set<string>();
 	fn.params.forEach((param, i) => {
 		const site = provided[i]?.site;
 		if (site) sites.set(param, site);
+		if (provided[i]?.errored) errored.add(param);
 	});
 	const inner: EvalEnv = {
 		definitionOf: env.definitionOf,
@@ -983,7 +1004,15 @@ function applyFunction(
 			}),
 		strict: env.strict,
 		unresolvedIsError: env.unresolvedIsError,
-		isDefined: env.isDefined,
+		// A parameter is a defined name (so a definition's lenient evaluation
+		// stays quiet about an unresolved one), and an errored one is silent
+		// everywhere - its argument was the report.
+		isDefined: (name, origin) =>
+			(origin === undefined && bindings.has(name)) ||
+			(env.isDefined?.(name, origin) ?? false),
+		isErrored: (name, origin) =>
+			(origin === undefined && errored.has(name)) ||
+			(env.isErrored?.(name, origin) ?? false),
 		isSentinel: env.isSentinel,
 		weak: env.weak,
 		finalValue: env.finalValue,
@@ -2447,6 +2476,7 @@ function resolvePath(
 	const reportUndefined = (display: string, prefixes: readonly string[]) => {
 		if (
 			env.strict &&
+			!prefixes.some((p) => env.isErrored?.(p, origin)) &&
 			(env.unresolvedIsError !== false ||
 				!prefixes.some((p) => env.isDefined?.(p, origin)))
 		) {

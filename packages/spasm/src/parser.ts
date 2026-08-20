@@ -2279,6 +2279,11 @@ export interface Message {
 	/** The module `symbol` is resolved from - the site that raised the
 	 * diagnostic, which for a narrated one is the body, not `file`. */
 	symbolFile?: string;
+	/** The qualified key of the symbol whose definition was evaluating when
+	 * the diagnostic was raised. An errored definition leaves its symbol
+	 * unresolved; this is what lets the "undefined symbol" reports that
+	 * would follow from reading it be recognized as echoes and dropped. */
+	definer?: string;
 	/** Related locations, rendered as `note:` lines after the message. */
 	notes?: MessageNote[];
 	/**

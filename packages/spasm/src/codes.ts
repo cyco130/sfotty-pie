@@ -169,6 +169,7 @@ export const Codes = {
 	MacroSpread: "SP4022",
 	OutputGap: "SP3063",
 	UnreachedPlacement: "SP3064",
+	NegativeAddress: "SP3065",
 	ArmSentinelRead: "SP2091",
 	OuterBeyondScopes: "SP2092",
 	RunWithoutLoad: "SP3052",

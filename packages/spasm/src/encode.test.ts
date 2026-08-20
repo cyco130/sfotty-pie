@@ -102,6 +102,25 @@ describe("errors", () => {
 		expect(enc("lda #0", -128n)).toEqual([0xa9, 0x80]);
 	});
 
+	test("a negative integer as a memory operand is banned (width is a guess)", () => {
+		const message =
+			"A negative integer is not an address - write the place you mean (-1 would be $FF as zero page, $FFFF as absolute)";
+		expect(encodeSrc("lda $10", { value: -1n })).toEqual({
+			bytes: [0xad, 0, 0],
+			reports: [message],
+		});
+		expect(encodeSrc("lda $10,x", { value: -1n })).toEqual({
+			bytes: [0xbd, 0, 0],
+			reports: [message],
+		});
+		expect(encodeSrc("lda ($10),y", { value: -1n })).toEqual({
+			bytes: [0xb1, 0],
+			reports: [message],
+		});
+		// The immediate keeps its byte-encoding latitude.
+		expect(enc("lda #0", -1n)).toEqual([0xa9, 0xff]);
+	});
+
 	test("string operand is a type error", () => {
 		expect(encodeSrc("lda #foo", { value: "x" })).toEqual({
 			bytes: [0xa9, 0],

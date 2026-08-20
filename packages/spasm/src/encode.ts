@@ -464,6 +464,18 @@ function encodeOperand(
 		return new Array<number>(size).fill(0);
 	}
 
+	// Every mode but the immediate names a *place*: a negative integer is
+	// not one, and wrapping would have to guess a width (`lda -1` - $FF or
+	// $FFFF?). Immediates keep their byte-encoding latitude (`#-1` = $FF).
+	if (mode !== "imm" && value < 0n) {
+		context.report(
+			Codes.NegativeAddress,
+			`A negative integer is not an address - write the place you mean (${value} would be $${(value & 0xffn).toString(16).toUpperCase()} as zero page, $${(value & 0xffffn).toString(16).toUpperCase()} as absolute)`,
+			span,
+			file,
+		);
+		return new Array<number>(size).fill(0);
+	}
 	if (mode === "rel") return [branchByte(value, span, file, context)];
 	if (size === 1) return [byte(value, span, file, context)];
 	const w = word(value, span, file, context);

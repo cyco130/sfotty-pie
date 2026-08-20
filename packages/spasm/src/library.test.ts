@@ -649,3 +649,41 @@ test("liveness reaches a dead group's scope members through an alias of the scop
 	);
 	expect(dead.messages).toEqual([]);
 });
+
+test("spasm/operands: fits_lda accepts lda's shapes and value kinds only", async () => {
+	const build = async (calls: string) => {
+		const entry = join(root, "fits-lda.spasm");
+		mkdirSync(root, { recursive: true });
+		writeFileSync(
+			entry,
+			'.import "spasm/operands"\n' +
+				".macro load src: fits_lda\n\tlda src\n.endmacro\n" +
+				".org $0600\ntarget: .byte 7\nzp := $80\n" +
+				calls +
+				"later: .byte 1\n",
+		);
+		const r = await assemble(entry, createFileHost());
+		return r.diagnostics
+			.filter((d) => d.type === "error")
+			.map((d) => d.message);
+	};
+	// Every lda shape, immediates as integers (a forward-referenced byte
+	// extraction included), memory operands as addresses or integers.
+	expect(
+		await build(
+			"\tload #5\n\tload #255\n\tload #-128\n\tload #<later\n" +
+				"\tload target\n\tload $0611\n" +
+				"\tload target,x\n\tload target,y\n\tload (zp,x)\n\tload (zp),y\n",
+		),
+	).toEqual([]);
+	// The classic `#label` typo, strings, `(addr)` (not an lda mode), a
+	// register, out-of-byte immediates, and non-zero-page indirection
+	// pointers (mark or range) are all rejected - one clean error each.
+	expect(
+		await build(
+			'\tload #later\n\tload #"s"\n\tload "s"\n\tload (zp)\n\tload a\n' +
+				"\tload #256\n\tload #-129\n\tload (1000),y\n\tload (1000,x)\n" +
+				"\tload (.absolute($80)),y\n\tload -1\n\tload -1,x\n",
+		),
+	).toEqual(Array(12).fill("`load` requires `fits_lda(src)`"));
+});

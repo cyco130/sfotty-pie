@@ -18,5 +18,15 @@
 		["\"", "\""],
 		["'", "'"]
 	],
-	"wordPattern": "@?[A-Za-z_][A-Za-z_0-9]*"
+	"wordPattern": "@?[A-Za-z_][A-Za-z_0-9]*",
+	"onEnterRules": [
+		{
+			"beforeText": "^\\s*;;(?!;).*$",
+			"action": { "indent": "none", "appendText": ";; " }
+		},
+		{
+			"beforeText": "^\\s*;(?!;).*$",
+			"action": { "indent": "none", "appendText": "; " }
+		}
+	]
 }

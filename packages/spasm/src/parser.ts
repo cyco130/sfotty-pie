@@ -135,6 +135,21 @@ class Parser {
 			labels.push({ type: "label", identifier: token, colonToken });
 		}
 
+		// `x = 1`, `a := $80`, `y:`, `x(v) = ...`: a register where a symbol
+		// is being defined - say so, not "newline expected".
+		if (this.#isRegisterToken(this.#token)) {
+			const next = this.#lookahead.type;
+			if (
+				next === "=" ||
+				next === ":=" ||
+				next === "==" ||
+				next === ":" ||
+				next === "("
+			) {
+				this.#registerAsName(this.#token);
+			}
+		}
+
 		const content = this.#statementContent();
 
 		// Newline after any other statement is mandatory
@@ -840,6 +855,9 @@ class Parser {
 		// arg list is a braceless dict literal, sharing the `:` association
 		// mark). The colon must not start `::`, `:=`, or a hugging `:+`/`:-`.
 		const argName = (): Token<"identifier"> | undefined => {
+			if (this.#isRegisterToken(this.#token) && this.#lookahead.type === ":") {
+				this.#registerAsName(this.#token);
+			}
 			if (this.#token.type !== "identifier") return undefined;
 			const colon = this.#lookahead;
 			if (colon.type !== ":") return undefined;
@@ -1254,7 +1272,9 @@ class Parser {
 					// followed by `:` is a key (a positional ternary's `?`
 					// intervenes: `{ flag ? a : b }` is one list item).
 					const keyed =
-						this.#token.type === "identifier" && this.#lookahead.type === ":";
+						(this.#token.type === "identifier" ||
+							this.#isRegisterToken(this.#token)) &&
+						this.#lookahead.type === ":";
 					if (keyed ? items.length > 0 : entries.length > 0) {
 						const error = new ParseError(this.#token, [
 							keyed ? "a positional entry" : "a keyed entry",
@@ -1442,6 +1462,12 @@ class Parser {
 						// positional by the dict-entry rule (identifier with a
 						// `:` lookahead; a ternary's `?` breaks the pattern).
 						if (
+							this.#isRegisterToken(this.#token) &&
+							this.#lookahead.type === ":"
+						) {
+							this.#registerAsName(this.#token);
+						}
+						if (
 							this.#token.type === "identifier" &&
 							this.#lookahead.type === ":"
 						) {
@@ -1590,6 +1616,9 @@ class Parser {
 					for (;;) {
 						// `name: value` - a keyword argument.
 						const first = this.#token as Token;
+						if (this.#isRegisterToken(first) && this.#lookahead.type === ":") {
+							this.#registerAsName(first);
+						}
 						if (first.type === "identifier" && this.#lookahead.type === ":") {
 							argNames.push(first);
 							sawName = true;
@@ -1840,6 +1869,20 @@ class Parser {
 	 * not bind (the first top-level one starts the default). */
 	#noPlainEquals = false;
 
+	/** A register token (`a`/`x`/`y`) where a name is being introduced. */
+	#isRegisterToken(token: Token): token is Token<"a" | "x" | "y"> {
+		return token.type === "a" || token.type === "x" || token.type === "y";
+	}
+
+	/** The register-as-name error, for the positions where a register token
+	 * followed by the naming punctuation can only be a misnamed symbol. */
+	#registerAsName(token: Token<"a" | "x" | "y">): never {
+		const error = new ParseError(token, ["identifier"]);
+		error.code = Codes.RegisterAsName;
+		error.message = `\`${token.type}\` is a register name and cannot be used as a name - write \`${token.type}_\` or a longer name`;
+		throw error;
+	}
+
 	#expect<T extends TokenType[]>(...types: T) {
 		if (this.#noPlainEquals && this.#token.type === "=") {
 			const error = new ParseError(this.#token, ["an expression"]);
@@ -1852,15 +1895,8 @@ class Parser {
 			// A register where a name goes (a parameter, label, key, scope or
 			// loop name): the word is reserved - say so, instead of "identifier
 			// expected" against something that looks exactly like one.
-			const t = this.#token.type;
-			if (
-				types.includes("identifier") &&
-				(t === "a" || t === "x" || t === "y")
-			) {
-				const error = new ParseError(this.#token, ["identifier"]);
-				error.code = Codes.RegisterAsName;
-				error.message = `\`${t}\` is a register name and cannot be used as a name - write \`${t}_\` or a longer name`;
-				throw error;
+			if (types.includes("identifier") && this.#isRegisterToken(this.#token)) {
+				this.#registerAsName(this.#token);
 			}
 			throw new ParseError(
 				this.#token,
@@ -2053,7 +2089,10 @@ class Parser {
 			const first = this.#token as Token;
 			if (
 				allowPositional &&
-				!(first.type === "identifier" && this.#lookahead.type === ":")
+				!(
+					(first.type === "identifier" || this.#isRegisterToken(first)) &&
+					this.#lookahead.type === ":"
+				)
 			) {
 				attributes.push({ value: this.#expression(1) });
 				continue;

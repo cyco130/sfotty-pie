@@ -181,20 +181,6 @@ class Parser {
 				}
 				if (operator.type === "=" || operator.type === ":=") {
 					this.#consume();
-					// `name = .import "m"` - a namespaced import: the module's
-					// export dict binds to `name`.
-					if (operator.type === "=" && this.#token.type === "import") {
-						const importToken = this.#token;
-						this.#consume();
-						const specToken = this.#expect("string");
-						return {
-							type: "import",
-							importToken,
-							specToken,
-							binding: identifier,
-							attributes: this.#attributeTail(),
-						};
-					}
 					return this.#finishAssignment(identifier, operator, null);
 				}
 
@@ -257,37 +243,15 @@ class Parser {
 				};
 			}
 
-			// `{ a, b: c } = ...` - a destructuring pattern. `{` starts no
-			// other statement (a brace literal is an expression, and no
-			// statement begins with one), so this is unambiguous.
+			// `{ a, b: c } = expr` - destructuring assignment. `{` starts no
+			// other statement (imports name their target after the module),
+			// so this is unambiguous.
 			case "{": {
 				const openingBraceToken = token;
 				this.#consume();
 				const names = this.#destructureNames();
 				const closingBraceToken = this.#expect("}");
 				const operatorToken = this.#expect("=");
-				// `= .import "m"` - a filtered splat; anything else is a value.
-				if ((this.#token.type as TokenType) === "import") {
-					const importToken = this.#token as Token<"import">;
-					this.#consume();
-					const specToken = this.#expect("string");
-					for (const name of names) {
-						if (!name.defaultExpression) continue;
-						const error = new ParseError(name.nameToken, ["an import name"]);
-						error.code = Codes.ImportDefault;
-						error.message = `"${name.nameToken.text}" cannot have a default - a module's exports are known, so a missing name is a mistake, not a fallback`;
-						throw error;
-					}
-					return {
-						type: "import",
-						importToken,
-						specToken,
-						binding: null,
-						names,
-						patternBraces: [openingBraceToken, closingBraceToken],
-						attributes: this.#attributeTail(),
-					};
-				}
 				return {
 					type: "destructure",
 					openingBraceToken,
@@ -367,11 +331,36 @@ class Parser {
 			case "import": {
 				this.#consume();
 				const specToken = this.#expect("string");
+				// `.import "m" [target] [, attributes]` - the module comes
+				// first (so every import statement starts with `.import`, and
+				// the names complete once the module is known), the optional
+				// target says what it binds, and the attribute tail follows
+				// the first top-level comma like a `:=` definition's.
+				let binding: Token<"identifier"> | null = null;
+				let names: DestructureName[] | undefined;
+				let patternBraces: readonly [Token<"{">, Token<"}">] | undefined;
+				if ((this.#token.type as TokenType) === "identifier") {
+					binding = this.#expect("identifier");
+				} else if ((this.#token.type as TokenType) === "{") {
+					const openingBraceToken = this.#token as Token as Token<"{">;
+					this.#consume();
+					names = this.#destructureNames();
+					const closingBraceToken = this.#expect("}");
+					patternBraces = [openingBraceToken, closingBraceToken];
+					for (const name of names) {
+						if (!name.defaultExpression) continue;
+						const error = new ParseError(name.nameToken, ["an import name"]);
+						error.code = Codes.ImportDefault;
+						error.message = `"${name.nameToken.text}" cannot have a default - a module's exports are known, so a missing name is a mistake, not a fallback`;
+						throw error;
+					}
+				}
 				return {
 					type: "import",
 					importToken: token,
 					specToken,
-					binding: null,
+					binding,
+					...(names && { names, patternBraces }),
 					attributes: this.#attributeTail(),
 				};
 			}
@@ -2975,7 +2964,7 @@ export interface LibraryDirective {
 	libraryToken: Token<"library">;
 	/** `.library name` - a *namespace module*: `name` is the canonical
 	 * binding importers should use, and splat-importing it is an error (an
-	 * explicit `{ a, b } = .import "m"` stays legal). */
+	 * explicit `.import "m" { a, b }` stays legal). */
 	nameToken?: Token<"identifier">;
 }
 
@@ -3280,9 +3269,9 @@ export interface Import {
 	type: "import";
 	importToken: Token<"import">;
 	specToken: Token<"string">;
-	/** `name = .import "m"` binds the module's export dict; null = splat. */
+	/** `.import "m" name` binds the module's export dict; null = splat. */
 	binding: Token<"identifier"> | null;
-	/** `{ a, b: c } = .import "m"` - a *filtered* splat: only these exports
+	/** `.import "m" { a, b: c }` - a *filtered* splat: only these exports
 	 * enter the scope, under their local names, in every namespace (a name
 	 * that is both a macro and a symbol brings both - the two can never
 	 * interfere, and a rename renames both sides). */

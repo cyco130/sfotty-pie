@@ -87,7 +87,7 @@ test("a failed search lists the paths it tried", async () => {
 test("the standard library resolves `spasm/version`, matching package.json", async () => {
 	const entry = write(
 		"proj5/main.spasm",
-		'spasm = .import "spasm/version"\n.byte spasm::MAJOR, spasm::MINOR\n',
+		'.import "spasm/version" spasm\n.byte spasm::MAJOR, spasm::MINOR\n',
 	);
 	const { version } = (await import("../package.json")) as unknown as {
 		version: string;
@@ -103,7 +103,7 @@ test("a user library path shadows the standard library", async () => {
 	write("shadow/spasm/version.spasm", '.export VERSION = "not-really"\n');
 	const entry = write(
 		"proj6/main.spasm",
-		'spasm = .import "spasm/version"\n.byte spasm::VERSION = "not-really" ? 1 : 0\n',
+		'.import "spasm/version" spasm\n.byte spasm::VERSION = "not-really" ? 1 : 0\n',
 	);
 	expect((await messages(entry, { libraryPaths: ["shadow"] })).bytes).toEqual([
 		1,
@@ -160,7 +160,7 @@ test("a barrel re-exports its children's symbols and macros", async () => {
 test("a named import of a barrel reaches re-exported names", async () => {
 	const entry = write(
 		"proj11/main.spasm",
-		'atari = .import "all"\n.addr atari::AUDF1\natari::open 2\n',
+		'.import "all" atari\n.addr atari::AUDF1\natari::open 2\n',
 	);
 	const result = await messages(entry, { libraryPaths: ["libd"] });
 	expect(result.messages).toEqual([]);
@@ -191,15 +191,15 @@ test("a barrel's macro keeps its defining module's scope", async () => {
 	expect(result.bytes).toEqual([7]);
 });
 
-test(".export name = .import binds and exports in one statement", async () => {
+test('.export .import "m" name binds and exports in one statement', async () => {
 	write(
 		"libg/cio.spasm",
 		".export OPEN = 3\n.export .macro hello\n.byte 9\n.endmacro\n",
 	);
-	write("libg/lib.spasm", '.export cio = .import "cio"\n');
+	write("libg/lib.spasm", '.export .import "cio" cio\n');
 	const entry = write(
 		"proj14/main.spasm",
-		'ns = .import "lib"\n.byte ns::cio::OPEN\nns::cio::hello\n',
+		'.import "lib" ns\n.byte ns::cio::OPEN\nns::cio::hello\n',
 	);
 	const result = await messages(entry, { libraryPaths: ["libg"] });
 	expect(result.messages).toEqual([]);
@@ -209,7 +209,7 @@ test(".export name = .import binds and exports in one statement", async () => {
 test("a binding re-export does not splat the bound module's names", async () => {
 	const entry = write(
 		"proj15/main.spasm",
-		'ns = .import "lib"\n.byte ns::OPEN\n',
+		'.import "lib" ns\n.byte ns::OPEN\n',
 	);
 	const result = await messages(entry, { libraryPaths: ["libg"] });
 	expect(result.messages).toEqual(['Undefined symbol "ns::OPEN"']);

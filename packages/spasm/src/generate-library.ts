@@ -14,7 +14,7 @@ const version = packageJson.version;
 const [major, minor, patch] = version.split(".").map(Number);
 
 const source = `; The spasm version module - generated from package.json by
-; generate-library.ts, do not edit. \`spasm = .import "spasm"\` then
+; generate-library.ts, do not edit. \`.import "spasm" spasm\` then
 ; \`spasm::VERSION\` etc.; gate with \`.assert spasm::MAJOR >= 1, "..."\`.
 
 .library

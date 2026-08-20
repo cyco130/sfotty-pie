@@ -5,7 +5,7 @@
 // and calls its output macro, passing the entry's exports as keyword
 // arguments:
 //
-//     entry = .import "<entry>"
+//     .import "<entry>" entry
 //     .import "atari/output/xex"
 //     output_xex start: entry::start, load: entry::load
 //
@@ -196,7 +196,7 @@ export function wrapperSource(
 	macro: string,
 	exports: readonly string[],
 ): { source: string; argumentSpans: Map<string, readonly [number, number]> } {
-	let source = `entry = .import ${quote(entryId)}\n.import ${quote(spec)}\n${macro}`;
+	let source = `.import ${quote(entryId)} entry\n.import ${quote(spec)}\n${macro}`;
 	const argumentSpans = new Map<string, readonly [number, number]>();
 	exports.forEach((name, i) => {
 		source += i === 0 ? " " : ", ";

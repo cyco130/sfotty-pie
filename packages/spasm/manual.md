@@ -423,7 +423,13 @@ A module's symbols are **private by default**. `.export` publishes them, in seve
 
 Bare `.export name` may appear anywhere in the module relative to the definition; it is an error if `name` is never defined at all. Each symbol may be exported only once. Exporting a [dictionary](#dictionaries) exports its entries.
 
-Importing has three forms:
+Every import statement starts with `.import`, names the module, and then says what it binds:
+
+```
+.import "spec" [target] [, attributes]
+```
+
+The target is a name (a namespace), a `{ ... }` pattern (specific exports), or nothing (a splat); the attribute tail follows the first top-level comma, like a `:=` definition's - `.import "./init.spasm" init, segment_map: xex_segment_map("INIT_")`.
 
 **Splat import** - `.import "m"` makes all of `m`'s exports resolvable by their bare names in the importing module:
 
@@ -434,25 +440,25 @@ Importing has three forms:
 
 Name resolution checks the module's own symbols first, then its splat imports in source order (first import that exports the name wins).
 
-**Namespaced import** - `name = .import "m"` binds the module's exports to a namespace instead. Values are reached with `::`, and exported macros are called through the same path:
+**Namespaced import** - `.import "m" name` binds the module's exports to a namespace instead. Values are reached with `::`, and exported macros are called through the same path:
 
 ```
-pia = .import "./lib/atari/pia.spasm"
+.import "./lib/atari/pia.spasm" pia
 
 	lda pia::PORTA
 	and #pia::JoystickBits::UP    ; paths chain into exported dictionaries
 
-utils = .import "./utils.spasm"
+.import "./utils.spasm" utils
 	utils::memcpy dest, src, 8    ; statement position: an exported macro call
 ```
 
 Nothing leaks into the bare namespace; the binding name itself is define-once, and bare `pia` is not a value - only `pia::something` is.
 
-**Destructuring import** - `{ a, b } = .import "m"` takes exactly the names it lists, under their bare spellings: a splat with a manifest.
+**Destructuring import** - `.import "m" { a, b }` takes exactly the names it lists, under their bare spellings: a splat with a manifest.
 
 ```
-{ open, close, Command } = .import "atari/cio"
-{ println: puts } = .import "atari/cio"    ; `name: local` renames
+.import "atari/cio" { open, close, Command }
+.import "atari/cio" { println: puts }    ; `name: local` renames
 
 	open #0, #Command::OPEN, #0, spec
 	puts #0, #"hello"
@@ -467,9 +473,9 @@ A name brings whatever the module exports under it - a symbol, a macro, a scope,
 ```
 
 ```
-.import "atari/cio"                    ; error: it is a namespace module
-cio = .import "atari/cio"              ; the canonical binding
-{ open } = .import "atari/cio"         ; or name what you need
+.import "atari/cio"              ; error: it is a namespace module
+.import "atari/cio" cio          ; the canonical binding
+.import "atari/cio" { open }     ; or name what you need
 ```
 
 The declared name is what importers should call it and what the editor auto-imports; it binds nothing by itself. Libraries with a small, self-evident vocabulary (`spasm/move`'s `mva`/`mwa`) stay unnamed and splat happily; libraries with a broad API (`atari/cio`, `atari/os`) name themselves so an importer's scope stays legible.
@@ -518,7 +524,7 @@ memcpy_impl:
 Two programs in one file - a probe stage that runs through `INITAD` and the real program that runs through `RUNAD`, say - each want their own `CODE`/`DATA`/`BSS`, and libraries don't know which stage they're in. A **segment map** answers both halves of that:
 
 - **`.segment_map { CODE: "PROBE_CODE", DATA: "PROBE_DATA", ... }`** is lexical: from that statement on, every segment name written in the module's text - the shorthands (`.code`...), `.segment "X"`, `.define_segment`, `.emit`/`.emplace`/`.discard`, `.segment("X")` reads - is looked up in the map. A macro expanded in the region sees it (expansion is textual). `.segment()` still answers the name as written. `.segment_map .null` clears.
-- **`probe = .import "lib", segment_map: { CODE: "PROBE_CODE", ... }`** makes an _instance_ of the module: `lib` and everything it imports are collected again under that map, as a distinct module - two copies of every routine, one per stage. The map is **transitive** (the instance's own imports get it too; a library's own `segment_map:` on a helper applies first, the instance's map to the result) and it is **module identity**: two imports with the same map share one instance, different maps are different instances, and the value is decided at load, before anything is assembled: a small load-time evaluator handles string, integer, and dictionary literals, `+` (concatenation and dictionary merge), and applications of expression macros with such bodies - defined in the importing module or in a module it imported earlier (`segment_map: xex_segments("INIT_")`, from a format library's exported map builder). Anything else - a symbol, a label, an address - is an error naming what it couldn't do. The instance's exports are the same names, so import it namespaced when the plain one is imported too.
+- **`.import "lib" probe, segment_map: { CODE: "PROBE_CODE", ... }`** makes an _instance_ of the module: `lib` and everything it imports are collected again under that map, as a distinct module - two copies of every routine, one per stage. The map is **transitive** (the instance's own imports get it too; a library's own `segment_map:` on a helper applies first, the instance's map to the result) and it is **module identity**: two imports with the same map share one instance, different maps are different instances, and the value is decided at load, before anything is assembled: a small load-time evaluator handles string, integer, and dictionary literals, `+` (concatenation and dictionary merge), and applications of expression macros with such bodies - defined in the importing module or in a module it imported earlier (`segment_map: xex_segments("INIT_")`, from a format library's exported map builder). Anything else - a symbol, a label, an address - is an error naming what it couldn't do. The instance's exports are the same names, so import it namespaced when the plain one is imported too.
 - **A map is complete.** Every segment the mapped text or instance tree uses must have an entry; an unmapped name is an error at the use, and an instance's missing names are summarized at its import ("The segment_map for "lib" is missing: DATA"). Explicit sharing is an identity entry (`RODATA: "RODATA"`); a library that starts using a new segment breaks its mapped importers loudly - that is the point. `OUTPUT`, the root, is exempt. Attributes declared on `CODE` don't carry to `PROBE_CODE` - declare both.
 
 ### Lints
@@ -687,7 +693,7 @@ The `.code`/`.rodata`/`.data`/`.bss`/`.zeropage` shorthands name the plain ones.
 An entry that never lays anything out - it uses named segments (`.code`, `.segment "DATA"`) but nothing in its import closure `.emit`s, `.emplace`s, or `.discard`s a segment or writes to `"OUTPUT"` (macro bodies and untaken `.if` arms count) - gets the target's format applied for it. The assembler wraps it in a synthetic module:
 
 ```
-entry = .import "game.spasm"
+.import "game.spasm" entry
 .import "atari/output/xex"
 output_xex start: entry::start, load: entry::load
 ```
@@ -758,7 +764,7 @@ Config = { width: 40, height: 24 }
 { width, height } = Config
 	lda #width
 
-cio = .import "atari/cio"
+.import "atari/cio" cio
 { Command } = cio                 ; a namespace import's export
 { open, close } = cio::Command    ; a scope's members - macros included
 ```
@@ -864,38 +870,38 @@ If the pass cap is hit without convergence (rare - it requires pathological layo
 
 ## Directive reference
 
-| Directive                                                                | Section                                                            |
-| ------------------------------------------------------------------------ | ------------------------------------------------------------------ |
-| `.byte values...`                                                        | [Data and fill directives](#data-and-fill-directives)              |
-| `.word values...`                                                        | [Data and fill directives](#data-and-fill-directives)              |
-| `.res count`                                                             | [Data and fill directives](#data-and-fill-directives)              |
-| `.fill count, value`                                                     | [Data and fill directives](#data-and-fill-directives)              |
-| `.org address`                                                           | [Segments and output layout](#segments-and-output-layout)          |
-| `.segment "NAME"`                                                        | [Segments and output layout](#segments-and-output-layout)          |
-| `.define_segment "NAME"[, addrspace: id]`                                | [Segments and output layout](#segments-and-output-layout)          |
-| `.code` `.rodata` `.data` `.bss` `.zeropage`                             | [Segments and output layout](#segments-and-output-layout)          |
-| `.emit "NAME"`                                                           | [Segments and output layout](#segments-and-output-layout)          |
-| `.emit_load "NAME"` / `.emplace_run "NAME"`                              | [Segments and output layout](#segments-and-output-layout)          |
-| `.emplace "NAME"`                                                        | [Segments and output layout](#segments-and-output-layout)          |
-| `.discard "NAME"`                                                        | [Segments and output layout](#segments-and-output-layout)          |
-| `.group` ... `.endgroup` / `.reference sym, ...`                         | [Reference-driven layout: groups](#reference-driven-layout-groups) |
-| `.segment_map dict` / `.import "m", segment_map: dict`                   | [Segment maps](#segment-maps)                                      |
-| `.ignore sym, ...`                                                       | [Lints](#lints)                                                    |
-| `.var name = expr` / `.set name = expr`                                  | [Settable symbols](#settable-symbols)                              |
-| `.if cond` / `.elseif cond` / `.else` / `.endif`                         | [Conditional assembly](#conditional-assembly)                      |
-| `.error message`                                                         | [Conditional assembly](#conditional-assembly)                      |
-| `.warning message`                                                       | [Conditional assembly](#conditional-assembly)                      |
-| `.import "spec"` / `name = .import "spec"` / `{ a, b } = .import "spec"` | [Modules](#modules)                                                |
-| `.export ...`                                                            | [Modules](#modules)                                                |
-| `{ a, b: c } = expr` (destructuring)                                     | [Destructuring](#destructuring)                                    |
-| `.library` / `.library name` (namespace module)                          | [Modules](#modules)                                                |
-| `.macro name params` ... `.endmacro`                                     | [Macros](#macros)                                                  |
-| `.out` (parameter marker)                                                | [Macros](#macros)                                                  |
-| `name: contract = default` (parameter contract)                          | [Parameter contracts](#parameter-contracts)                        |
-| `.scope NAME` ... `.endscope`                                            | [Scopes](#scopes)                                                  |
-| `.outer::name` (one scope level out; chains)                             | [Scopes](#scopes)                                                  |
-| `_` (argument: take the default / discard an `.out`)                     | [Macros](#macros)                                                  |
-| `name := expr, size: n, addrsize: n, ...` (attribute tail)               | [Integers and addresses](#integers-and-addresses)                  |
+| Directive                                                            | Section                                                            |
+| -------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| `.byte values...`                                                    | [Data and fill directives](#data-and-fill-directives)              |
+| `.word values...`                                                    | [Data and fill directives](#data-and-fill-directives)              |
+| `.res count`                                                         | [Data and fill directives](#data-and-fill-directives)              |
+| `.fill count, value`                                                 | [Data and fill directives](#data-and-fill-directives)              |
+| `.org address`                                                       | [Segments and output layout](#segments-and-output-layout)          |
+| `.segment "NAME"`                                                    | [Segments and output layout](#segments-and-output-layout)          |
+| `.define_segment "NAME"[, addrspace: id]`                            | [Segments and output layout](#segments-and-output-layout)          |
+| `.code` `.rodata` `.data` `.bss` `.zeropage`                         | [Segments and output layout](#segments-and-output-layout)          |
+| `.emit "NAME"`                                                       | [Segments and output layout](#segments-and-output-layout)          |
+| `.emit_load "NAME"` / `.emplace_run "NAME"`                          | [Segments and output layout](#segments-and-output-layout)          |
+| `.emplace "NAME"`                                                    | [Segments and output layout](#segments-and-output-layout)          |
+| `.discard "NAME"`                                                    | [Segments and output layout](#segments-and-output-layout)          |
+| `.group` ... `.endgroup` / `.reference sym, ...`                     | [Reference-driven layout: groups](#reference-driven-layout-groups) |
+| `.segment_map dict` / `.import "m", segment_map: dict`               | [Segment maps](#segment-maps)                                      |
+| `.ignore sym, ...`                                                   | [Lints](#lints)                                                    |
+| `.var name = expr` / `.set name = expr`                              | [Settable symbols](#settable-symbols)                              |
+| `.if cond` / `.elseif cond` / `.else` / `.endif`                     | [Conditional assembly](#conditional-assembly)                      |
+| `.error message`                                                     | [Conditional assembly](#conditional-assembly)                      |
+| `.warning message`                                                   | [Conditional assembly](#conditional-assembly)                      |
+| `.import "spec"` / `.import "spec" name` / `.import "spec" { a, b }` | [Modules](#modules)                                                |
+| `.export ...`                                                        | [Modules](#modules)                                                |
+| `{ a, b: c } = expr` (destructuring)                                 | [Destructuring](#destructuring)                                    |
+| `.library` / `.library name` (namespace module)                      | [Modules](#modules)                                                |
+| `.macro name params` ... `.endmacro`                                 | [Macros](#macros)                                                  |
+| `.out` (parameter marker)                                            | [Macros](#macros)                                                  |
+| `name: contract = default` (parameter contract)                      | [Parameter contracts](#parameter-contracts)                        |
+| `.scope NAME` ... `.endscope`                                        | [Scopes](#scopes)                                                  |
+| `.outer::name` (one scope level out; chains)                         | [Scopes](#scopes)                                                  |
+| `_` (argument: take the default / discard an `.out`)                 | [Macros](#macros)                                                  |
+| `name := expr, size: n, addrsize: n, ...` (attribute tail)           | [Integers and addresses](#integers-and-addresses)                  |
 
 ## Not yet implemented
 

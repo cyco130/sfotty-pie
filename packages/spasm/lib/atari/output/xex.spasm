@@ -35,8 +35,8 @@
 ; ```
 ; .import "atari/output/xex"
 ;
-; init = .import "./init.spasm", segment_map: xex_segment_map("INIT_")
-; main = .import "./main.spasm"
+; .import "./init.spasm" init, segment_map: xex_segment_map("INIT_")
+; .import "./main.spasm" main
 ;
 ; output_xex init: init::start, prefix: "INIT_"
 ; ```
@@ -94,7 +94,7 @@
 ;
 ; Example:
 ; ```
-; init = .import "./init.spasm", segment_map: xex_segment_map("INIT_")
+; .import "./init.spasm" init, segment_map: xex_segment_map("INIT_")
 ; output_xex init: init::start, prefix: "INIT_"
 ; output_xex start
 ; ```

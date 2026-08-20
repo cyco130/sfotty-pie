@@ -262,7 +262,7 @@ const SPECS: SignatureSpec[] = [
 				"instance the module under this map (a literal or a load-time expression)",
 			),
 		],
-		doc: "Import a module (splat), or `name = .import` (namespaced).",
+		doc: 'Import a module: `.import "m"` (splat), `.import "m" name` (namespaced), `.import "m" { a, b }` (named exports only).',
 	},
 	{
 		name: "export",

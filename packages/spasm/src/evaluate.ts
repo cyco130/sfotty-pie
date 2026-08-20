@@ -2326,7 +2326,7 @@ function evaluateBuiltin(
  * index the remaining keys into it.
  *
  * The root is either a symbol in scope - normally a dictionary - or a
- * *namespace binding* (`lib = .import "m"`), which is not itself a value and
+ * *namespace binding* (`.import "m" lib`), which is not itself a value and
  * so spends the first key reaching an export of the bound module. Everything
  * after that is ordinary value indexing, which is what lets a dictionary
  * exported by an imported module chain (`lib::N::V`).

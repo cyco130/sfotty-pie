@@ -322,7 +322,7 @@ describe("segments", () => {
 
 	test("a namespaced reference into a discarded segment is explained", async () => {
 		const host = memHost({
-			main: 'snd = .import "lib"\n.discard "SOUND"\n\tjsr snd::sfx_beep\n',
+			main: '.import "lib" snd\n.discard "SOUND"\n\tjsr snd::sfx_beep\n',
 			lib: '.export sfx_beep\n.segment "SOUND"\nsfx_beep:\n\trts\n',
 		});
 		const r = await assemble("main", host);
@@ -1186,7 +1186,7 @@ describe("namespaces (dict-valued symbols)", () => {
 		// a value, so it spends the first key reaching the export, and the rest
 		// is ordinary value indexing.
 		const host = memHost({
-			main: 'lib = .import "lib"\n.byte lib::Config::HEIGHT, lib::Config::W::X1\n',
+			main: '.import "lib" lib\n.byte lib::Config::HEIGHT, lib::Config::W::X1\n',
 			lib: ".export Config = { HEIGHT: 24, W: { X1: 40 } }\n",
 		});
 		const r = await assemble("main", host);
@@ -1196,7 +1196,7 @@ describe("namespaces (dict-valued symbols)", () => {
 
 	test("a missing key through an import names the right prefix", async () => {
 		const host = memHost({
-			main: 'lib = .import "lib"\n.byte lib::Config::NOPE\n',
+			main: '.import "lib" lib\n.byte lib::Config::NOPE\n',
 			lib: ".export Config = { HEIGHT: 24 }\n",
 		});
 		const r = await assemble("main", host);
@@ -1228,7 +1228,7 @@ describe("namespaces (dict-valued symbols)", () => {
 describe("namespaced imports", () => {
 	test("binds the module's exports: symbols, dicts, and macros", async () => {
 		const host = memHost({
-			main: 'lib = .import "lib"\nlib::put 5\n.byte lib::FOO, lib::N::V\n',
+			main: '.import "lib" lib\nlib::put 5\n.byte lib::FOO, lib::N::V\n',
 			lib:
 				".export FOO = 7\n.export N = { V: 3 }\n" +
 				".export .macro put v\n\t.byte v\n.endmacro\n",
@@ -1240,7 +1240,7 @@ describe("namespaced imports", () => {
 
 	test("non-exported symbols stay hidden behind a binding", async () => {
 		const host = memHost({
-			main: 'lib = .import "lib"\n.byte lib::SECRET\n',
+			main: '.import "lib" lib\n.byte lib::SECRET\n',
 			lib: "SECRET = 1\n.export FOO = 7\n",
 		});
 		const r = await assemble("main", host);
@@ -1249,7 +1249,7 @@ describe("namespaced imports", () => {
 
 	test("a non-exported macro is unknown through a binding", async () => {
 		const host = memHost({
-			main: 'lib = .import "lib"\nlib::hidden\n',
+			main: '.import "lib" lib\nlib::hidden\n',
 			lib: ".macro hidden\n\t.byte 1\n.endmacro\n",
 		});
 		const r = await assemble("main", host);
@@ -1258,8 +1258,8 @@ describe("namespaced imports", () => {
 
 	test("a macro call hops through re-exported bindings", async () => {
 		const host = memHost({
-			main: 'atari = .import "atari"\natari::cio::open 5\n',
-			atari: 'cio = .import "cio"\n.export cio\n',
+			main: '.import "atari" atari\natari::cio::open 5\n',
+			atari: '.import "cio" cio\n.export cio\n',
 			cio: ".export .macro open ch\n\t.byte ch\n.endmacro\n",
 		});
 		const r = await assemble("main", host);
@@ -1270,7 +1270,7 @@ describe("namespaced imports", () => {
 	test("a re-exported binding names macros for splat importers too", async () => {
 		const host = memHost({
 			main: '.import "lib"\ncio::open 7\n',
-			lib: 'cio = .import "cio"\n.export cio\n',
+			lib: '.import "cio" cio\n.export cio\n',
 			cio: ".export .macro open ch\n\t.byte ch\n.endmacro\n",
 		});
 		const r = await assemble("main", host);
@@ -1280,9 +1280,9 @@ describe("namespaced imports", () => {
 
 	test("macro paths chain through facades of facades", async () => {
 		const host = memHost({
-			main: 'sys = .import "sys"\nsys::os::cio::open 9\n',
-			sys: 'os = .import "os"\n.export os\n',
-			os: 'cio = .import "cio"\n.export cio\n',
+			main: '.import "sys" sys\nsys::os::cio::open 9\n',
+			sys: '.import "os" os\n.export os\n',
+			os: '.import "cio" cio\n.export cio\n',
 			cio: ".export .macro open ch\n\t.byte ch\n.endmacro\n",
 		});
 		const r = await assemble("main", host);
@@ -1292,8 +1292,8 @@ describe("namespaced imports", () => {
 
 	test("an unexported binding is not a namespace hop", async () => {
 		const host = memHost({
-			main: 'atari = .import "atari"\natari::cio::open 5\n',
-			atari: 'cio = .import "cio"\n',
+			main: '.import "atari" atari\natari::cio::open 5\n',
+			atari: '.import "cio" cio\n',
 			cio: ".export .macro open ch\n\t.byte ch\n.endmacro\n",
 		});
 		const r = await assemble("main", host);
@@ -1302,7 +1302,7 @@ describe("namespaced imports", () => {
 
 	test("names don't splat-leak from a namespaced import", async () => {
 		const host = memHost({
-			main: 'lib = .import "lib"\n.byte FOO\n',
+			main: '.import "lib" lib\n.byte FOO\n',
 			lib: ".export FOO = 7\n",
 		});
 		const r = await assemble("main", host);
@@ -1311,7 +1311,7 @@ describe("namespaced imports", () => {
 
 	test("the binding name is define-once", async () => {
 		const host = memHost({
-			main: 'lib = .import "lib"\nlib = 5\n',
+			main: '.import "lib" lib\nlib = 5\n',
 			lib: ".export FOO = 7\n",
 		});
 		const r = await assemble("main", host);
@@ -1322,7 +1322,7 @@ describe("namespaced imports", () => {
 		const host = memHost({
 			main: '.import "liba"\nouter\n',
 			liba:
-				'libb = .import "libb"\n' +
+				'.import "libb" libb\n' +
 				".export .macro outer\n\tlibb::inner\n\t.byte libb::VAL\n.endmacro\n",
 			libb: ".export VAL = 4\n.export .macro inner\n\t.byte 9\n.endmacro\n",
 		});
@@ -1400,7 +1400,7 @@ describe("placement attributes", () => {
 
 	test("a tail survives export and namespaced import", async () => {
 		const host = memHost({
-			main: 'lib = .import "lib"\n.import "lib"\n.byte <BUF, <lib::BUF\n',
+			main: '.import "lib" lib\n.import "lib"\n.byte <BUF, <lib::BUF\n',
 			lib: ".export BUF := $0600, size: 3\n",
 		});
 		const r = await assemble("main", host);
@@ -1669,7 +1669,7 @@ describe("expression macros (function-valued symbols)", () => {
 
 	test("functions apply through namespaced imports", async () => {
 		const host = memHost({
-			main: 'lib = .import "lib"\n.byte lib::TIMES(5)\n',
+			main: '.import "lib" lib\n.byte lib::TIMES(5)\n',
 			lib: "SCALE = 4\n.export TIMES(v) = SCALE * v\n",
 		});
 		const r = await assemble("main", host);
@@ -2542,7 +2542,7 @@ describe("reference recording", () => {
 	});
 
 	test("a namespaced path records per-segment spans", async () => {
-		const main = 'lib = .import "lib"\n\t.byte lib::FOO\n';
+		const main = '.import "lib" lib\n\t.byte lib::FOO\n';
 		const host = memHost({ main, lib: ".export FOO = 7\n" });
 		const result = await assemble("main", host);
 		expect(errors(result)).toEqual([]);
@@ -2619,7 +2619,7 @@ describe("dict-entry and import navigation", () => {
 
 	test("dict keys navigate through a namespaced import", async () => {
 		const lib = ".export Command = { OPEN: 3, CLOSE: 12 }\n";
-		const main = 'cio = .import "lib"\n\t.byte cio::Command::OPEN\n';
+		const main = '.import "lib" cio\n\t.byte cio::Command::OPEN\n';
 		const host = memHost({ main, lib });
 		const result = await assemble("main", host);
 		expect(errors(result)).toEqual([]);
@@ -2638,8 +2638,7 @@ describe("dict-entry and import navigation", () => {
 	});
 
 	test("an import specifier references the imported module", async () => {
-		const main =
-			'.import "lib"\nlib2 = .import "lib2"\n\t.byte FOO, lib2::BAR\n';
+		const main = '.import "lib"\n.import "lib2" lib2\n\t.byte FOO, lib2::BAR\n';
 		const host = memHost({
 			main,
 			lib: ".export FOO = 1\n",
@@ -2716,7 +2715,7 @@ describe("macro navigation", () => {
 
 	test("a namespaced call references the binding and the macro", async () => {
 		const main =
-			'l = .import "lib"\nfoo := $80\nbar := $81\n\tl::mva foo, bar\n\trts\n';
+			'.import "lib" l\nfoo := $80\nbar := $81\n\tl::mva foo, bar\n\trts\n';
 		const host = memHost({ main, lib });
 		const result = await assemble("main", host);
 		expect(errors(result)).toEqual([]);
@@ -2745,7 +2744,7 @@ describe("macro navigation", () => {
 	});
 
 	test("an uncalled body's namespaced call references binding and macro", async () => {
-		const outer = 'l = .import "lib"\n.macro wrap\n\tl::mva 1, 2\n.endmacro\n';
+		const outer = '.import "lib" l\n.macro wrap\n\tl::mva 1, 2\n.endmacro\n';
 		const main = '.import "outer"\n\trts\n';
 		const host = memHost({ main, outer, lib });
 		const result = await assemble("main", host);
@@ -2762,7 +2761,7 @@ describe("macro navigation", () => {
 describe("module scopes", () => {
 	test("the result carries per-module visibility", async () => {
 		const host = memHost({
-			main: '.import "lib"\nns = .import "lib2"\n\t.byte FOO, ns::BAR\n',
+			main: '.import "lib"\n.import "lib2" ns\n\t.byte FOO, ns::BAR\n',
 			lib: ".export FOO = 1\n.export .macro nothing\n.endmacro\n.macro private\n.endmacro\n",
 			lib2: ".export BAR = 2\n",
 		});
@@ -3608,7 +3607,7 @@ describe("re-exports", () => {
 	test("a facade splat-imports and re-exports; a binding reaches through", async () => {
 		const host = memHost({
 			main:
-				'adfs = .import "facade"\n.org $0600\n\tjsr adfs::open\n' +
+				'.import "facade" adfs\n.org $0600\n\tjsr adfs::open\n' +
 				"\tjsr adfs::read\n\trts\n",
 			facade: '.import "open"\n.import "read"\n.export open\n.export read\n',
 			open: ".export open:\n\tlda #1\n\trts\n",
@@ -3626,7 +3625,7 @@ describe("re-exports", () => {
 
 	test("re-exports chain through facades of facades", async () => {
 		const host = memHost({
-			main: 'lib = .import "outer"\n.byte lib::VALUE\n',
+			main: '.import "outer" lib\n.byte lib::VALUE\n',
 			outer: '.import "inner"\n.export VALUE\n',
 			inner: '.import "leaf"\n.export VALUE\n',
 			leaf: ".export VALUE = $42\n",
@@ -3676,8 +3675,8 @@ describe("re-exports", () => {
 
 	test("a namespace binding re-exports as a namespace", async () => {
 		const host = memHost({
-			main: 'ns = .import "lib"\n.byte ns::cio::OPEN\n',
-			lib: 'cio = .import "cio"\n.export cio\n',
+			main: '.import "lib" ns\n.byte ns::cio::OPEN\n',
+			lib: '.import "cio" cio\n.export cio\n',
 			cio: ".export OPEN = 3\n.export CLOSE = 12\n",
 		});
 		const r = await assemble("main", host);
@@ -3688,7 +3687,7 @@ describe("re-exports", () => {
 	test("a re-exported binding reaches splat importers too", async () => {
 		const host = memHost({
 			main: '.import "lib"\n.byte cio::CLOSE\n',
-			lib: 'cio = .import "cio"\n.export cio\n',
+			lib: '.import "cio" cio\n.export cio\n',
 			cio: ".export CLOSE = 12\n",
 		});
 		const r = await assemble("main", host);
@@ -3698,9 +3697,9 @@ describe("re-exports", () => {
 
 	test("binding re-exports chain, .scope entries included", async () => {
 		const host = memHost({
-			main: 'atari = .import "atari"\n.byte atari::os::cio::Command::OPEN\n',
-			atari: 'os = .import "os"\n.export os\n',
-			os: 'cio = .import "cio"\n.export cio\n',
+			main: '.import "atari" atari\n.byte atari::os::cio::Command::OPEN\n',
+			atari: '.import "os" os\n.export os\n',
+			os: '.import "cio" cio\n.export cio\n',
 			cio: ".export .scope Command\nOPEN = $03\n.endscope\n",
 		});
 		const r = await assemble("main", host);
@@ -3710,8 +3709,8 @@ describe("re-exports", () => {
 
 	test("a bare re-exported binding is still not a value", async () => {
 		const host = memHost({
-			main: 'ns = .import "lib"\n.byte ns::cio\n',
-			lib: 'cio = .import "cio"\n.export cio\n',
+			main: '.import "lib" ns\n.byte ns::cio\n',
+			lib: '.import "cio" cio\n.export cio\n',
 			cio: ".export OPEN = 3\n",
 		});
 		const r = await assemble("main", host);
@@ -3720,8 +3719,8 @@ describe("re-exports", () => {
 
 	test("a binding hop only reaches the bound module's exports", async () => {
 		const host = memHost({
-			main: 'ns = .import "lib"\n.byte ns::cio::SECRET\n',
-			lib: 'cio = .import "cio"\n.export cio\n',
+			main: '.import "lib" ns\n.byte ns::cio::SECRET\n',
+			lib: '.import "cio" cio\n.export cio\n',
 			cio: ".export OPEN = 3\nSECRET = 9\n",
 		});
 		const r = await assemble("main", host);
@@ -4999,7 +4998,7 @@ describe(".scope", () => {
 
 	test(".export .scope exports the dict; a named import reaches members", async () => {
 		const host = memHost({
-			main: 'lib = .import "lib"\n.byte lib::Command::OPEN, lib::Command::CLOSE\n',
+			main: '.import "lib" lib\n.byte lib::Command::OPEN, lib::Command::CLOSE\n',
 			lib: ".export .scope Command\nOPEN = $03\nCLOSE = $0c\n.endscope\n",
 		});
 		const r = await assemble("main", host);
@@ -5224,7 +5223,7 @@ describe(".scope macros", () => {
 	test("macros travel with .export .scope across modules", async () => {
 		const host = memHost({
 			main:
-				'lib = .import "lib"\nlib::Command::open 5\n' +
+				'.import "lib" lib\nlib::Command::open 5\n' +
 				".byte lib::Command::OPEN\n",
 			lib:
 				".export .scope Command\nOPEN = $03\n" +
@@ -5247,7 +5246,7 @@ describe(".scope macros", () => {
 
 	test("an unexported scope's macros stay hidden behind a binding", async () => {
 		const host = memHost({
-			main: 'lib = .import "lib"\nlib::Command::open 5\n',
+			main: '.import "lib" lib\nlib::Command::open 5\n',
 			lib: ".scope Command\n.macro open ch\n.byte ch\n.endmacro\n.endscope\n",
 		});
 		const r = await assemble("main", host);
@@ -6106,7 +6105,7 @@ describe("settable symbols: .var / .set", () => {
 		const host = memHost({
 			main:
 				'.import "lib"\n.byte n\n.set n = n + 5\n.byte n\nbump\n.byte n\n' +
-				'lib = .import "lib"\n.byte lib::n\n',
+				'.import "lib" lib\n.byte lib::n\n',
 			lib: ".export .var n = 1\n.export .macro bump\n\t.set n = n + 1\n.endmacro\n",
 		});
 		const r = await assemble("main", host);
@@ -6445,7 +6444,7 @@ describe("lints: unused symbols, imports, and .ignore", () => {
 
 	test("unused imports warn; any use of a symbol or macro of the module silences", async () => {
 		const host = memHost({
-			main: '.import "syms"\n.import "macs"\nlib = .import "syms"\n.byte 1\n',
+			main: '.import "syms"\n.import "macs"\n.import "syms" lib\n.byte 1\n',
 			syms: ".export K = 1\n",
 			macs: ".export .macro m\n\tnop\n.endmacro\n",
 		});
@@ -6460,7 +6459,7 @@ describe("lints: unused symbols, imports, and .ignore", () => {
 		const used = await assemble(
 			"main",
 			memHost({
-				main: '.import "syms"\n.import "macs"\nlib = .import "syms"\n.byte K, lib::K\nm\n.ignore lib\n',
+				main: '.import "syms"\n.import "macs"\n.import "syms" lib\n.byte K, lib::K\nm\n.ignore lib\n',
 				syms: ".export K = 1\n",
 				macs: ".export .macro m\n\tnop\n.endmacro\n",
 			}),
@@ -6703,7 +6702,7 @@ describe("module instancing: .import ..., segment_map:", () => {
 		const host = memHost({
 			main:
 				'.define_segment "CODE"\n.define_segment "PROBE_CODE"\n' +
-				'probe = .import "lib", segment_map: { CODE: "PROBE_CODE" }\n' +
+				'.import "lib" probe, segment_map: { CODE: "PROBE_CODE" }\n' +
 				'.import "lib"\n' +
 				"\tjsr probe::routine\n\tjsr routine\n" +
 				'.emit "PROBE_CODE"\n.emit "CODE"\n',
@@ -6721,7 +6720,7 @@ describe("module instancing: .import ..., segment_map:", () => {
 		const host = memHost({
 			main:
 				'.define_segment "PROBE_CODE"\n.define_segment "PROBE_FAST"\n' +
-				'probe = .import "lib", segment_map: { CODE: "PROBE_CODE", FAST: "PROBE_FAST" }\n' +
+				'.import "lib" probe, segment_map: { CODE: "PROBE_CODE", FAST: "PROBE_FAST" }\n' +
 				"\tjsr probe::entry\n" +
 				'.emit "PROBE_CODE"\n.emit "PROBE_FAST"\n',
 			// lib puts its helper in FAST via its own map; the probe instance's
@@ -6737,7 +6736,7 @@ describe("module instancing: .import ..., segment_map:", () => {
 
 	test("completeness: an unmapped segment errors at the use and is summarized at the import", async () => {
 		const host = memHost({
-			main: 'probe = .import "lib", segment_map: { CODE: "PROBE_CODE" }\n\tjsr probe::routine\n.emit "PROBE_CODE"\n',
+			main: '.import "lib" probe, segment_map: { CODE: "PROBE_CODE" }\n\tjsr probe::routine\n.emit "PROBE_CODE"\n',
 			lib: ".code\n.export routine:\n\trts\n.data\n\t.byte 1\n",
 		});
 		const r = await assemble("main", host);
@@ -6751,11 +6750,11 @@ describe("module instancing: .import ..., segment_map:", () => {
 	test("the map is evaluated at load: literals and expression macros of earlier imports", async () => {
 		const host = memHost({
 			main:
-				'.import "fmt"\nns = .import "fmt"\n' +
+				'.import "fmt"\n.import "fmt" ns\n' +
 				'local(p) = { DATA: p + "DATA" }\n' +
-				'ia = .import "lib", segment_map: segs("A_")\n' +
-				'ib = .import "lib", segment_map: ns::segs("B_") + { DATA: "BD" }\n' +
-				'ic = .import "lib", segment_map: segs() + local("C_")\n' +
+				'.import "lib" ia, segment_map: segs("A_")\n' +
+				'.import "lib" ib, segment_map: ns::segs("B_") + { DATA: "BD" }\n' +
+				'.import "lib" ic, segment_map: segs() + local("C_")\n' +
 				"\t.byte ia::v, ib::v, ic::v\n" +
 				'.emit "A_CODE"\n.emit "A_DATA"\n.emit "B_CODE"\n.emit "BD"\n' +
 				'.emit "CODE"\n.emit "C_DATA"\n',
@@ -6773,7 +6772,7 @@ describe("module instancing: .import ..., segment_map:", () => {
 		const bad = await assemble(
 			"main",
 			memHost({
-				main: 'K = "X"\nlib = .import "lib", segment_map: { CODE: K }\n',
+				main: 'K = "X"\n.import "lib" lib, segment_map: { CODE: K }\n',
 				lib: "",
 			}),
 		);
@@ -6783,7 +6782,7 @@ describe("module instancing: .import ..., segment_map:", () => {
 		// A name nothing defines is an undefined symbol, like anywhere else
 		// (nothing else evaluates the expression); a defined non-macro one
 		// gets the load-time reason.
-		const src = 'lib = .import "lib", segment_map: nope("X")\n';
+		const src = '.import "lib" lib, segment_map: nope("X")\n';
 		const missing = await assemble("main", memHost({ main: src, lib: "" }));
 		const d = missing.diagnostics[0]!;
 		expect(d.code).toBe(Codes.UndefinedSymbol);
@@ -6792,7 +6791,7 @@ describe("module instancing: .import ..., segment_map:", () => {
 		const plain = await assemble(
 			"main",
 			memHost({
-				main: 'f = 1\nlib = .import "lib", segment_map: f("X")\n',
+				main: 'f = 1\n.import "lib" lib, segment_map: f("X")\n',
 				lib: "",
 			}),
 		);
@@ -6801,7 +6800,7 @@ describe("module instancing: .import ..., segment_map:", () => {
 		);
 		const unknown = await assemble(
 			"main",
-			memHost({ main: 'lib = .import "lib", foo: 1\n', lib: "" }),
+			memHost({ main: '.import "lib" lib, foo: 1\n', lib: "" }),
 		);
 		expect(errors(unknown)).toEqual([
 			'Unknown import attribute "foo" - "segment_map"',
@@ -6813,7 +6812,7 @@ describe("module instancing: .import ..., segment_map:", () => {
 		// the instance does - through the instance map, not the plain names.
 		const host = memHost({
 			main:
-				'lib = .import "lib", segment_map: { DATA: "IDATA", CODE: "ICODE" }\n' +
+				'.import "lib" lib, segment_map: { DATA: "IDATA", CODE: "ICODE" }\n' +
 				'.emit "ICODE"\n.emit "IDATA"\n',
 			lib:
 				'.code\n.byte .has_segment("DATA"), .has_segment("IDATA"), <.segment("DATA")::run\n' +
@@ -6828,7 +6827,7 @@ describe("module instancing: .import ..., segment_map:", () => {
 
 	test("diagnostics and definitions name the file path, not the instance", async () => {
 		const host = memHost({
-			main: 'probe = .import "lib", segment_map: { CODE: "PROBE_CODE" }\n\tjsr probe::routine\n.emit "PROBE_CODE"\n',
+			main: '.import "lib" probe, segment_map: { CODE: "PROBE_CODE" }\n\tjsr probe::routine\n.emit "PROBE_CODE"\n',
 			lib: ".code\n.export routine:\n\tlda nope\n\trts\n",
 		});
 		const r = await assemble("main", host);
@@ -6934,7 +6933,7 @@ describe("namespace modules and destructuring imports", () => {
 		});
 		const r = await assemble("main", host);
 		expect(errors(r)).toEqual([
-			'Module "lib" is a namespace module - bind it (`cio = .import "lib"`) or name what you need (`{ ... } = .import "lib"`)',
+			'Module "lib" is a namespace module - bind it (`.import "lib" cio`) or name what you need (`.import "lib" { ... }`)',
 		]);
 	});
 
@@ -6943,14 +6942,14 @@ describe("namespace modules and destructuring imports", () => {
 			".library cio\n.export FOO = 1\n.export .macro emit\n\t.byte 2\n.endmacro\n";
 		const bound = await assemble(
 			"main",
-			memHost({ main: 'c = .import "lib"\n.byte c::FOO\nc::emit\n', lib }),
+			memHost({ main: '.import "lib" c\n.byte c::FOO\nc::emit\n', lib }),
 		);
 		expect(errors(bound)).toEqual([]);
 		expect([...bound.output]).toEqual([1, 2]);
 		const named = await assemble(
 			"main",
 			memHost({
-				main: '{ FOO, emit } = .import "lib"\n.byte FOO\nemit\n',
+				main: '.import "lib" { FOO, emit }\n.byte FOO\nemit\n',
 				lib,
 			}),
 		);
@@ -6967,7 +6966,7 @@ describe("namespace modules and destructuring imports", () => {
 		const r = await assemble(
 			"main",
 			memHost({
-				main: '{ FOO, one, Cmd } = .import "lib"\n.byte FOO, Cmd::OPEN\none\nCmd::go\n',
+				main: '.import "lib" { FOO, one, Cmd }\n.byte FOO, Cmd::OPEN\none\nCmd::go\n',
 				lib,
 			}),
 		);
@@ -6976,7 +6975,7 @@ describe("namespace modules and destructuring imports", () => {
 		// The names left out are not in scope, in either namespace.
 		const left = await assemble(
 			"main",
-			memHost({ main: '{ FOO } = .import "lib"\n.byte BAR\ntwo\n', lib }),
+			memHost({ main: '.import "lib" { FOO }\n.byte BAR\ntwo\n', lib }),
 		);
 		expect(errors(left)).toEqual([
 			'Undefined symbol "BAR"',
@@ -6988,7 +6987,7 @@ describe("namespace modules and destructuring imports", () => {
 		const r = await assemble(
 			"main",
 			memHost({
-				main: '{ FOO: F_, go: run, Cmd: C_ } = .import "lib"\n.byte F_, C_::OPEN\nrun\n',
+				main: '.import "lib" { FOO: F_, go: run, Cmd: C_ }\n.byte F_, C_::OPEN\nrun\n',
 				lib:
 					".export FOO = 1\n.export .macro go\n\t.byte 9\n.endmacro\n" +
 					".export .scope Cmd\nOPEN = 3\n.endscope\n",
@@ -7002,22 +7001,22 @@ describe("namespace modules and destructuring imports", () => {
 		const r = await assemble(
 			"main",
 			memHost({
-				main: '{ FOO, NOPE } = .import "lib"\n.byte FOO\n',
+				main: '.import "lib" { FOO, NOPE }\n.byte FOO\n',
 				lib: ".export FOO = 1\n",
 			}),
 		);
 		expect(errors(r)).toEqual(['"NOPE" is not exported by this module']);
-		expect(asm('{ FOO = 1 } = .import "lib"\n').messages).toEqual([
+		expect(asm('.import "lib" { FOO = 1 }\n').messages).toEqual([
 			'"FOO" cannot have a default - a module\'s exports are known, so a missing name is a mistake, not a fallback',
 		]);
 	});
 
-	test("`.export { ... } = .import` is a curated facade, not a barrel", async () => {
+	test('`.export .import "m" { ... }` is a curated facade, not a barrel', async () => {
 		const r = await assemble(
 			"main",
 			memHost({
 				main: '.import "facade"\n.byte FOO\none\n',
-				facade: '.library\n.export { FOO, emit: one } = .import "lib"\n',
+				facade: '.library\n.export .import "lib" { FOO, emit: one }\n',
 				lib:
 					".export FOO = 1\n.export BAR = 2\n" +
 					".export .macro emit\n\t.byte 9\n.endmacro\n",
@@ -7030,7 +7029,7 @@ describe("namespace modules and destructuring imports", () => {
 			"main",
 			memHost({
 				main: '.import "facade"\n.byte BAR\n',
-				facade: '.library\n.export { FOO } = .import "lib"\n',
+				facade: '.library\n.export .import "lib" { FOO }\n',
 				lib: ".export FOO = 1\n.export BAR = 2\n",
 			}),
 		);
@@ -7041,7 +7040,7 @@ describe("namespace modules and destructuring imports", () => {
 		const r = await assemble(
 			"main",
 			memHost({
-				main: '{ FOO, BAR } = .import "lib"\n.byte FOO\n',
+				main: '.import "lib" { FOO, BAR }\n.byte FOO\n',
 				lib: ".export FOO = 1\n.export BAR = 2\n",
 			}),
 		);
@@ -7110,7 +7109,7 @@ describe("destructuring assignment", () => {
 		const r = await assemble(
 			"main",
 			memHost({
-				main: 'l = .import "lib"\n{ FOO } = l\n{ go } = l::Cmd\n.byte FOO\ngo\n',
+				main: '.import "lib" l\n{ FOO } = l\n{ go } = l::Cmd\n.byte FOO\ngo\n',
 				lib:
 					".export FOO = 1\n.export .scope Cmd\nOPEN = 3\n" +
 					".macro go\n\t.byte OPEN\n.endmacro\n.endscope\n",

@@ -156,7 +156,19 @@ function content(c: StatementContent): string {
 		case "discard":
 			return `.discard ${expr(c.name)}`;
 		case "import":
-			return `${c.binding ? `${c.binding.text} = ` : ""}.import ${c.specToken.text}`;
+			return (
+				`.import ${c.specToken.text}` +
+				(c.binding ? ` ${c.binding.text}` : "") +
+				(c.names
+					? ` { ${c.names
+							.map(
+								(n) =>
+									n.nameToken.text +
+									(n.localToken ? `: ${n.localToken.text}` : ""),
+							)
+							.join(", ")} }`
+					: "")
+			);
 		case "export":
 			return c.nameToken
 				? `.export ${c.nameToken.text}${c.definesLabel ? ":" : ""}`
@@ -357,9 +369,7 @@ describe("directives", () => {
 
 	test("module directives", () => {
 		expect(dump('.import "./lib.s"')).toEqual(['.import "./lib.s"']);
-		expect(dump('lib = .import "./lib.s"')).toEqual([
-			'lib = .import "./lib.s"',
-		]);
+		expect(dump('.import "./lib.s" lib')).toEqual(['.import "./lib.s" lib']);
 		expect(dump("gfx::draw 1, 2")).toEqual(["gfx::draw 1, 2"]);
 		expect(dump(".export EXIT := $0200")).toEqual([".export EXIT := $0200"]);
 		expect(dump(".export start")).toEqual([".export start"]);

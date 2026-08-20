@@ -210,8 +210,8 @@ function rejectInForBodies(
  */
 /**
  * `.library name` declares a *namespace module*: importers bind it under a
- * name (`cio = .import "atari/cio"`) or take an explicit list
- * (`{ open } = .import "atari/cio"`). A bare splat would dump the whole API
+ * name (`.import "atari/cio" cio`) or take an explicit list
+ * (`.import "atari/cio" { open }`). A bare splat would dump the whole API
  * into the importer's scope, which is exactly what the declaration says not
  * to do - so it is an error, with the canonical spelling in the message.
  */
@@ -240,7 +240,7 @@ function rejectNamespaceSplats(
 			);
 			report(
 				Codes.NamespaceModuleSplat,
-				`Module ${spec} is a namespace module - bind it (\`${name} = .import ${spec}\`) or name what you need (\`{ ... } = .import ${spec}\`)`,
+				`Module ${spec} is a namespace module - bind it (\`.import ${spec} ${name}\`) or name what you need (\`.import ${spec} { ... }\`)`,
 				record.span,
 				module.id,
 			);

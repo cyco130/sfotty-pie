@@ -44,7 +44,7 @@ export interface ModuleScope {
  * Per-module symbol scopes layered over one `SymbolTable` via qualified keys.
  * A name resolves to a module's own symbol, to an exported symbol of a module
  * it splat-imports, or - when its root is a namespace binding
- * (`lib = .import "m"`) - to an exported symbol of the bound module via
+ * (`.import "m" lib`) - to an exported symbol of the bound module via
  * `lib::name`. Module export sets and import lists are structural, computed
  * once.
  */
@@ -318,7 +318,7 @@ export class Scopes {
 		}
 
 		for (const splat of this.#splats.get(moduleId) ?? []) {
-			// A filtered splat (`{ a, b: c } = .import "m"`) supplies only the
+			// A filtered splat (`.import "m" { a, b: c }`) supplies only the
 			// names the pattern lists, under their local spellings.
 			const exported = splatName(splat, root);
 			if (exported === undefined) continue;
@@ -334,7 +334,7 @@ export class Scopes {
 	// definition - or, a *re-export* (`.import "./open.s"` then `.export
 	// open`), what the name resolves to through the module's splat imports,
 	// transitively, so facades chain. A re-exported *namespace binding*
-	// (`cio = .import "./cio.s"` then `.export cio`) hops the same way: the
+	// (`.import "./cio.s" cio` then `.export cio`) hops the same way: the
 	// path's tail resolves in the bound module's exports, so importers reach
 	// `lib::cio::OPEN`. `name` may be a dictionary path; export sets are
 	// tested on its root (the caller already verified this module exports
@@ -397,7 +397,7 @@ export function exportedNames(module: {
 		) {
 			names.add(content.content.nameToken.text);
 		} else if (content.content?.type === "import" && content.content.binding) {
-			// `.export cio = .import "x"`: bind and export in one statement -
+			// `.export .import "x" cio`: bind and export in one statement -
 			// the *binding* is the export (importers get `ns::cio::...`), not
 			// the bound module's names. The nameless form is the barrel.
 			names.add(content.content.binding.text);

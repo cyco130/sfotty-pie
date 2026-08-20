@@ -514,7 +514,7 @@ async function scannedExportsOf(
 /** Where an inserted `.import` line goes: after the last import in the
  * file, else after the leading comment block, else the very top. */
 /**
- * An existing `{ a, b } = .import "spec"` in the document: where its last
+ * An existing `.import "spec" { a, b }` in the document: where its last
  * name ends, so another name can join the pattern instead of adding a second
  * import statement. (Auto-import never writes a bare splat, so growing the
  * manifest is the normal path.)
@@ -525,7 +525,7 @@ function destructuringImportOf(
 ): { insertAt: number; empty: boolean } | undefined {
 	const quoted = spec.replaceAll(/[^\w/.-]/g, "");
 	const pattern = new RegExp(
-		String.raw`^[^\S\n]*\{([^}]*)\}[^\S\n]*=[^\S\n]*\.import[^\S\n]+"${quoted}"`,
+		String.raw`^[^\S\n]*\.import[^\S\n]+"${quoted}"[^\S\n]*\{([^}]*)\}`,
 		"m",
 	);
 	const match = pattern.exec(text);
@@ -540,9 +540,7 @@ function destructuringImportOf(
 
 function importInsertionOffset(text: string): number {
 	const imports = [
-		...text.matchAll(
-			/^[^\S\n]*(?:\w+[^\S\n]*=[^\S\n]*)?\.(?:import|export[^\S\n]+\.import)\b.*$/gim,
-		),
+		...text.matchAll(/^[^\S\n]*\.(?:import|export[^\S\n]+\.import)\b.*$/gim),
 	];
 	const last = imports.at(-1);
 	if (last) {
@@ -576,7 +574,7 @@ function bindingNameFor(spec: string): string | undefined {
  * import yet - the project's library paths, the standard library, and every
  * workspace module - each accepting with the `.import` line added at the
  * top. Plus the module itself under its derived binding name
- * (`branch = .import "spasm/branch"`).
+ * (`.import "spasm/branch" branch`).
  */
 async function autoImportItems(
 	doc: TextDocument,
@@ -627,7 +625,7 @@ async function autoImportItems(
 		// Growing an existing manifest, when there is one for this module.
 		const existing = destructuringImportOf(text, spec);
 		const nameEdit = (name: string): TextEdit[] => {
-			if (!existing) return importEdit(`{ ${name} } = .import "${spec}"`);
+			if (!existing) return importEdit(`.import "${spec}" { ${name} }`);
 			const at = doc.positionAt(existing.insertAt);
 			return [
 				{
@@ -649,9 +647,9 @@ async function autoImportItems(
 				items.push({
 					label: binding,
 					kind: 9,
-					labelDetails: { description: `= .import "${spec}"` },
+					labelDetails: { description: `.import "${spec}" ${binding}` },
 					textEdit: { range, newText: binding },
-					additionalTextEdits: importEdit(`${binding} = .import "${spec}"`),
+					additionalTextEdits: importEdit(`.import "${spec}" ${binding}`),
 					sortText: `~${binding}`,
 				});
 			}
@@ -669,7 +667,7 @@ async function autoImportItems(
 							kind,
 							labelDetails: { description: `${binding}::${name}` },
 							textEdit: { range, newText: `${binding}::${name}` },
-							additionalTextEdits: importEdit(`${binding} = .import "${spec}"`),
+							additionalTextEdits: importEdit(`.import "${spec}" ${binding}`),
 							sortText: `~${name}`,
 						});
 					}
@@ -677,7 +675,7 @@ async function autoImportItems(
 					items.push({
 						label: name,
 						kind,
-						labelDetails: { description: `{ ${name} } = .import "${spec}"` },
+						labelDetails: { description: `.import "${spec}" { ${name} }` },
 						textEdit: { range, newText: name },
 						additionalTextEdits: nameEdit(name),
 						sortText: `~${name}~`,
@@ -710,9 +708,9 @@ async function autoImportItems(
 			items.push({
 				label: binding,
 				kind: 9,
-				labelDetails: { description: `= .import "${spec}"` },
+				labelDetails: { description: `.import "${spec}" ${binding}` },
 				textEdit: { range, newText: binding },
-				additionalTextEdits: importEdit(`${binding} = .import "${spec}"`),
+				additionalTextEdits: importEdit(`.import "${spec}" ${binding}`),
 				sortText: `~${binding}`,
 			});
 		}
@@ -845,7 +843,7 @@ connection.onCompletion(async (params) => {
 });
 
 /**
- * `{ open, cl| } = .import "atari/cio"` - the cursor sits in a destructuring
+ * `.import "atari/cio" { open, cl| }` - the cursor sits in a destructuring
  * import's pattern: complete that module's exports (minus the ones the
  * pattern already lists). Returns undefined when the cursor is elsewhere.
  */
@@ -857,14 +855,15 @@ async function destructurePatternItems(
 	lineStart: number,
 	linePrefix: string,
 ): Promise<CompletionItem[] | undefined> {
-	// A pattern under construction: `{` then names, no `}` yet before us.
-	const head = /^[^\S\n]*\{([^}]*)$/.exec(linePrefix);
+	// A pattern under construction: the module is already named to our left
+	// (that is what the module-first order buys), then `{` and the names so
+	// far, with no `}` between them and the cursor.
+	const head =
+		/^[^\S\n]*(?:\.export[^\S\n]+)?\.import[^\S\n]+"([^"]+)"[^\S\n]*\{([^}]*)$/.exec(
+			linePrefix,
+		);
 	if (!head) return undefined;
-	const lineEnd = text.indexOf("\n", offset);
-	const rest = text.slice(offset, lineEnd === -1 ? text.length : lineEnd);
-	const tail = /^[^}]*\}[^\S\n]*=[^\S\n]*\.import[^\S\n]+"([^"]+)"/.exec(rest);
-	if (!tail) return undefined;
-	const spec = tail[1]!;
+	const spec = head[1]!;
 	const configPath = await findConfig(dirname(docPath));
 	const options = configPath ? (await readConfig(configPath)).options : {};
 	let file = (await libraryModules(options)).get(spec);
@@ -875,7 +874,7 @@ async function destructurePatternItems(
 	const scanned = await scannedExportsOf(file);
 	if (!scanned) return undefined;
 	const listed = new Set(
-		head[1]!
+		head[2]!
 			.split(",")
 			.map((part) => part.split(":")[0]!.trim())
 			.filter(Boolean),

@@ -48,7 +48,7 @@ export interface Host {
 export interface ImportRecord {
 	id: string;
 	binding: string | null;
-	/** `{ a, b: c } = .import "m"` - a filtered splat: local name -> the
+	/** `.import "m" { a, b: c }` - a filtered splat: local name -> the
 	 * export it names. Only these names enter the scope (in every namespace:
 	 * a name that is both a macro and a symbol brings both). */
 	only?: ReadonlyMap<string, string>;

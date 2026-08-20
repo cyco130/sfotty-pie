@@ -271,14 +271,14 @@ export function expandModules(
 		for (const record of module.imports) {
 			if (!record.reexport) continue;
 			if (record.binding !== null) {
-				// `.export cio = .import`: the binding name is the export;
+				// `.export .import "m" cio`: the binding name is the export;
 				// macros stay behind the namespace path.
 				symbolNames.add(record.binding);
 				continue;
 			}
 			const theirs = macros.get(record.id);
 			if (!theirs) continue;
-			// A filtered re-export (`.export { open } = .import "m"`) is a
+			// A filtered re-export (`.export .import "m" { open }`) is a
 			// curated facade: only the pattern's names travel, under their
 			// local spellings.
 			const pairs: [string, string][] = record.only
@@ -355,7 +355,7 @@ export function expandModules(
 
 	// The module `name` denotes as a namespace, seen from `moduleId`: a
 	// namespace binding, or - through the module's splat imports - an
-	// *exported* binding of a facade, transitively (`cio = .import "./cio.s"`
+	// *exported* binding of a facade, transitively (`.import "./cio.s" cio`
 	// + `.export cio` makes `cio` a namespace for every importer). Past the
 	// first hop (`exported` true), the name must be in the module's export
 	// set - unexported bindings are private. Mirrors the symbol side's

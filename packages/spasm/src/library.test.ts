@@ -675,15 +675,21 @@ test("spasm/fits: one predicate per mnemonic, over the opcode table", async () =
 				"\tload target,x\n\tload target,y\n\tload (zp,x)\n\tload (zp),y\n",
 		),
 	).toEqual([]);
-	// `#label` (an address in an immediate), a mode `lda` lacks, the
-	// accumulator, an out-of-byte immediate, and a wide indirection pointer.
+	// `#label` (a wide address in a byte immediate), a mode `lda` lacks, the
+	// accumulator, and an out-of-byte immediate.
 	expect(
 		await build(
 			load,
-			"\tload #target\n\tload (target)\n\tload a\n\tload #256\n" +
-				"\tload (1000),y\n",
+			"\tload #target\n\tload (target)\n\tload a\n\tload #256\n",
 		),
-	).toEqual(Array(5).fill("`load` requires `fits::lda(src)`"));
+	).toEqual(Array(4).fill("`load` requires `fits::lda(src)`"));
+	// A wide indirection pointer never reaches the contract: the shape
+	// rejects it at the call. (The rejected argument is unresolved inside
+	// the contract, which then also reports its parameter as undefined -
+	// the general errored-argument hazard, not something to assert on.)
+	expect((await build(load, "\tload (1000),y\n"))[0]).toBe(
+		"An indirect pointer is zeropage-wide - $3E8 does not fit",
+	);
 	// It generalizes from each mnemonic's own keys: `stx` has zeropage,y but
 	// no absolute,y; `asl` takes the accumulator; `jmp` takes `(abs)`;
 	// branches take an address but no immediate.

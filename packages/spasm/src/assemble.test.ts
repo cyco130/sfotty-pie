@@ -932,7 +932,7 @@ describe("macros", () => {
 		// Previously an error; now the value is introspectable - and using it
 		// as data stays an error, with an unwrap hint.
 		expect(
-			asm(".macro bad v\n\t.byte v\n.endmacro\nbad (foo),y\nfoo = 1\n")
+			asm(".macro bad v\n\t.byte v\n.endmacro\nbad (foo),y\nfoo := 1\n")
 				.messages,
 		).toContain("An operand is not data - unwrap it with `.operand_value()`");
 	});
@@ -3246,6 +3246,91 @@ describe("operand values", () => {
 		expect(asm("FOO = .immediate_operand(3)\n\tlda #FOO\n").messages).toContain(
 			"An operand value can only be used as a whole operand",
 		);
+		// The constructors and `.operand(...)` are the same door.
+		expect(
+			asm("FOO = .immediate_operand(.immediate_operand(3))\n\tnop\n").messages,
+		).toContain("An operand value can only be used as a whole operand");
+		expect(asm("FOO = .operand(#.operand(#3))\n\tnop\n").messages).toContain(
+			"An operand value can only be used as a whole operand",
+		);
+	});
+
+	describe("a shape restricts what it wraps", () => {
+		// Checked where the operand is made - on an instruction, at a macro
+		// call, in a constructor - so a macro never sees an ill-formed one.
+		test("an immediate takes an integer or an address of any size", () => {
+			const { bytes, messages } = asm(
+				"T := $1234\n.macro w v\n\t.word .integer(.operand_value(v))\n.endmacro\n" +
+					"w #T\nw #$ABCD\nw #-1\n",
+			);
+			expect(messages).toEqual([]);
+			expect(bytes).toEqual([0x34, 0x12, 0xcd, 0xab, 0xff, 0xff]);
+			// Unwrapped, an immediate is an integer whatever named it.
+			expect(
+				asm(
+					"T := $1234\n.macro w v\n\t.byte .is_integer(.operand_value(v)), .is_address(.operand_value(v))\n.endmacro\nw #T\n",
+				).bytes,
+			).toEqual([1, 0]);
+			for (const bad of [
+				'lda #"Hello"',
+				"lda #{ k: 1 }",
+				"lda #.null",
+				"OP = .immediate_operand({ k: 1 })",
+				// Through a macro parameter (a *used* one: an argument nobody
+				// reads is never made).
+				'.macro m v\n\tlda v\n.endmacro\nm #"Hello"',
+			]) {
+				expect(asm(`${bad}\n`).messages[0]).toMatch(
+					/^An immediate takes an integer or an address, not /,
+				);
+			}
+		});
+
+		test("memory shapes take an address or a literal integer", () => {
+			const { bytes, messages } = asm(
+				"T := $1234\n.org $600\nlda T,x\nldx $80,y\njmp (T)\nlda ($80,x)\nlda (2+3),y\n",
+			);
+			expect(messages).toEqual([]);
+			expect(bytes).toEqual([
+				0xbd, 0x34, 0x12, 0xb6, 0x80, 0x6c, 0x34, 0x12, 0xa1, 0x80, 0xb1, 0x05,
+			]);
+			for (const bad of [
+				'lda "Hello",x',
+				'lda ("Hello"),y',
+				"lda ({ k: 1 })",
+				"OP = .y_indexed_operand(.null)",
+				'.macro m v\n\tlda v\n.endmacro\nm ("Hello"),y',
+			]) {
+				expect(asm(`${bad}\n`).messages[0]).toMatch(
+					/^A memory operand takes an address, not /,
+				);
+			}
+			// A symbolic integer is the forgotten `#`, whichever way it arrives.
+			const symbolic =
+				"A memory operand takes an address, not a symbolic integer - `#` makes it immediate, `:=` defines an address";
+			expect(asm("K = 3\nlda K,y\n").messages).toEqual([symbolic]);
+			// (The errored `OP` also reports as undefined where it is read -
+			// the general errored-value hazard; the first message is the one.)
+			expect(
+				asm("K = 3\nOP = .y_indexed_operand(K)\n\tlda OP\n").messages[0],
+			).toBe(symbolic);
+			expect(
+				asm("K = 3\n.macro m v\n\tlda v\n.endmacro\nm (K),y\n").messages,
+			).toEqual([symbolic]);
+		});
+
+		test("a rejected operand encodes as unresolved, once", () => {
+			const { bytes, messages } = asm('\tlda #"Hello"\n');
+			expect(messages).toHaveLength(1);
+			expect(bytes).toEqual([0xa9, 0x00]);
+		});
+
+		test("the simple shape stays neutral", () => {
+			const { messages } = asm(
+				'.macro m v\n\t.byte .is_string(v), .is_simple_operand(v)\n.endmacro\nm "Hello"\nm { k: 1 }\n',
+			);
+			expect(messages).toEqual([]);
+		});
 	});
 
 	test("operand values reject arithmetic", () => {
@@ -5449,10 +5534,18 @@ describe("operand typing", () => {
 		]);
 	});
 
-	test("an address in immediate position is flagged", () => {
+	test("a wide address in an 8-bit immediate is flagged", () => {
 		expect(asm(".org $0600\ntable:\nlda #table\n").messages).toEqual([
-			"An address is not an immediate value - `#<`/`#>` take its bytes",
+			"A 16-bit address does not fit an 8-bit immediate - `#<`/`#>` take its bytes",
 		]);
+		// Forced absolute is wide whatever its value; a zeropage address is
+		// the byte-sized `#zpaddr` pattern and encodes as its byte.
+		expect(asm("lda #.absolute($20)\n").messages).toEqual([
+			"A 16-bit address does not fit an 8-bit immediate - `#<`/`#>` take its bytes",
+		]);
+		const { bytes, messages } = asm("ptr := $20\nlda #ptr\n");
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([0xa9, 0x20]);
 	});
 
 	test("literals and proper spellings stay frictionless", () => {
@@ -5481,6 +5574,26 @@ describe("operand typing", () => {
 		expect(asm("lda (.absolute($20)),y\n").messages).toEqual([
 			"An indirect pointer is zeropage-wide - it cannot be forced absolute",
 		]);
+	});
+
+	test("an indirect pointer must encode zeropage", () => {
+		expect(asm("T := $700\nlda (T),y\n").messages).toEqual([
+			"An indirect pointer is zeropage-wide - $700 does not fit",
+		]);
+		expect(asm("lda (256,x)\n").messages).toEqual([
+			"An indirect pointer is zeropage-wide - $100 does not fit",
+		]);
+		// An unsigned byte: a negative literal is not a zeropage place.
+		expect(asm("lda (-1),y\n").messages).toEqual([
+			"An indirect pointer is zeropage-wide - -1 does not fit",
+		]);
+		// By mark, not by range: a zeropage-marked address qualifies however
+		// it got there, and `(abs)` takes any address.
+		const { bytes, messages } = asm(
+			"T := $700\n.org $600\nlda (.zeropage($20)),y\njmp (T)\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([0xb1, 0x20, 0x6c, 0x00, 0x07]);
 	});
 
 	test("branches take addresses and literal targets", () => {
@@ -6239,7 +6352,7 @@ describe(".operand_value stays untyped", () => {
 				"T := $700\n.macro im v\n\tlda #.operand_value(v)\n.endmacro\nim T,y\n",
 			).messages,
 		).toEqual([
-			"An address is not an immediate value - `#<`/`#>` take its bytes",
+			"A 16-bit address does not fit an 8-bit immediate - `#<`/`#>` take its bytes",
 		]);
 	});
 });

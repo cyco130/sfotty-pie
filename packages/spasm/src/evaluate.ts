@@ -12,6 +12,7 @@ import {
 	type InfixExpression,
 	type MemberExpression,
 	type MessageNote,
+	type Operand,
 	type PrefixExpression,
 	type SegmentExpression,
 	type ExpansionSite,
@@ -355,51 +356,19 @@ export function evaluate(expr: Expression, env: EvalEnv): Value | undefined {
 			// expression position; a simple operand never gets here (its
 			// expression splices directly).
 			const operand = expr.operand;
-			switch (operand.type) {
-				case "accumulator-operand":
-					return { type: "operand", shape: "a" };
-				case "register-operand":
-					return {
-						type: "operand",
-						shape: operand.registerToken.type === "x" ? "x" : "y",
-					};
-				case "simple-operand":
-					return evaluate(operand.expression, env);
-				case "immediate-operand":
-					return {
-						type: "operand",
-						shape: "immediate",
-						value: evaluate(operand.expression, env),
-					};
-				case "indexed-operand":
-					return {
-						type: "operand",
-						shape:
-							operand.register.text.toLowerCase() === "x"
-								? "x_indexed"
-								: "y_indexed",
-						value: evaluate(operand.expression, env),
-					};
-				case "indirect-operand":
-					return {
-						type: "operand",
-						shape: "indirect",
-						value: evaluate(operand.expression, env),
-					};
-				case "indexed-indirect-operand":
-					return {
-						type: "operand",
-						shape: "x_indexed_indirect",
-						value: evaluate(operand.expression, env),
-					};
-				case "indirect-indexed-operand":
-					return {
-						type: "operand",
-						shape: "indirect_y_indexed",
-						value: evaluate(operand.expression, env),
-					};
+			if (operand.type === "simple-operand") {
+				return evaluate(operand.expression, env);
 			}
-			break;
+			const shape = operandShape(operand)!;
+			if (operand.type === "accumulator-operand")
+				return { type: "operand", shape };
+			if (operand.type === "register-operand")
+				return { type: "operand", shape };
+			const value = evaluate(operand.expression, env);
+			if (!checkOperandValue(shape, value, operand.expression, env)) {
+				return undefined;
+			}
+			return { type: "operand", shape, value };
 		}
 		case "null-literal":
 			return NULL;
@@ -1117,6 +1086,117 @@ const REGISTER_SHAPES: ReadonlySet<string> = new Set(["a", "x", "y"]);
 
 function isOperand(value: Value): value is OperandValue {
 	return typeof value === "object" && value.type === "operand";
+}
+
+/** The shape an operand's syntax selects; `null` for a simple operand,
+ * which has no shape of its own (a plain value already is one). */
+export function operandShape(operand: Operand): OperandShape | null {
+	switch (operand.type) {
+		case "simple-operand":
+			return null;
+		case "accumulator-operand":
+			return "a";
+		case "register-operand":
+			return operand.registerToken.type === "x" ? "x" : "y";
+		case "immediate-operand":
+			return "immediate";
+		case "indexed-operand":
+			return operand.register.text.toLowerCase() === "x"
+				? "x_indexed"
+				: "y_indexed";
+		case "indirect-operand":
+			return "indirect";
+		case "indexed-indirect-operand":
+			return "x_indexed_indirect";
+		case "indirect-indexed-operand":
+			return "indirect_y_indexed";
+	}
+}
+
+/**
+ * What a shape may wrap - checked where the operand is *made* (a shaped
+ * operand written on an instruction or a macro call, `.operand(#x)`, the
+ * `.xxx_operand(x)` constructors), so an operand value is well-formed
+ * wherever it travels and the encoder only has widths left to judge. A
+ * simple operand is the neutral shape and accepts anything (its rules are
+ * the encoder's). Immediates take an integer of any size or an address
+ * (`#label` is the word-sized immediate a `mwa` wants). Memory shapes take
+ * an address, or an all-literal integer (untyped, it adopts address-ness);
+ * a symbolic integer is the `#`-forgotten typo. The indirect pointers are
+ * zeropage-wide: the address must *encode* zeropage (its mark if any, else
+ * its range), a literal must fit a byte. Strings, dictionaries, lists,
+ * functions, null, and other operands go nowhere - `print #"hi"` is spelled
+ * `print "hi"`; a string has no address until it is emitted.
+ *
+ * Returns `true` when `value` is acceptable (or still unresolved - the
+ * fixpoint will bring it back), `false` after reporting.
+ */
+export function checkOperandValue(
+	shape: OperandShape,
+	value: Value | undefined,
+	expr: Expression,
+	env: EvalEnv,
+): boolean {
+	if (value === undefined) return true;
+	if (shape === "a" || shape === "x" || shape === "y") return true;
+	const span = getExpressionLocation(expr);
+	const file = getExpressionOrigin(expr);
+	if (isOperand(value)) {
+		env.report(
+			Codes.OperandWholeOnly,
+			"An operand value can only be used as a whole operand",
+			span,
+			file,
+		);
+		return false;
+	}
+	const isInteger = typeof value === "bigint";
+	const isAddress = isAddressValue(value);
+	if (shape === "immediate") {
+		if (isInteger || isAddress) return true;
+		env.report(
+			Codes.ImmediateType,
+			`An immediate takes an integer or an address, not ${aKind(value)}`,
+			span,
+			file,
+		);
+		return false;
+	}
+	if (!isInteger && !isAddress) {
+		env.report(
+			Codes.MemoryOperandType,
+			`A memory operand takes an address, not ${aKind(value)}`,
+			span,
+			file,
+		);
+		return false;
+	}
+	if (isInteger && !allLiterals(expr)) {
+		env.report(
+			Codes.IntegerOperand,
+			"A memory operand takes an address, not a symbolic integer - `#` makes it immediate, `:=` defines an address",
+			span,
+			file,
+		);
+		return false;
+	}
+	if (shape === "x_indexed_indirect" || shape === "indirect_y_indexed") {
+		if (effectiveAddrsize(value) !== 1) {
+			const base = isAddress ? value.base : (value as bigint);
+			env.report(
+				isAddress && value.addrsize === 2
+					? Codes.ForcedModeUnavailable
+					: Codes.PointerNotZeropage,
+				isAddress && value.addrsize === 2
+					? "An indirect pointer is zeropage-wide - it cannot be forced absolute"
+					: `An indirect pointer is zeropage-wide - ${base < 0n ? base : `$${base.toString(16).toUpperCase()}`} does not fit`,
+				span,
+				file,
+			);
+			return false;
+		}
+	}
+	return true;
 }
 
 /**
@@ -2091,11 +2171,11 @@ function evaluateBuiltin(
 		if (REGISTER_SHAPES.has(constructed)) {
 			return { type: "operand", shape: constructed };
 		}
-		return {
-			type: "operand",
-			shape: constructed,
-			value: evaluate(expr.args[0]!, env),
-		};
+		const wrapped = evaluate(expr.args[0]!, env);
+		if (!checkOperandValue(constructed, wrapped, expr.args[0]!, env)) {
+			return undefined;
+		}
+		return { type: "operand", shape: constructed, value: wrapped };
 	}
 
 	const value = evaluate(expr.args[0]!, env);
@@ -2313,6 +2393,12 @@ function evaluateBuiltin(
 					origin,
 				);
 				return undefined;
+			}
+			// An immediate's value is a number, whatever named it: `#label`
+			// immediates the address's *measure* (the word a `mwa` moves),
+			// so unwrapping lowers the address, as `.integer()` would.
+			if (value.shape === "immediate" && isAddressValue(value.value)) {
+				return value.value.base;
 			}
 			return value.value;
 		}

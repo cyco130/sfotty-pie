@@ -9,9 +9,11 @@ import { encodeInstruction } from "./encode.ts";
 import {
 	aKind,
 	allLiterals,
+	checkOperandValue,
 	constructAddress,
 	evaluate,
 	evaluateAddressAttributes,
+	operandShape,
 	SEGMENT_ATTRIBUTES,
 	isBlankArgument,
 	type AddressAttributeKey,
@@ -4401,12 +4403,24 @@ function collectContent(
 			const splices = expr
 				? (getExpressionAnchorToken(expr)?.substitutedAt ?? [])
 				: [];
-			const value = expr
-				? evaluate(
-						expr,
-						splices.length ? narratedEnv(base, trail, moduleId, splices) : env,
-					)
-				: undefined;
+			const operandEnv = splices.length
+				? narratedEnv(base, trail, moduleId, splices)
+				: env;
+			let value = expr ? evaluate(expr, operandEnv) : undefined;
+			// A shaped operand's wrapped value obeys the shape's rules here as
+			// everywhere an operand is made; a rejected one encodes as
+			// unresolved (zeros) so the encoder adds nothing on top.
+			const shape =
+				content.operands[0] !== undefined
+					? operandShape(content.operands[0])
+					: null;
+			if (
+				shape !== null &&
+				expr !== null &&
+				!checkOperandValue(shape, value, expr, operandEnv)
+			) {
+				value = undefined;
+			}
 			// In a macro-expanded instruction (stamped mnemonic), an encode
 			// error attributed elsewhere - typically to a spliced call-site
 			// argument - gets `expansionNotes` narrating the expansion path.

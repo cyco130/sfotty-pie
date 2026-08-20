@@ -199,19 +199,6 @@ export function encodeInstruction(
 		value = coerced.value;
 		mode = modeForShape(coerced.shape, value, modes);
 	} else {
-		if (
-			operand &&
-			operand.type !== "simple-operand" &&
-			isOperandValue(operandValue)
-		) {
-			context.report(
-				Codes.OperandWholeOnly,
-				"An operand value can only be used as a whole operand",
-				span,
-				file,
-			);
-			return [];
-		}
 		mode = resolveMode(operand, operandValue, modes);
 	}
 
@@ -238,21 +225,31 @@ export function encodeInstruction(
 		return [];
 	}
 
-	// The typing rules - the typo protection. A memory operand wants an
-	// address (or an all-literal expression, which is untyped and adopts);
-	// an immediate wants an integer. Only *resolved* values are checked -
-	// an unresolved operand settles on a later pass. Coerced operand values
-	// were wrapped explicitly and answer for themselves.
-	if (!coerced && value !== undefined && expression !== null) {
-		if (mode === "imm" && isAddress(value)) {
+	// The width rules. A shaped operand's *kind* was settled where it was
+	// made (`checkOperandValue`); what is left is whether the value fits the
+	// form the instruction has. An address rides in an immediate as its
+	// word (`#label` for a `mwa`), so the 8-bit immediate only takes one
+	// that encodes zeropage.
+	if (mode === "imm" && isAddress(value)) {
+		const wide =
+			value.addrsize === 2 ||
+			(value.addrsize === null && (value.base < 0n || value.base > 0xffn));
+		if (wide) {
 			context.report(
 				Codes.AddressInImmediate,
-				"An address is not an immediate value - `#<`/`#>` take its bytes",
+				"A 16-bit address does not fit an 8-bit immediate - `#<`/`#>` take its bytes",
 				span,
 				file,
 			);
 			return [opcode, ...new Array<number>(OPERAND_BYTES[mode]).fill(0)];
 		}
+	}
+	// The simple shape is the neutral one, so its typing rule lives here: a
+	// memory operand wants an address (or an all-literal expression, which
+	// is untyped and adopts); a symbolic integer is the `#`-forgotten typo.
+	// Only *resolved* values are checked - an unresolved operand settles on
+	// a later pass. Coerced operand values were checked when wrapped.
+	if (!coerced && value !== undefined && expression !== null) {
 		if (
 			mode !== "imm" &&
 			mode !== "acc" &&
@@ -269,23 +266,13 @@ export function encodeInstruction(
 			return [opcode, ...new Array<number>(OPERAND_BYTES[mode]).fill(0)];
 		}
 		// An addrsize mark must be satisfiable: forced zeropage needs a
-		// zeropage form, and the indirect-indexed pointers are inherently
-		// zeropage-wide.
+		// zeropage form. (The indirect pointers' zeropage-only rule is the
+		// shape's, checked where the operand is made.)
 		if (isAddress(value) && value.addrsize === 1) {
 			if (mode === "abs" || mode === "abx" || mode === "aby") {
 				context.report(
 					Codes.ForcedModeUnavailable,
 					`${display} has no zeropage form for this operand shape`,
-					span,
-					file,
-				);
-			}
-		}
-		if (isAddress(value) && value.addrsize === 2) {
-			if (mode === "inx" || mode === "iny") {
-				context.report(
-					Codes.ForcedModeUnavailable,
-					"An indirect pointer is zeropage-wide - it cannot be forced absolute",
 					span,
 					file,
 				);

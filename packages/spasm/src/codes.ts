@@ -175,6 +175,9 @@ export const Codes = {
 	OuterBeyondScopes: "SP2092",
 	DestructureMissing: "SP2093",
 	DestructureType: "SP2094",
+	ImmediateType: "SP2095",
+	MemoryOperandType: "SP2096",
+	PointerNotZeropage: "SP2097",
 	RunWithoutLoad: "SP3052",
 
 	// 6xxx - lints (warnings)

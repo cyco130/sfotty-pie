@@ -6997,7 +6997,7 @@ describe("parameter contracts", () => {
 			main.indexOf("42") + 2,
 		]);
 		expect(error.notes?.map((n) => [n.message, n.file, n.origin])).toEqual([
-			["In the body of `print`", "lib", true],
+			["Contract defined here", "lib", true],
 		]);
 	});
 
@@ -7012,8 +7012,8 @@ describe("parameter contracts", () => {
 			src.indexOf("(3)") + 2,
 		]);
 		expect(error.notes?.map((n) => n.message)).toEqual([
-			"While expanding `pair`",
-			"In the body of `pair`",
+			"Taken by this call",
+			"Contract defined here",
 		]);
 	});
 
@@ -7122,8 +7122,8 @@ describe("expression-macro parameter contracts", () => {
 			src.indexOf("255") + 3,
 		]);
 		expect(error.notes?.map((n) => n.message)).toEqual([
-			'In the body of "clamp"',
-			'While applying "clamp"',
+			"Taken by this application",
+			"Contract defined here",
 		]);
 	});
 
@@ -7136,7 +7136,7 @@ describe("expression-macro parameter contracts", () => {
 			src.indexOf('"s"') + 3,
 		]);
 		expect(error.notes?.map((n) => [n.message, n.origin])).toEqual([
-			['In the body of "double"', true],
+			["Contract defined here", true],
 		]);
 	});
 

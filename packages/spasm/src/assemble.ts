@@ -145,6 +145,9 @@ type Reporter = (
 		/** Set while a contract check evaluates: its own call's site, exempt
 		 * from suppression so sibling checks of one call all report. */
 		contractSite?: ExpansionSite;
+		/** The diagnostic carries its own complete location story: narration
+		 * wrappers must not prepend expansion/application hops. */
+		bare?: true;
 	},
 ) => void;
 
@@ -2454,16 +2457,11 @@ function collect(
 								? `\`${content.macroName}\` requires \`${content.contractText}\``
 								: `\`${content.macroName}\` requires "${content.paramName}" to satisfy its contract`
 							: `\`${content.macroName}\`: the contract of "${content.paramName}" must yield an integer`;
-					// Anchored at the offending argument (or the default the
-					// call took); the chain beyond the immediate call narrates
-					// as plain notes, the contract itself last (its `origin`
-					// flag is what mirrors it in the defining file).
-					// The immediate call is implied by the primary span - except
-					// when the default was taken (the span is in the header) or
-					// the argument text lives elsewhere: then the call stays.
-					const outward = content.defaulted
-						? (statement.expansionTrail ?? [])
-						: (statement.expansionTrail?.slice(1) ?? []);
+					// Anchored at the offending argument, one note at the
+					// contract - no expansion trail (the argument's own site
+					// says it all). A default's span is in the header, so the
+					// immediate call gets the one locating note. The contract
+					// note's `origin` flag mirrors it in the defining file.
 					taggedReport(
 						Codes.ContractViolated,
 						message,
@@ -2471,17 +2469,19 @@ function collect(
 						content.argFile,
 						{
 							anchored: true,
+							bare: true,
 							notes: [
-								...expansionNotes(
-									outward,
-									[],
-									content.argSpan,
-									content.argFile,
-									undefined,
-									false,
-								),
+								...(content.defaulted && site
+									? [
+											noteAt(
+												"Taken by this call",
+												[site.start, site.end],
+												site.file,
+											),
+										]
+									: []),
 								{
-									message: `In the body of \`${content.macroName}\``,
+									message: "Contract defined here",
 									start: content.contractSpan[0],
 									end: content.contractSpan[1],
 									file: content.contractFile,
@@ -3503,7 +3503,9 @@ function narratedEnv(
 	return {
 		...env,
 		report: (code, message, span, file, options) => {
-			const notes = expansionNotes(trail, splices, span, file ?? moduleId);
+			const notes = options?.bare
+				? []
+				: expansionNotes(trail, splices, span, file ?? moduleId);
 			env.report(code, message, span, file, {
 				...options,
 				trail: options?.trail ?? trail,

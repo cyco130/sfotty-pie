@@ -91,6 +91,9 @@ export interface EvalEnv {
 			trail?: readonly ExpansionSite[];
 			/** A contract check's own call site, exempt from suppression. */
 			contractSite?: ExpansionSite;
+			/** The diagnostic carries its own complete location story:
+			 * narration wrappers must not prepend hops. */
+			bare?: true;
 		},
 	): void;
 	/**
@@ -996,16 +999,18 @@ function applyFunction(
 				...options,
 				// Outer hops first: this application wraps whatever the body
 				// reports (including inner applications' own hop notes).
-				notes: [
-					{
-						message: `While applying ${display}`,
-						start: span[0],
-						end: span[1],
-						file: applicationFile,
-						hop: display,
-					},
-					...(options?.notes ?? []),
-				],
+				notes: options?.bare
+					? options.notes
+					: [
+							{
+								message: `While applying ${display}`,
+								start: span[0],
+								end: span[1],
+								file: applicationFile,
+								hop: display,
+							},
+							...(options?.notes ?? []),
+						],
 			}),
 		strict: env.strict,
 		unresolvedIsError: env.unresolvedIsError,
@@ -1046,28 +1051,35 @@ function applyFunction(
 					: `${display} requires "${fn.params[i]}" to satisfy its contract`
 				: `${display}: the contract of "${fn.params[i]}" must yield an integer`;
 		const contractNote = {
-			message: `In the body of ${display}`,
+			message: "Contract defined here",
 			start: getExpressionLocation(contract.expression)[0],
 			end: getExpressionLocation(contract.expression)[1],
 			file: fn.moduleId,
 			origin: true as const,
 		};
 		const argSite = provided[i]?.site;
+		// No application trail: the argument's own site (or, for a taken
+		// default, the default plus the one locating note) says it all.
 		if (argSite) {
-			// The argument as written; the application is on the same chain,
-			// so the self hop is left out (outer applications still narrate -
-			// this report goes through the *caller's* env).
 			env.report(Codes.ContractViolated, message, argSite.span, argSite.file, {
 				anchored: true,
+				bare: true,
 				notes: [contractNote],
 			});
 		} else {
-			// The default was taken: point at it, and name the application
-			// (inner.report prepends the "While applying" hop).
 			const at = provided[i] ? span : getExpressionLocation(fn.defaults[i]!);
-			inner.report(Codes.ContractViolated, message, at, fn.moduleId, {
+			env.report(Codes.ContractViolated, message, at, fn.moduleId, {
 				anchored: true,
-				notes: [contractNote],
+				bare: true,
+				notes: [
+					{
+						message: "Taken by this application",
+						start: span[0],
+						end: span[1],
+						file: applicationFile,
+					},
+					contractNote,
+				],
 			});
 		}
 		return undefined;

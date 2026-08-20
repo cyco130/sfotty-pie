@@ -1,7 +1,8 @@
 // Regenerate the generated standard-library modules (run by `pnpm build`):
 // lib/spasm/version.spasm carries the package version, so guest code can gate
 // on `.assert spasm::MAJOR >= 1`; lib/spasm/opcodes.spasm is the opcode table
-// as data (mnemonic -> mode -> opcode, and the inverse). Committed for
+// as data (mnemonic -> mode -> opcode, and the inverse); lib/spasm/fits.spasm
+// is one operand-fit predicate per mnemonic over that table. Committed for
 // checkout-time tests; this keeps them in sync with package.json and the
 // generated OPCODES table.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -94,4 +95,39 @@ writeFileSync(
 );
 process.stdout.write(
 	`Wrote lib/spasm/opcodes.spasm (${dicts.length} mnemonics, ${inverse.filter(Boolean).length} opcodes)\n`,
+);
+
+// spasm/fits: one predicate per mnemonic, over the table above -
+// `fits::lda(op)` answers whether `op` could be handed to `lda`, which is
+// what a parameter contract wants: `.macro load src: fits::lda`. The
+// generation is what makes partial application unnecessary - each one-liner
+// closes over its own dictionary.
+const mnemonics = Object.keys(OPCODES)
+	.map((mnemonic) => mnemonic.toLowerCase())
+	.sort();
+const fitsSource = `; Operand-fit predicates per mnemonic - generated from the OPCODES table by
+; generate-library.ts, do not edit. One predicate per instruction, over
+; \`spasm/opcodes\`' dictionaries and \`spasm/operands\`' \`operand_fits\`.
+;
+; Written for parameter contracts: \`.macro load src: fits::lda\` accepts
+; exactly the operands \`lda\` has a mode for, with the value kinds and the
+; sizes those modes leave no choice about (an immediate is one byte; the
+; zero-page indirections have no wide form). Zeropage-vs-absolute width and
+; a branch's reach stay the encoder's business.
+;
+; \`.import "spasm/fits" fits\` then \`fits::lda\`; a namespace module, so the
+; names never land in your scope by accident.
+
+.library fits
+
+.import "spasm/opcodes" table
+.import "spasm/operands" { operand_fits }
+
+${mnemonics
+	.map((name) => `.export ${name}(op) = operand_fits(table::${name}, op)`)
+	.join("\n")}
+`;
+writeFileSync(new URL("../lib/spasm/fits.spasm", import.meta.url), fitsSource);
+process.stdout.write(
+	`Wrote lib/spasm/fits.spasm (${mnemonics.length} predicates)\n`,
 );

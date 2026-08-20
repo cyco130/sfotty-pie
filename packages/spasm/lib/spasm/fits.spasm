@@ -1,0 +1,74 @@
+; Operand-fit predicates per mnemonic - generated from the OPCODES table by
+; generate-library.ts, do not edit. One predicate per instruction, over
+; `spasm/opcodes`' dictionaries and `spasm/operands`' `operand_fits`.
+;
+; Written for parameter contracts: `.macro load src: fits::lda` accepts
+; exactly the operands `lda` has a mode for, with the value kinds and the
+; sizes those modes leave no choice about (an immediate is one byte; the
+; zero-page indirections have no wide form). Zeropage-vs-absolute width and
+; a branch's reach stay the encoder's business.
+;
+; `.import "spasm/fits" fits` then `fits::lda`; a namespace module, so the
+; names never land in your scope by accident.
+
+.library fits
+
+.import "spasm/opcodes" table
+.import "spasm/operands" { operand_fits }
+
+.export adc(op) = operand_fits(table::adc, op)
+.export and(op) = operand_fits(table::and, op)
+.export asl(op) = operand_fits(table::asl, op)
+.export bcc(op) = operand_fits(table::bcc, op)
+.export bcs(op) = operand_fits(table::bcs, op)
+.export beq(op) = operand_fits(table::beq, op)
+.export bit(op) = operand_fits(table::bit, op)
+.export bmi(op) = operand_fits(table::bmi, op)
+.export bne(op) = operand_fits(table::bne, op)
+.export bpl(op) = operand_fits(table::bpl, op)
+.export brk(op) = operand_fits(table::brk, op)
+.export bvc(op) = operand_fits(table::bvc, op)
+.export bvs(op) = operand_fits(table::bvs, op)
+.export clc(op) = operand_fits(table::clc, op)
+.export cld(op) = operand_fits(table::cld, op)
+.export cli(op) = operand_fits(table::cli, op)
+.export clv(op) = operand_fits(table::clv, op)
+.export cmp(op) = operand_fits(table::cmp, op)
+.export cpx(op) = operand_fits(table::cpx, op)
+.export cpy(op) = operand_fits(table::cpy, op)
+.export dec(op) = operand_fits(table::dec, op)
+.export dex(op) = operand_fits(table::dex, op)
+.export dey(op) = operand_fits(table::dey, op)
+.export eor(op) = operand_fits(table::eor, op)
+.export inc(op) = operand_fits(table::inc, op)
+.export inx(op) = operand_fits(table::inx, op)
+.export iny(op) = operand_fits(table::iny, op)
+.export jmp(op) = operand_fits(table::jmp, op)
+.export jsr(op) = operand_fits(table::jsr, op)
+.export lda(op) = operand_fits(table::lda, op)
+.export ldx(op) = operand_fits(table::ldx, op)
+.export ldy(op) = operand_fits(table::ldy, op)
+.export lsr(op) = operand_fits(table::lsr, op)
+.export nop(op) = operand_fits(table::nop, op)
+.export ora(op) = operand_fits(table::ora, op)
+.export pha(op) = operand_fits(table::pha, op)
+.export php(op) = operand_fits(table::php, op)
+.export pla(op) = operand_fits(table::pla, op)
+.export plp(op) = operand_fits(table::plp, op)
+.export rol(op) = operand_fits(table::rol, op)
+.export ror(op) = operand_fits(table::ror, op)
+.export rti(op) = operand_fits(table::rti, op)
+.export rts(op) = operand_fits(table::rts, op)
+.export sbc(op) = operand_fits(table::sbc, op)
+.export sec(op) = operand_fits(table::sec, op)
+.export sed(op) = operand_fits(table::sed, op)
+.export sei(op) = operand_fits(table::sei, op)
+.export sta(op) = operand_fits(table::sta, op)
+.export stx(op) = operand_fits(table::stx, op)
+.export sty(op) = operand_fits(table::sty, op)
+.export tax(op) = operand_fits(table::tax, op)
+.export tay(op) = operand_fits(table::tay, op)
+.export tsx(op) = operand_fits(table::tsx, op)
+.export txa(op) = operand_fits(table::txa, op)
+.export txs(op) = operand_fits(table::txs, op)
+.export tya(op) = operand_fits(table::tya, op)

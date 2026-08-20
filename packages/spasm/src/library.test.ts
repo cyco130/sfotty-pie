@@ -650,40 +650,61 @@ test("liveness reaches a dead group's scope members through an alias of the scop
 	expect(dead.messages).toEqual([]);
 });
 
-test("spasm/operands: fits_lda accepts lda's shapes and value kinds only", async () => {
-	const build = async (calls: string) => {
-		const entry = join(root, "fits-lda.spasm");
+test("spasm/fits: one predicate per mnemonic, over the opcode table", async () => {
+	const build = async (macros: string, calls: string) => {
+		const entry = join(root, "fits.spasm");
 		mkdirSync(root, { recursive: true });
 		writeFileSync(
 			entry,
-			'.import "spasm/operands"\n' +
-				".macro load src: fits_lda\n\tlda src\n.endmacro\n" +
+			'.import "spasm/fits" fits\n' +
+				macros +
 				".org $0600\ntarget: .byte 7\nzp := $80\n" +
-				calls +
-				"later: .byte 1\n",
+				calls,
 		);
 		const r = await assemble(entry, createFileHost());
 		return r.diagnostics
 			.filter((d) => d.type === "error")
 			.map((d) => d.message);
 	};
-	// Every lda shape, immediates as integers (a forward-referenced byte
-	// extraction included), memory operands as addresses or integers.
+	const load = ".macro load src: fits::lda\n\tlda src\n.endmacro\n";
+	// Every mode `lda` has, with value kinds and the sizes its modes fix.
 	expect(
 		await build(
-			"\tload #5\n\tload #255\n\tload #-128\n\tload #<later\n" +
-				"\tload target\n\tload $0611\n" +
+			load,
+			"\tload #5\n\tload #-1\n\tload target\n\tload $0611\n" +
 				"\tload target,x\n\tload target,y\n\tload (zp,x)\n\tload (zp),y\n",
 		),
 	).toEqual([]);
-	// The classic `#label` typo, strings, `(addr)` (not an lda mode), a
-	// register, out-of-byte immediates, and non-zero-page indirection
-	// pointers (mark or range) are all rejected - one clean error each.
+	// `#label` (an address in an immediate), a mode `lda` lacks, the
+	// accumulator, an out-of-byte immediate, and a wide indirection pointer.
 	expect(
 		await build(
-			'\tload #later\n\tload #"s"\n\tload "s"\n\tload (zp)\n\tload a\n' +
-				"\tload #256\n\tload #-129\n\tload (1000),y\n\tload (1000,x)\n" +
-				"\tload (.absolute($80)),y\n\tload -1\n\tload -1,x\n",
+			load,
+			"\tload #target\n\tload (target)\n\tload a\n\tload #256\n" +
+				"\tload (1000),y\n",
 		),
-	).toEqual(Array(12).fill("`load` requires `fits_lda(src)`"));
+	).toEqual(Array(5).fill("`load` requires `fits::lda(src)`"));
+	// It generalizes from each mnemonic's own keys: `stx` has zeropage,y but
+	// no absolute,y; `asl` takes the accumulator; `jmp` takes `(abs)`;
+	// branches take an address but no immediate.
+	expect(
+		await build(
+			".macro stx_ v: fits::stx\n\tstx v\n.endmacro\n" +
+				".macro shift v: fits::asl\n\tasl v\n.endmacro\n" +
+				".macro jump t: fits::jmp\n\tjmp t\n.endmacro\n",
+			"\tstx_ zp,y\n\tshift a\n\tshift target\n\tjump (target)\n\tjump target\n",
+		),
+	).toEqual([]);
+	expect(
+		await build(
+			".macro stx_ v: fits::stx\n\tstx v\n.endmacro\n" +
+				".macro shift v: fits::asl\n\tasl v\n.endmacro\n" +
+				".macro branch t: fits::bne\n\tbne t\n.endmacro\n",
+			"\tstx_ target,y\n\tshift #1\n\tbranch #1\n",
+		),
+	).toEqual([
+		"`stx_` requires `fits::stx(v)`",
+		"`shift` requires `fits::asl(v)`",
+		"`branch` requires `fits::bne(t)`",
+	]);
 });

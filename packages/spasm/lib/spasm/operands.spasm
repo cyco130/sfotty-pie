@@ -1,10 +1,13 @@
-; Operand-fit predicates, for parameter contracts: `fits_lda(op)` answers
-; whether the operand could be handed to `lda` - the shape must be one lda
-; has, and the wrapped value must fit it: an immediate wants a byte-sized
-; integer (so `#<label` fits and the classic `#label` typo does not), the
-; `(zp,x)`/`(zp),y` indirections want a zero-page pointer (there is no wide
-; form to fall back to), and a plain memory shape wants an address, or an
-; integer used as one (zeropage-vs-absolute is the encoder's pick).
+; Operand-fit predicates: does an operand fit a given instruction? The
+; mnemonic is the opcode table's dictionary for it (`spasm/opcodes`), whose
+; keys are exactly the addressing modes that instruction has - so the shape
+; of the operand picks a key, and the wrapped value has to suit that mode.
+; `spasm/fits` wraps this per mnemonic: `arg: fits::lda`.
+;
+; What is checked: the shape, the value's kind, and the sizes a mode leaves
+; no choice about - an immediate is one byte, and the zero-page indirections
+; have no wide form to fall back on. Zeropage-vs-absolute width, and a
+; branch's reach, stay the encoder's business.
 
 .library
 
@@ -18,9 +21,30 @@ byte_sized(v) = .is_integer(v) && v >= -128 && v <= 255
 ; when it has one, else its range - `.is_zeropage`'s own rules).
 zp_pointer(v) = addressish(v) && .is_zeropage(v)
 
-; The shapes with an absolute form: any address fits.
-lda_plain_shape(op) = .is_simple_operand(op) || .is_x_indexed_operand(op) || .is_y_indexed_operand(op)
+; A mode that comes in two widths: with the wide form present any address
+; fits (the encoder picks), with only the narrow one it must be zero page.
+; Neither present means the instruction has no such mode at all.
+fits_width(mn, wide, narrow, v) = \
+	.has_key(mn, wide) ? addressish(v) \
+	: .has_key(mn, narrow) ? zp_pointer(v) \
+	: 0
 
-lda_indirect_shape(op) = .is_x_indexed_indirect_operand(op) || .is_indirect_y_indexed_operand(op)
-
-.export fits_lda(op) = .is_immediate_operand(op) ? byte_sized(.operand_value(op)) : lda_indirect_shape(op) ? zp_pointer(.operand_value(op)) : lda_plain_shape(op) && addressish(.operand_value(op))
+.export operand_fits(mn, op) = \
+	.is_a_operand(op) ? .has_key(mn, "accumulator") \
+	: .is_immediate_operand(op) \
+		? .has_key(mn, "immediate") && byte_sized(.operand_value(op)) \
+	: .is_simple_operand(op) \
+		? (.has_key(mn, "relative") \
+			? addressish(.operand_value(op)) \
+			: fits_width(mn, "absolute", "zeropage", .operand_value(op))) \
+	: .is_x_indexed_operand(op) \
+		? fits_width(mn, "absolute_x_indexed", "zeropage_x_indexed", .operand_value(op)) \
+	: .is_y_indexed_operand(op) \
+		? fits_width(mn, "absolute_y_indexed", "zeropage_y_indexed", .operand_value(op)) \
+	: .is_indirect_operand(op) \
+		? .has_key(mn, "indirect") && addressish(.operand_value(op)) \
+	: .is_x_indexed_indirect_operand(op) \
+		? .has_key(mn, "x_indexed_indirect") && zp_pointer(.operand_value(op)) \
+	: .is_indirect_y_indexed_operand(op) \
+		? .has_key(mn, "indirect_y_indexed") && zp_pointer(.operand_value(op)) \
+	: 0

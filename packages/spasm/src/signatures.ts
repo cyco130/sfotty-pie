@@ -456,7 +456,7 @@ const SPECS: SignatureSpec[] = [
 		name: "cpu",
 		kind: "form",
 		params: [],
-		doc: "Run-time CPU state in debug expressions: `.cpu::a/x/y/s/p/pc`, flags `n/z/c/v/d/i/b`, conditions `eq/ne/cs/cc/mi/pl/vs/vc`.",
+		doc: "Run-time CPU state, a value only `.dbgtrace`/`.dbgassert` can evaluate: `.cpu::a/x/y/s/p/pc` (`.a`/`.x`/`.y` for short), flags `n/z/c/v/d/i/b`, conditions `eq/ne/cs/cc/mi/pl/vs/vc`.",
 	},
 	{
 		name: "target",
@@ -802,14 +802,14 @@ const SPECS: SignatureSpec[] = [
 		name: "peek",
 		kind: "builtin",
 		params: [p("address", "expression")],
-		doc: "Debug expressions: the byte at an address at run time.",
+		doc: "The byte at an address at run time - a run-time value, for `.dbgtrace`/`.dbgassert`.",
 		returns: "integer",
 	},
 	{
 		name: "dpeek",
 		kind: "builtin",
 		params: [p("address", "expression")],
-		doc: "Debug expressions: the word at an address at run time.",
+		doc: "The word at an address at run time - a run-time value, for `.dbgtrace`/`.dbgassert`.",
 		returns: "integer",
 	},
 	{

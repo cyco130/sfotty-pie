@@ -1548,13 +1548,31 @@ class Parser {
 				return { type: "outer-expression", outerToken: token, levels, name };
 			}
 
-			// Bare `a`/`x`/`y` - the registers are already reserved words, so in
-			// expression position they can only mean the live register value.
+			// `.a`/`.x`/`.y` - a register's run-time value, `.cpu::a` in short.
+			case "dot_register": {
+				this.#consume();
+				return {
+					type: "cpu-expression",
+					cpuToken: token,
+					member: {
+						...token,
+						type: "identifier",
+						text: token.text.slice(1).toLowerCase(),
+						start: token.start + 1,
+					},
+				};
+			}
+
+			// Bare `a`/`x`/`y` are operand syntax (`asl a`, the `,x` suffix),
+			// not values: in expression position the word is a mistake of one
+			// kind or the other.
 			case "a":
 			case "x":
 			case "y": {
-				this.#consume();
-				return { type: "register-expression", token };
+				const error = new ParseError(token, ["an expression"]);
+				error.code = Codes.RegisterAsName;
+				error.message = `\`${token.type}\` is a register, not a value - \`.${token.type}\` is its run-time value in a debug expression; as a name write \`${token.type}_\``;
+				throw error;
 			}
 
 			// `.target::name` / `::cpu` / `::encoding` - the target bundle,
@@ -2419,8 +2437,6 @@ export function getExpressionLocation(
 			return [expression.cpuToken.start, expression.member.end];
 		case "outer-expression":
 			return [expression.outerToken.start, expression.name.end];
-		case "register-expression":
-			return [expression.token.start, expression.token.end];
 		case "dbgchannel-expression":
 			return [
 				expression.keywordToken.start,
@@ -2588,8 +2604,6 @@ export function getExpressionAnchorToken(
 			return expression.cpuToken;
 		case "outer-expression":
 			return expression.outerToken;
-		case "register-expression":
-			return expression.token;
 		case "dbgchannel-expression":
 			return expression.keywordToken;
 		case "conditional-expression":
@@ -3606,7 +3620,6 @@ export type Expression =
 	| NullLiteral
 	| CpuExpression
 	| OuterExpression
-	| RegisterExpression
 	| DbgChannelExpression
 	| ConditionalExpression
 	| ListLiteral
@@ -3675,8 +3688,9 @@ export interface ConditionalExpression {
  */
 export interface CpuExpression {
 	type: "cpu-expression";
-	cpuToken: Token<"cpu">;
-	colonColonToken: Token<"::">;
+	/** `.cpu` (then `::member`), or the short form's `.a`/`.x`/`.y` token. */
+	cpuToken: Token<"cpu" | "dot_register">;
+	colonColonToken?: Token<"::">;
 	member: Token<"identifier" | "a" | "x" | "y">;
 }
 
@@ -3692,15 +3706,6 @@ export interface OuterExpression {
 	outerToken: Token<"outer">;
 	levels: number;
 	name: Token<"identifier">;
-}
-
-/**
- * A bare `a`/`x`/`y` in expression position - the live register value.
- * A runtime term like {@link CpuExpression}.
- */
-export interface RegisterExpression {
-	type: "register-expression";
-	token: Token<"a" | "x" | "y">;
 }
 
 /** Function application: `DOUBLE(2)`, `lib::DOUBLE(2)`. */

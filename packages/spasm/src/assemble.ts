@@ -4627,10 +4627,15 @@ function emitData(
 						] as const)
 					: value.type === "null"
 						? ([Codes.NullAsData, "`.null` is not data"] as const)
-						: ([
-								Codes.FunctionAsData,
-								"A function is not data - apply it with `(...)`",
-							] as const);
+						: value.type === "runtime"
+							? ([
+									Codes.RuntimeOnlyTerm,
+									"A run-time expression is not data - only `.dbgtrace`/`.dbgassert` evaluate it",
+								] as const)
+							: ([
+									Codes.FunctionAsData,
+									"A function is not data - apply it with `(...)`",
+								] as const);
 		env.report(code, message, span);
 		for (let i = 0; i < size; i++) output.push(0);
 		return;

@@ -55,7 +55,7 @@ export const Codes = {
 	LocalLabelExported: "SP2030",
 	NoSuchAnonymousLabel: "SP2031",
 	RuntimeOnlyTerm: "SP2032",
-	RuntimeInStaticConstruct: "SP2033",
+	RuntimeInStaticConstruct: "SP2033", // burned: run-time values travel anywhere now
 	DumpPosition: "SP2034",
 	UnknownCpuKey: "SP2035",
 	DebugItemType: "SP2036",

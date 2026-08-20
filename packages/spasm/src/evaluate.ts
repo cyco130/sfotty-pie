@@ -1,4 +1,5 @@
 import { Codes } from "./codes.ts";
+import type { DebugExpr, DebugOp } from "./debug-info.ts";
 import { bindArguments, type Actual } from "./signature.ts";
 import { SIGNATURES } from "./signatures.ts";
 import type { Token } from "./lexer.ts";
@@ -31,6 +32,7 @@ import {
 	type ListValue,
 	type OperandShape,
 	type OperandValue,
+	type RuntimeValue,
 	type Value,
 } from "./value.ts";
 
@@ -417,17 +419,22 @@ export function evaluate(expr: Expression, env: EvalEnv): Value | undefined {
 				expr.outerToken.origin,
 			);
 			return undefined;
-		case "cpu-expression":
-		case "register-expression":
+		case "cpu-expression": {
+			// A register, flag, or condition: a run-time value - the leaf of a
+			// tree only the debug directives consume.
+			const name = expr.member.text.toLowerCase();
+			if (CPU_KEYS.has(name)) return runtime([name]);
+			const condition = CPU_CONDITIONS[name];
+			if (condition) return runtime(condition);
 			env.report(
-				Codes.RuntimeOnlyTerm,
-				"Runtime CPU state is only available inside `.dbgtrace`/`.dbgassert`",
+				Codes.UnknownCpuKey,
+				`Unknown CPU key "${expr.member.text}" - a register (a/x/y/s/p/pc), ` +
+					`a flag (n/z/c/v/d/i/b), or a condition (eq/ne/cs/cc/mi/pl/vs/vc)`,
 				getExpressionLocation(expr),
-				expr.type === "cpu-expression"
-					? expr.cpuToken.origin
-					: expr.token.origin,
+				expr.cpuToken.origin,
 			);
 			return undefined;
+		}
 		case "builtin-call":
 			return evaluateBuiltin(expr, env);
 		case "pop-expression": {
@@ -463,11 +470,22 @@ export function evaluate(expr: Expression, env: EvalEnv): Value | undefined {
 			// undefined symbols don't defer and its errors don't fire, which
 			// is what lets a recursive expression macro bottom out. Selection
 			// re-decides per pass, like `.if` arms.
-			const condition = asNumber(
-				evaluate(expr.condition, env),
-				expr.condition,
-				env,
-			);
+			const conditionValue = evaluate(expr.condition, env);
+			if (conditionValue === undefined) return undefined;
+			// A run-time condition: both arms are in the tree (either may
+			// run); the emulator takes only the chosen one, lazily.
+			if (isRuntimeValue(conditionValue)) {
+				const thenValue = evaluate(expr.thenExpression, env);
+				const elseValue = evaluate(expr.elseExpression, env);
+				if (thenValue === undefined || elseValue === undefined) {
+					return undefined;
+				}
+				const thenTree = runtimeOperand(thenValue, expr.thenExpression, env);
+				const elseTree = runtimeOperand(elseValue, expr.elseExpression, env);
+				if (thenTree === undefined || elseTree === undefined) return undefined;
+				return runtime(["?", conditionValue.tree, thenTree, elseTree]);
+			}
+			const condition = asNumber(conditionValue, expr.condition, env);
 			if (condition === undefined) return undefined;
 			return evaluate(
 				condition !== 0n ? expr.thenExpression : expr.elseExpression,
@@ -1269,17 +1287,30 @@ function evaluateBuiltin(
 	const name = expr.nameToken.type;
 	const span = getExpressionLocation(expr);
 	const origin = expr.nameToken.origin;
-	// The memory-access builtins are runtime terms like the register
-	// expressions above - same staging error outside `.dbg*` directives.
-	if (
-		name === "peek" ||
-		name === "dpeek" ||
-		name === "dump" ||
-		name === "dump_text"
-	) {
+	// The memory reads are run-time values (trees) like the registers. The
+	// dumps are whole trace items, never values.
+	if (name === "peek" || name === "dpeek") {
+		if (expr.args.length !== 1) {
+			env.report(
+				Codes.BuiltinArity,
+				`\`.${name}\` takes 1 argument, got ${expr.args.length}`,
+				span,
+				origin,
+			);
+			return undefined;
+		}
+		const address = runtimeOperand(
+			evaluate(expr.args[0]!, env),
+			expr.args[0]!,
+			env,
+		);
+		if (address === undefined) return undefined;
+		return runtime([name, address]);
+	}
+	if (name === "dump" || name === "dump_text") {
 		env.report(
-			Codes.RuntimeOnlyTerm,
-			`\`.${name}\` is only available inside \`.dbgtrace\`/\`.dbgassert\``,
+			Codes.DumpPosition,
+			`\`.${name}\` is a whole \`.dbgtrace\` item, not a value - it can't appear inside an expression`,
 			span,
 			origin,
 		);
@@ -3226,8 +3257,10 @@ function kindOfValue(
 	| "list"
 	| "operand"
 	| "address"
+	| "runtime"
 	| "null" {
 	if (typeof value === "bigint") return "integer";
+	if (typeof value === "object" && value.type === "runtime") return "runtime";
 	if (typeof value === "string") return "string";
 	if (value.type === "function") return "function";
 	if (value.type === "dict") return "dictionary";
@@ -3244,6 +3277,7 @@ export function aKind(value: Value): string {
 	// naming it one of them misleads (`{} + "x"` is not a merge attempt).
 	if (isEmpty(value)) return "an empty `{}`";
 	if (kind === "operand") return "an operand";
+	if (kind === "runtime") return "a run-time expression";
 	if (kind === "address") return "an address";
 	if (kind === "integer") return "an integer";
 	if (kind === "null") return "null";
@@ -3265,6 +3299,15 @@ function asNumber(
 		return undefined;
 	}
 	if (typeof value === "object") {
+		if (value.type === "runtime") {
+			env.report(
+				Codes.RuntimeOnlyTerm,
+				"The expression has run-time terms (a register, `.peek`) - only `.dbgtrace`/`.dbgassert` can evaluate it",
+				getExpressionLocation(expr),
+				getExpressionOrigin(expr),
+			);
+			return undefined;
+		}
 		env.report(
 			Codes.ExpectedNumber,
 			`Expected an integer, got ${aKind(value)}`,
@@ -3276,9 +3319,113 @@ function asNumber(
 	return value; // bigint | undefined
 }
 
+// ---- Run-time values -----------------------------------------------------
+
+// Registers and flags share one flat key set; each serializes as its own
+// zero-arg operator. `b` is the CPU's internal B latch (the value a pushed
+// status byte would carry), not a real register bit.
+const CPU_KEYS: ReadonlySet<string> = new Set(
+	["a", "x", "y", "s", "p", "pc"].concat(["n", "z", "c", "v", "d", "i", "b"]),
+);
+
+// Branch-mnemonic condition codes, as flag aliases (`.cpu::eq` is what BEQ
+// would take) - pure sugar over the flag operators, so the run-time
+// evaluator never sees them.
+const CPU_CONDITIONS: Record<string, DebugOp> = {
+	eq: ["z"],
+	ne: ["not", ["z"]],
+	cs: ["c"],
+	cc: ["not", ["c"]],
+	mi: ["n"],
+	pl: ["not", ["n"]],
+	vs: ["v"],
+	vc: ["not", ["v"]],
+};
+
+function runtime(tree: DebugOp): RuntimeValue {
+	return { type: "runtime", tree };
+}
+
+export function isRuntimeValue(
+	value: Value | undefined,
+): value is RuntimeValue {
+	return (
+		typeof value === "object" && value !== null && value.type === "runtime"
+	);
+}
+
+/** A constant in the sidecar's form: exact as a JSON number, or a
+ * decimal-string node past JSON's exact-integer range. */
+export function runtimeConstant(value: bigint): DebugExpr {
+	if (
+		value >= BigInt(Number.MIN_SAFE_INTEGER) &&
+		value <= BigInt(Number.MAX_SAFE_INTEGER)
+	) {
+		return Number(value);
+	}
+	return ["num", value.toString()];
+}
+
+/**
+ * A value as an operand of a run-time tree: an integer is a constant, an
+ * address lowers to its base (`.peek(label)` reads the place), a run-time
+ * value contributes its tree. Anything else is the usual type error.
+ */
+export function runtimeOperand(
+	value: Value | undefined,
+	expr: Expression,
+	env: EvalEnv,
+): DebugExpr | undefined {
+	if (value === undefined) return undefined;
+	if (isRuntimeValue(value)) return value.tree;
+	if (isAddressValue(value)) return runtimeConstant(value.base);
+	const number = asNumber(value, expr, env);
+	return number === undefined ? undefined : runtimeConstant(number);
+}
+
+/** An infix operation with a run-time side: the tree, with the operator
+ * under the name the emulator's evaluator knows (spasm's own). */
+function runtimeInfix(
+	op: InfixExpression["operator"]["type"],
+	lv: Value,
+	rv: Value,
+	expr: InfixExpression,
+	env: EvalEnv,
+): Value | undefined {
+	if (op === "+&" || op === "-&") {
+		env.report(
+			Codes.WrapRequiresAddress,
+			`\`${op}\` wraps an address within its width - a run-time term has none`,
+			infixErrorLocation(expr),
+			infixErrorOrigin(expr),
+		);
+		return undefined;
+	}
+	const l = runtimeOperand(lv, expr.left, env);
+	const r = runtimeOperand(rv, expr.right, env);
+	if (l === undefined || r === undefined) return undefined;
+	return runtime([op, l, r]);
+}
+
 function prefix(expr: PrefixExpression, env: EvalEnv): Value | undefined {
 	const value = evaluate(expr.expression, env);
 	if (value === undefined) return undefined;
+	if (isRuntimeValue(value)) {
+		switch (expr.operator.type) {
+			case "+":
+				return value;
+			case "-":
+				return runtime(["neg", value.tree]);
+			case "<":
+				return runtime(["lo", value.tree]);
+			case ">":
+				return runtime(["hi", value.tree]);
+			case "!":
+				return runtime(["not", value.tree]);
+			case "~":
+				return runtime(["cpl", value.tree]);
+		}
+	}
 	if (isAddressValue(value)) {
 		// `<`/`>` are the blessed extractors, and they *lower*: a byte of an
 		// address is a measure, not a place. Everything else must lower
@@ -3336,11 +3483,21 @@ function infix(expr: InfixExpression, env: EvalEnv): Value | undefined {
 	// Logical operators short-circuit, so they can resolve even when the right
 	// side can't (e.g. `0 && forward_ref`).
 	if (op === "&&" || op === "||") {
-		const l = asNumber(evaluate(expr.left, env), expr.left, env);
+		const lv = evaluate(expr.left, env);
+		if (lv === undefined) return undefined;
+		if (isRuntimeValue(lv)) {
+			const rv = evaluate(expr.right, env);
+			if (rv === undefined) return undefined;
+			return runtimeInfix(op, lv, rv, expr, env);
+		}
+		const l = asNumber(lv, expr.left, env);
 		if (l === undefined) return undefined;
 		if (op === "&&" && l === 0n) return 0n;
 		if (op === "||" && l !== 0n) return 1n;
-		const r = asNumber(evaluate(expr.right, env), expr.right, env);
+		const rv = evaluate(expr.right, env);
+		if (rv === undefined) return undefined;
+		if (isRuntimeValue(rv)) return runtimeInfix(op, lv, rv, expr, env);
+		const r = asNumber(rv, expr.right, env);
 		if (r === undefined) return undefined;
 		return r === 0n ? 0n : 1n;
 	}
@@ -3354,6 +3511,10 @@ function infix(expr: InfixExpression, env: EvalEnv): Value | undefined {
 		const lv = evaluate(expr.left, env);
 		const rv = evaluate(expr.right, env);
 		if (lv === undefined || rv === undefined) return undefined;
+		// A run-time side makes a run-time comparison (`.a = 3` in an assert).
+		if (isRuntimeValue(lv) || isRuntimeValue(rv)) {
+			return runtimeInfix(op, lv, rv, expr, env);
+		}
 		// Two addresses are the same place if their (space, base) agree - the
 		// same window offset in different banks is a different place, an
 		// unknown (`.null`) space is compatible with any; size/addrsize are
@@ -3391,6 +3552,9 @@ function infix(expr: InfixExpression, env: EvalEnv): Value | undefined {
 		const lv = evaluate(expr.left, env);
 		const rv = evaluate(expr.right, env);
 		if (lv === undefined || rv === undefined) return undefined;
+		if (isRuntimeValue(lv) || isRuntimeValue(rv)) {
+			return runtimeInfix(op, lv, rv, expr, env);
+		}
 		if (typeof lv === "string" || typeof rv === "string") {
 			if (typeof lv !== "string" || typeof rv !== "string") {
 				env.report(
@@ -3506,6 +3670,10 @@ function infix(expr: InfixExpression, env: EvalEnv): Value | undefined {
 	const lv = evaluate(expr.left, env);
 	const rv = evaluate(expr.right, env);
 	if (lv === undefined || rv === undefined) return undefined;
+
+	if (isRuntimeValue(lv) || isRuntimeValue(rv)) {
+		return runtimeInfix(op, lv, rv, expr, env);
+	}
 
 	if (isAddressValue(lv) || isAddressValue(rv)) {
 		if (op === "-") {

@@ -1,3 +1,4 @@
+import type { DebugOp } from "./debug-info.ts";
 import type { Expression } from "./parser.ts";
 
 /**
@@ -162,6 +163,21 @@ export interface OperandValue {
  * limit), strings, functions (expression macros), dictionaries, and lists.
  * The typed-value system grows this union additively.
  */
+/**
+ * A run-time expression: a value that *is* its expression tree over the
+ * run-time leaves - the CPU registers and flags (`.a`, `.x`, `.cpu::z`),
+ * memory reads (`.peek`, `.dpeek`). Arithmetic, comparison, and the
+ * conditional on one build a bigger tree instead of a number; it can be
+ * stored, passed, and compared structurally, and only `.dbgtrace`/
+ * `.dbgassert` consume it (serialized into the debug sidecar, evaluated by
+ * the emulator). Every assembly-time consumer rejects it through
+ * `asNumber`. The tree is the sidecar's own form (see `DebugExpr`).
+ */
+export interface RuntimeValue {
+	type: "runtime";
+	tree: DebugOp;
+}
+
 export type Value =
 	| bigint
 	| string
@@ -170,6 +186,7 @@ export type Value =
 	| ListValue
 	| OperandValue
 	| AddressValue
+	| RuntimeValue
 	| NullValue;
 
 /**
@@ -192,6 +209,9 @@ export function isEqual(a: Value | undefined, b: Value | undefined): boolean {
 		return a.shape === b.shape && isEqual(a.value, b.value);
 	}
 	if (a.type === "null" && b.type === "null") return true;
+	if (a.type === "runtime" && b.type === "runtime") {
+		return JSON.stringify(a.tree) === JSON.stringify(b.tree);
+	}
 	// Full structural equality - the fixpoint's question is "would the next
 	// pass see the same thing?", attributes included. The `=` *operator*
 	// compares (space, base) only (same place); that lives in the evaluator.

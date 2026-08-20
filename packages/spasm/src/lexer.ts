@@ -200,6 +200,9 @@ const REGEXES = [
 			] as const,
 	),
 
+	// `.a`/`.x`/`.y`: the registers as run-time values (sugar for
+	// `.cpu::a` ...). Bare `a`/`x`/`y` stay operand syntax only.
+	[/\.[aAxXyY](?![a-zA-Z_0-9])/, "dot_register"],
 	[/\.[a-zA-Z_][a-zA-Z_0-9]*/, "invalid:keyword"],
 
 	...REGISTER_NAMES.map(

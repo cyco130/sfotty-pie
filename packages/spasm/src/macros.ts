@@ -2358,11 +2358,6 @@ function substituteExpr(
 				...expr,
 				cpuToken: { ...expr.cpuToken, origin: expr.cpuToken.origin ?? origin },
 			};
-		case "register-expression":
-			return {
-				...expr,
-				token: { ...expr.token, origin: expr.token.origin ?? origin },
-			};
 		case "null-literal":
 			return {
 				...expr,

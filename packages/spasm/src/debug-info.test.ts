@@ -62,7 +62,7 @@ describe(".dbgtrace", () => {
 		const { messages, debug } = asm(
 			"vx = $80\n" +
 				".org $0600\n" +
-				".dbgtrace a, X, .cpu::pc, .cpu::z, .cpu::b, .peek(vx), .dpeek(vx + 1), a + 1\n" +
+				".dbgtrace .a, .X, .cpu::pc, .cpu::z, .cpu::b, .peek(vx), .dpeek(vx + 1), .a + 1\n" +
 				"rts\n",
 		);
 		expect(messages).toEqual([]);
@@ -117,7 +117,7 @@ describe(".dbgtrace", () => {
 		expect(
 			asm(".org $0600\n.dbgtrace .dump_text($400, 1) + 1\nrts\n").messages,
 		).toEqual([
-			"`.dump_text` is a whole trace item, not a value - it can't appear inside an expression",
+			"`.dump_text` is a whole `.dbgtrace` item, not a value - it can't appear inside an expression",
 		]);
 	});
 
@@ -148,7 +148,7 @@ describe(".dbgtrace", () => {
 	test(".dump inside an expression is rejected", () => {
 		const { messages } = asm(".org $0600\n.dbgtrace .dump($400, 1) + 1\nrts\n");
 		expect(messages).toEqual([
-			"`.dump` is a whole trace item, not a value - it can't appear inside an expression",
+			"`.dump` is a whole `.dbgtrace` item, not a value - it can't appear inside an expression",
 		]);
 	});
 
@@ -176,7 +176,7 @@ describe(".dbgtrace", () => {
 	test("an expression-macro application inlines: runtime arguments and runtime bodies", () => {
 		// A runtime argument threads through the body...
 		const arg = asm(
-			"DOUBLE(v) = v * 2\n.org $0600\n.dbgtrace DOUBLE(a)\nrts\n",
+			"DOUBLE(v) = v * 2\n.org $0600\n.dbgtrace DOUBLE(.a)\nrts\n",
 		);
 		expect(arg.messages).toEqual([]);
 		expect(arg.debug.records[0]!.items).toEqual([["*", ["a"], 2]]);
@@ -200,10 +200,14 @@ describe(".dbgtrace", () => {
 		expect(nested.debug.records[0]!.items).toEqual([["+", 8, ["y"]]]);
 	});
 
-	test("runtime terms still can't hide inside other constructs", () => {
-		const { messages } = asm(".org $0600\n.dbgtrace .length({ a, 2 })\nrts\n");
+	test("a run-time value is a value: aggregates hold it, items reject the aggregate", () => {
+		// `.length` of a list holding a run-time value is static.
+		const ok = asm(".org $0600\n.dbgtrace .length({ .a, 2 })\nrts\n");
+		expect(ok.messages).toEqual([]);
+		expect(ok.debug.records[0]!.items).toEqual([2]);
+		const { messages } = asm(".org $0600\n.dbgtrace { .a, 2 }\nrts\n");
 		expect(messages).toEqual([
-			"Runtime terms can only appear under operators, `.peek`/`.dpeek`, grouping, and expression-macro applications - not inside other constructs",
+			"A debug item must be an integer or a string, not a list",
 		]);
 	});
 
@@ -244,17 +248,30 @@ describe(".dbgassert", () => {
 });
 
 describe("staging", () => {
-	test("runtime terms outside .dbg* directives are errors", () => {
+	test("run-time values are rejected by every assembly-time consumer", () => {
 		expect(asm(".byte .peek($80)\n").messages).toEqual([
-			"`.peek` is only available inside `.dbgtrace`/`.dbgassert`",
+			"A run-time expression is not data - only `.dbgtrace`/`.dbgassert` evaluate it",
 		]);
+		expect(asm("lda #.a\n").messages).toEqual([
+			"An immediate takes an integer or an address, not a run-time expression",
+		]);
+		expect(asm(".if .a\nnop\n.endif\n").messages).toEqual([
+			"`.if` requires a numeric condition",
+		]);
+		expect(asm(".byte .slice({ 1, 2, 3 }, .a)\n").messages).toEqual([
+			"The expression has run-time terms (a register, `.peek`) - only `.dbgtrace`/`.dbgassert` can evaluate it",
+		]);
+		// A definition may hold one; it is the use that decides.
+		const held = asm(
+			"FOO = .cpu::pc + 1\n.org $600\n.dbgtrace FOO\n.byte FOO\n",
+		);
+		expect(held.messages).toEqual([
+			"A run-time expression is not data - only `.dbgtrace`/`.dbgassert` evaluate it",
+		]);
+		expect(held.debug.records[0]!.items).toEqual([["+", ["pc"], 1]]);
+		// Bare registers are operand syntax, not values.
 		expect(asm("lda #a\n").messages).toEqual([
-			"Runtime CPU state is only available inside `.dbgtrace`/`.dbgassert`",
-		]);
-		// The definition errors; reading the errored FOO in `.byte` is an
-		// echo, not a second report.
-		expect(asm("FOO = .cpu::pc\n.byte FOO\n").messages).toEqual([
-			"Runtime CPU state is only available inside `.dbgtrace`/`.dbgassert`",
+			"`a` is a register, not a value - `.a` is its run-time value in a debug expression; as a name write `a_`",
 		]);
 	});
 });
@@ -390,7 +407,7 @@ describe(".dbgchannel", () => {
 describe("conditional expressions in debug records", () => {
 	test("a runtime conditional folds to a lazy ternary node", () => {
 		const { messages, debug } = asm(
-			"vx = $80\n.org $0600\n.dbgtrace .cpu::eq ? .peek(vx) : x\nrts\n",
+			"vx = $80\n.org $0600\n.dbgtrace .cpu::eq ? .peek(vx) : .x\nrts\n",
 		);
 		expect(messages).toEqual([]);
 		expect(debug.records[0]!.items).toEqual([
@@ -410,7 +427,7 @@ describe("conditional expressions in debug records", () => {
 describe("<= and >= in debug records", () => {
 	test("serialize like the other comparisons", () => {
 		const { messages, debug } = asm(
-			".org $0600\n.dbgassert x <= 5\n.dbgassert a >= $10\nrts\n",
+			".org $0600\n.dbgassert .x <= 5\n.dbgassert .a >= $10\nrts\n",
 		);
 		expect(messages).toEqual([]);
 		expect(debug.records[0]!.expr).toEqual(["<=", ["x"], 5]);

@@ -41,8 +41,6 @@ function expr(e: Expression): string {
 			return `.cpu::${e.member.text}`;
 		case "outer-expression":
 			return `${".outer::".repeat(e.levels)}${e.name.text}`;
-		case "register-expression":
-			return `reg(${e.token.text})`;
 		case "dbgchannel-expression":
 			return ".dbgchannel()";
 		case "conditional-expression":
@@ -576,7 +574,9 @@ describe("error recovery inside blocks", () => {
 				".macro m\n\t.if 1\n\t\t.set v = v + x, x\n\t.endif\n.endmacro\nK = 1\n",
 			),
 		);
-		expect(errors.map((e) => e.message)).toEqual(["Newline or eof expected"]);
+		expect(errors.map((e) => e.message)).toEqual([
+			"`x` is a register, not a value - `.x` is its run-time value in a debug expression; as a name write `x_`",
+		]);
 		// The macro parsed as one statement, followed by the assignment.
 		expect(module.statements.map((s) => s.content?.type)).toEqual([
 			"macro",

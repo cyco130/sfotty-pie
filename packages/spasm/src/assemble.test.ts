@@ -7433,6 +7433,18 @@ describe("never-expanded macro bodies: static checks", () => {
 });
 
 describe("lint: unused parameters; segment names as expressions", () => {
+	test("a per-expansion local's uses count in every expansion", () => {
+		// One body span defines a different symbol per expansion; recording
+		// references by span alone dropped every expansion after the first,
+		// so the second `fn_`'s parameter looked unused.
+		const { bytes, warnings } = asm(
+			".macro mk .out fn_\nfn_(addr) = addr + 1\n.endmacro\n" +
+				".macro use\nmk f_\n.byte f_(1)\n.endmacro\nuse\nuse\n",
+		);
+		expect(warnings).toEqual([]);
+		expect(bytes).toEqual([2, 2]);
+	});
+
 	test("an unused macro parameter warns; a leading underscore or .out exempts", () => {
 		expect(
 			asm(".macro m a_, b_\n\t.byte a_\n.endmacro\nm 1, 2\n").warnings,

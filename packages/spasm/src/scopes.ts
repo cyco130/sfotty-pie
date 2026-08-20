@@ -183,15 +183,18 @@ export class Scopes {
 	/**
 	 * Record that `name` was referenced at `span` in `moduleId`'s source (the
 	 * caller passes the hygiene-adjusted module, so span and file agree). A
-	 * name that resolves to nothing records nothing; a span records once (an
-	 * expression can re-evaluate within a pass - collect and render both walk
-	 * `.res` counts, for instance).
+	 * name that resolves to nothing records nothing; a span records each
+	 * symbol once (an expression can re-evaluate within a pass - collect and
+	 * render both walk `.res` counts, for instance). The *symbol* is part of
+	 * that identity, not just the span: one macro-body span references a
+	 * different per-expansion local in every expansion, and dropping the
+	 * later ones made them look unreferenced.
 	 */
 	recordReference(moduleId: string, name: string, span: Span): void {
 		const key = this.#scopeKey(moduleId, name);
 		if (key === undefined) return;
 		this.referenceSink?.(key);
-		const spanKey = moduleId + SEP + span[0] + SEP + span[1];
+		const spanKey = moduleId + SEP + span[0] + SEP + span[1] + SEP + key;
 		if (this.#referenceSpans.has(spanKey)) return;
 		this.#referenceSpans.add(spanKey);
 		const list = this.#references.get(moduleId);

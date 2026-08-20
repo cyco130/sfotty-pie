@@ -99,6 +99,8 @@ export interface LoadedModule {
 	path: string;
 	sourceFile: SourceFile;
 	statements: Statement[];
+	/** The parser's logical line breaks (see `ParsedModule.lineBreaks`). */
+	lineBreaks: readonly number[];
 	/** This module's resolved imports, in source order. */
 	imports: ImportRecord[];
 	/** The instance's segment map (undefined for the plain instance): the
@@ -587,7 +589,7 @@ export async function loadModules(
 				source,
 				host.shortName?.(path) ?? path,
 			);
-			const { module, errors } = parse(sourceFile);
+			const { module, errors, lineBreaks } = parse(sourceFile);
 			for (const error of errors) error.file = id;
 			diagnostics.push(...errors);
 
@@ -668,6 +670,7 @@ export async function loadModules(
 				path,
 				sourceFile,
 				statements: module.statements,
+				lineBreaks,
 				imports,
 				...(map && { segmentMap: map }),
 				...(importedAt !== undefined &&

@@ -1055,13 +1055,13 @@ connection.onHover((params): Hover | null => {
 		const excerpt =
 			text === undefined
 				? { doc: [], code: [] }
-				: definitionExcerpt(text, definition.start);
+				: definitionExcerpt(text, definition.start, definition.statementEnd);
 		const lines = excerpt.code;
 		// A settable symbol's initializer is just the first value; showing it
 		// beside "last = ..." misleads, so the excerpt keeps `.var name` only.
 		if (definition.kind === "variable" && lines.length) {
-			const last = lines.length - 1;
-			lines[last] = lines[last]!.replace(/^(\s*\.var\s+\S+)\s*=.*$/i, "$1");
+			const head = lines[0]!.replace(/^(\s*\.var\s+\S+)\s*=.*$/i, "$1");
+			lines.splice(0, lines.length, head);
 		}
 		// The doc comment renders as markdown (fenced examples highlight as
 		// spasm); the definition itself stays code.
@@ -1335,18 +1335,26 @@ function keywordHover(doc: TextDocument, offset: number): Hover | null {
 	};
 }
 
+/** Lines of a definition's logical line shown before eliding the rest. */
+const EXCERPT_LINE_CAP = 24;
+
 /**
- * The definition at `offset` for the hover: `code` is its line (plus, for a
- * label alone on its line, the line it labels); `doc` is the run of
- * whole-line comments above it with the comment markers stripped (capped at
- * 120 lines, for pathological comment walls). A single empty line may sit between the
- * comment block and the definition - so doc comments don't have to touch the
- * `.macro` they describe - unless the definition line carries its own
- * trailing comment; a blank *within* the run still ends it.
+ * The definition at `offset` for the hover: `code` is its logical line -
+ * physical lines through `statementEnd`, the assembler's record of where
+ * the statement's (possibly continued) line ends, capped at
+ * `EXCERPT_LINE_CAP` lines with the last one kept so a parenthesized macro
+ * header still closes - plus, for a label alone on its line, the line it
+ * labels; `doc` is the run of whole-line comments above it with the comment
+ * markers stripped (capped at 120 lines, for pathological comment walls). A
+ * single empty line may sit between the comment block and the definition -
+ * so doc comments don't have to touch the `.macro` they describe - unless
+ * the definition line carries its own trailing comment; a blank *within* the
+ * run still ends it.
  */
 function definitionExcerpt(
 	text: string,
 	offset: number,
+	statementEnd: number,
 ): { doc: string[]; code: string[] } {
 	const lineStart = (from: number): number =>
 		text.lastIndexOf("\n", from - 1) + 1;
@@ -1356,6 +1364,20 @@ function definitionExcerpt(
 	const definitionLine = text
 		.slice(start, endIndex === -1 ? text.length : endIndex)
 		.trimEnd();
+	const statementLines = text
+		.slice(
+			start,
+			Math.max(statementEnd, endIndex === -1 ? text.length : endIndex),
+		)
+		.split(/\r?\n/)
+		.map((line) => line.trimEnd());
+	if (statementLines.length > EXCERPT_LINE_CAP) {
+		statementLines.splice(
+			EXCERPT_LINE_CAP - 1,
+			statementLines.length - EXCERPT_LINE_CAP,
+			"\t; ...",
+		);
+	}
 
 	// Preceding comment lines belong to the definition; one blank line may
 	// separate them - unless the definition carries its own trailing comment,
@@ -1378,12 +1400,12 @@ function definitionExcerpt(
 		start = previousStart;
 	}
 
-	const lines = [definitionLine];
+	const lines = statementLines;
 
 	// A label alone on its line says nothing - show what it labels: the next
 	// non-empty line (the routine's first instruction, a `.res`, ...).
 	const labelOnly = /^\s*(?:@?[A-Za-z_]\w*\s*:\s*)+(?:;.*)?$/;
-	if (labelOnly.test(definitionLine) && endIndex !== -1) {
+	if (lines.length === 1 && labelOnly.test(definitionLine) && endIndex !== -1) {
 		let from = endIndex + 1;
 		while (from < text.length) {
 			const nextEnd = text.indexOf("\n", from);

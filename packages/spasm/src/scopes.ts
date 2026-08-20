@@ -278,6 +278,7 @@ export class Scopes {
 			file: key.slice(0, key.indexOf(SEP)),
 			start: definedAt[0],
 			end: definedAt[1],
+			statementEnd: definedAt[1], // settled by the assembler's finalizer
 			kind: this.#table.kindOf(key)!,
 			value: this.#table.resolve(key),
 		};

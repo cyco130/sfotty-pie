@@ -237,6 +237,7 @@ export function expandModules(
 							file: module.id,
 							start: macro.nameToken.start,
 							end: macro.nameToken.end,
+							statementEnd: macro.nameToken.end, // settled by the finalizer
 							kind: "macro",
 							value: undefined,
 						});
@@ -245,6 +246,7 @@ export function expandModules(
 								file: module.id,
 								start: param.nameToken.start,
 								end: param.nameToken.end,
+								statementEnd: param.nameToken.end, // settled by the finalizer
 								kind: "parameter",
 								value: undefined,
 							});

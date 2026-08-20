@@ -30,6 +30,7 @@ class Parser {
 			sourceFile: this.#sourceFile,
 			module,
 			errors: this.#errors,
+			lineBreaks: this.#lineBreaks,
 		};
 	}
 
@@ -2140,6 +2141,15 @@ class Parser {
 
 	#consume(): Token {
 		const consumed = this.#token;
+		// A newline the parser consumes is a logical line break - the ones
+		// continuation absorbs never get here. (Speculation can consume one
+		// twice; keep the list strictly ascending.)
+		if (
+			consumed?.type === "newline" &&
+			consumed.start > (this.#lineBreaks[this.#lineBreaks.length - 1] ?? -1)
+		) {
+			this.#lineBreaks.push(consumed.start);
+		}
 		this.#token = this.#lookahead;
 		this.#lookahead = this.#screen();
 
@@ -2151,6 +2161,7 @@ class Parser {
 	#token!: Token;
 	#lookahead: Token;
 	#errors: ParseError[] = [];
+	#lineBreaks: number[] = [];
 	// Line-continuation state (see `#screen`): the bracket depth, whether the
 	// last significant token was a binary operator, and whether it can end an
 	// operand (which decides the infix-or-prefix operators).
@@ -2210,6 +2221,10 @@ export interface ParsedModule {
 	sourceFile: SourceFile;
 	module: Module;
 	errors: ParseError[];
+	/** Offsets of the newlines that end a statement (a logical line), in
+	 * ascending order - the newlines line continuation absorbed are not
+	 * among them. Tooling maps an offset to its logical line's end with it. */
+	lineBreaks: number[];
 }
 
 /**

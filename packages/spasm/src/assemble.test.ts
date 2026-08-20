@@ -7653,3 +7653,32 @@ describe("automatic line continuation", () => {
 		]);
 	});
 });
+
+describe("definition statement ends", () => {
+	const SEP = "\0";
+	test("a definition's logical line ends at its statement's newline", () => {
+		const src =
+			"SIZE = 1 +\n\t2 ; two lines\nstart:\n\tlda #SIZE\n.macro m (\n\t\ta_,\n\t)\n\tnop\n.endmacro\nLAST = 3";
+		const result = assemble(src, "t");
+		expect(errors(result)).toEqual([]);
+		const end = (key: string) => result.definitions.get(key)!.statementEnd;
+		// Continued line: past the continuation, at the real newline.
+		expect(end("t" + SEP + "SIZE")).toBe(src.indexOf("; two lines") + 11);
+		expect(src.slice(0, end("t" + SEP + "SIZE"))).toBe(
+			"SIZE = 1 +\n\t2 ; two lines",
+		);
+		// A label alone on its line ends there.
+		expect(src.slice(src.indexOf("start"), end("t" + SEP + "start"))).toBe(
+			"start:",
+		);
+		// A macro header ends at the closing paren's newline, not `.endmacro`.
+		const m = [...result.definitions].find(
+			([key, d]) => d.kind === "macro" && key.endsWith("m"),
+		)!;
+		expect(src.slice(m[1].start, m[1].statementEnd)).toBe("m (\n\t\ta_,\n\t)");
+		// No trailing newline: the text's end.
+		expect(end("t" + SEP + "LAST")).toBe(src.length);
+		// Modules don't have one.
+		expect(result.definitions.get("t")!.statementEnd).toBe(0);
+	});
+});

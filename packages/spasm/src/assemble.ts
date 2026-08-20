@@ -393,7 +393,7 @@ export function assemble(
 	const name = nameOrHost;
 	const diagnostics: Message[] = [];
 	const sourceFile = new SourceFile(name, sourceOrEntry);
-	const { module, errors } = parse(sourceFile);
+	const { module, errors, lineBreaks } = parse(sourceFile);
 	for (const error of errors) error.file = name;
 	diagnostics.push(...errors);
 	const modules: LoadedModule[] = [
@@ -402,6 +402,7 @@ export function assemble(
 			path: name,
 			sourceFile,
 			statements: module.statements,
+			lineBreaks,
 			imports: [],
 		},
 	];
@@ -474,13 +475,14 @@ async function assembleProject(
 	if (libraryId !== undefined) {
 		try {
 			const source = await host.read(libraryId);
-			const { module } = parse(new SourceFile(libraryId, source));
+			const { module, lineBreaks } = parse(new SourceFile(libraryId, source));
 			params = exportedMacroParams(
 				{
 					id: libraryId,
 					path: libraryId,
 					sourceFile: new SourceFile(libraryId, source),
 					statements: module.statements,
+					lineBreaks,
 					imports: [],
 				},
 				macro,
@@ -1401,7 +1403,24 @@ function assembleModules(
 		if (merged) merged.push(...list);
 		else references.set(path, [...list]);
 	}
+	// A definition's logical line ends at the first line break the parser
+	// consumed at or after its name (continuation newlines are not breaks),
+	// or at the end of the text.
+	const lineBreaksOf = new Map(
+		modules.map((m) => [
+			m.id,
+			{ breaks: m.lineBreaks, length: m.sourceFile.source.length },
+		]),
+	);
 	for (const definition of definitions.values()) {
+		const lines = lineBreaksOf.get(definition.file);
+		if (lines) {
+			definition.statementEnd = lineEnd(
+				lines.breaks,
+				definition.end,
+				lines.length,
+			);
+		}
 		definition.file = toPath(definition.file)!;
 	}
 	for (const module of modules) {
@@ -1409,6 +1428,7 @@ function assembleModules(
 			file: module.path,
 			start: 0,
 			end: 0,
+			statementEnd: 0,
 			kind: "module",
 			value: undefined,
 		});
@@ -5100,4 +5120,20 @@ function lint(
 			}
 		}
 	}
+}
+
+/** The first of the ascending `breaks` at or after `offset`, else `length`. */
+function lineEnd(
+	breaks: readonly number[],
+	offset: number,
+	length: number,
+): number {
+	let low = 0;
+	let high = breaks.length;
+	while (low < high) {
+		const mid = (low + high) >> 1;
+		if (breaks[mid]! < offset) low = mid + 1;
+		else high = mid;
+	}
+	return breaks[low] ?? length;
 }

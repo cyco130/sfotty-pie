@@ -49,6 +49,10 @@ export interface Definition {
 	file: string;
 	start: number;
 	end: number;
+	/** Where the defining statement's logical line ends: the offset of its
+	 * terminating newline (past any continued lines), or the text length.
+	 * A hover shows `[line start, statementEnd)`. Zero for a module. */
+	statementEnd: number;
 	kind: SymbolKind | "module" | "macro" | "parameter";
 	/** The converged value; `undefined` when it never resolved. */
 	value: Value | undefined;

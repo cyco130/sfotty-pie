@@ -25,6 +25,8 @@ import { loadModules, type Host, type LoadedModule } from "./loader.ts";
 import {
 	directNames,
 	expandModules,
+	isBareNameContract,
+	sugaredContract,
 	macroKey,
 	visitContentExpressions,
 	visitExpression,
@@ -3661,6 +3663,23 @@ function defineAssignmentInner(
 				keywordOnly: assignment.params.map((p) => p.keywordOnly === true),
 				spread: assignment.params.map((p) => p.spread === true),
 				body: assignment.expression,
+				...(assignment.params.some((p) => p.contract) && {
+					contracts: assignment.params.map((p) =>
+						p.contract
+							? {
+									expression: sugaredContract(p.contract, p),
+									// A bare-name contract reports in its applied
+									// form, like a macro's.
+									text: p.contractText
+										? p.contractText +
+											(isBareNameContract(p.contract)
+												? `(${p.nameToken.text})`
+												: "")
+										: undefined,
+								}
+							: undefined,
+					),
+				}),
 				moduleId,
 			};
 			functionValues.set(assignment, fn);
@@ -3680,14 +3699,21 @@ function defineAssignmentInner(
 				[param.nameToken.start, param.nameToken.end],
 			);
 		}
-		forEachIdentifier(assignment.expression, (token) => {
-			if (paramNames.has(token.text) && token.origin === undefined) {
-				scopes.recordReference(definitionModule, text + SEP + token.text, [
-					token.start,
-					token.end,
-				]);
-			}
-		});
+		const recordParamRefs = (expression: Expression): void => {
+			forEachIdentifier(expression, (token) => {
+				if (paramNames.has(token.text) && token.origin === undefined) {
+					scopes.recordReference(definitionModule, text + SEP + token.text, [
+						token.start,
+						token.end,
+					]);
+				}
+			});
+		};
+		recordParamRefs(assignment.expression);
+		// A contract reference is a use, `len: len <= .sizeof(dst)` uses both.
+		for (const param of assignment.params) {
+			if (param.contract) recordParamRefs(param.contract);
+		}
 		const prior = scopes.defineLocal(
 			definitionModule,
 			text,

@@ -1814,7 +1814,30 @@ class Parser {
 				const spreadName = this.#token as Token;
 				if (spreadName.type !== "identifier") return null;
 				this.#consume();
-				params.push({ nameToken: spreadName, spread: true });
+				// The spread takes a contract too (it binds the overflow list).
+				let spreadContract: Expression | undefined;
+				if ((this.#token.type as TokenType) === ":") {
+					this.#consume();
+					this.#noPlainEquals = true;
+					try {
+						spreadContract = this.#expression(1);
+					} catch (error) {
+						if (error instanceof ParseError) return null;
+						throw error;
+					} finally {
+						this.#noPlainEquals = false;
+					}
+				}
+				params.push({
+					nameToken: spreadName,
+					contract: spreadContract,
+					...(spreadContract && {
+						contractText: this.#sourceFile.source.slice(
+							...getExpressionLocation(spreadContract),
+						),
+					}),
+					spread: true,
+				});
 				if ((this.#token.type as TokenType) !== ",") break;
 				this.#consume();
 				continue;
@@ -1826,6 +1849,22 @@ class Parser {
 			}
 			const nameToken = this.#token as Token<"identifier">;
 			this.#consume();
+			// `name: expr` - the contract, `=` banned inside it (this is a
+			// speculative parse, so a ban violation backs out to the
+			// instruction reading rather than reporting here).
+			let contract: Expression | undefined;
+			if ((this.#token.type as TokenType) === ":") {
+				this.#consume();
+				this.#noPlainEquals = true;
+				try {
+					contract = this.#expression(1);
+				} catch (error) {
+					if (error instanceof ParseError) return null; // not a param list
+					throw error;
+				} finally {
+					this.#noPlainEquals = false;
+				}
+			}
 			// `name = expr` - a default argument.
 			let defaultExpression: Expression | undefined;
 			if ((this.#token.type as TokenType) === "=") {
@@ -1839,6 +1878,12 @@ class Parser {
 			}
 			params.push({
 				nameToken,
+				contract,
+				...(contract && {
+					contractText: this.#sourceFile.source.slice(
+						...getExpressionLocation(contract),
+					),
+				}),
 				defaultExpression,
 				...(keywordOnly && { keywordOnly: true as const }),
 			});
@@ -2712,6 +2757,11 @@ export interface SetDirective {
 /** One expression-macro parameter, with an optional default. */
 export interface FunctionParam {
 	nameToken: Token<"identifier">;
+	/** `name: expr` - the parameter's contract (see MacroParam.contract). */
+	contract?: Expression;
+	/** The contract as written, for diagnostics (sliced at parse - the
+	 * expression macro's value has no other route to its source). */
+	contractText?: string;
 	defaultExpression?: Expression;
 	/** After the `...` marker: keyword-only. */
 	keywordOnly?: true;

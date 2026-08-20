@@ -1029,6 +1029,49 @@ function applyFunction(
 			given !== undefined ? given.value : evaluate(fn.defaults[i]!, inner),
 		);
 	});
+	// Parameter contracts, checked before the body evaluates - a violation
+	// reports at the offending argument (or the default the application
+	// took) and the body never runs on the garbage value. An unresolved
+	// contract defers like anything else. (Unlike a macro's, prevention is
+	// sound here: an undefined result is just "unresolved this pass".)
+	for (const [i, contract] of (fn.contracts ?? []).entries()) {
+		if (!contract) continue;
+		const value = evaluate(contract.expression, inner);
+		if (value === undefined) return undefined;
+		if (typeof value === "bigint" && value !== 0n) continue;
+		const message =
+			typeof value === "bigint"
+				? contract.text
+					? `${display} requires \`${contract.text}\``
+					: `${display} requires "${fn.params[i]}" to satisfy its contract`
+				: `${display}: the contract of "${fn.params[i]}" must yield an integer`;
+		const contractNote = {
+			message: `In the body of ${display}`,
+			start: getExpressionLocation(contract.expression)[0],
+			end: getExpressionLocation(contract.expression)[1],
+			file: fn.moduleId,
+			origin: true as const,
+		};
+		const argSite = provided[i]?.site;
+		if (argSite) {
+			// The argument as written; the application is on the same chain,
+			// so the self hop is left out (outer applications still narrate -
+			// this report goes through the *caller's* env).
+			env.report(Codes.ContractViolated, message, argSite.span, argSite.file, {
+				anchored: true,
+				notes: [contractNote],
+			});
+		} else {
+			// The default was taken: point at it, and name the application
+			// (inner.report prepends the "While applying" hop).
+			const at = provided[i] ? span : getExpressionLocation(fn.defaults[i]!);
+			inner.report(Codes.ContractViolated, message, at, fn.moduleId, {
+				anchored: true,
+				notes: [contractNote],
+			});
+		}
+		return undefined;
+	}
 	return evaluate(fn.body, inner);
 }
 

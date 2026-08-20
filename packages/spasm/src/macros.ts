@@ -12,7 +12,6 @@ import {
 	type Expression,
 	type ExpansionSite,
 	type Label,
-	type MacroParam,
 	type Macro,
 	type MessageNote,
 	type Operand,
@@ -1292,7 +1291,7 @@ function attachTrail(
 // `message: .is_string` means `.is_string(message)`. Anything else is used
 // as written (it names the parameter itself). Decided on syntax, before
 // substitution, so no runtime function-detection is involved.
-function isBareNameContract(expr: Expression): boolean {
+export function isBareNameContract(expr: Expression): boolean {
 	return (
 		expr.type === "identifier" ||
 		expr.type === "builtin-reference" ||
@@ -1300,7 +1299,10 @@ function isBareNameContract(expr: Expression): boolean {
 	);
 }
 
-function sugaredContract(contract: Expression, param: MacroParam): Expression {
+export function sugaredContract(
+	contract: Expression,
+	param: { nameToken: Token<"identifier"> },
+): Expression {
 	if (!isBareNameContract(contract)) return contract;
 	const at = getExpressionLocation(contract);
 	const token = { start: at[0], end: at[1], origin: undefined };

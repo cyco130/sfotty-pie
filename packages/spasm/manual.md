@@ -582,6 +582,8 @@ Inside a contract, `=` is illegal - the first top-level `=` starts the default -
 
 A contract must yield an integer: nonzero passes, zero reports - pointing at the offending argument as written, or at the default the call took (with the call in the notes). Contracts are body text - free names resolve in the defining module, and defaults are checked per call like any argument (a cross-parameter contract can only be judged against real arguments). Like everything else, contracts evaluate every pass, so they may read anything link-time - sizes, addresses, `*`.
 
+[Expression macros](#expression-macros) take contracts with the same syntax and rules: `clamp(v: .is_integer, hi: v <= hi = 255) = v > hi ? hi : v`. They are checked at every application, before the body evaluates - a violating application reports and yields no value, so the body never runs on the offending argument.
+
 A failed contract does not prevent the expansion (structure never depends on iteration), but it **suppresses the expansion's other diagnostics** - the garbage argument would otherwise fail again, deeper and more cryptically, in every statement that uses it. Every violated contract of one call still reports, and nested calls inside a poisoned expansion stay quiet too.
 
 ### The format macro pattern

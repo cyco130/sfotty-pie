@@ -7095,6 +7095,70 @@ describe("parameter contracts", () => {
 	});
 });
 
+describe("expression-macro parameter contracts", () => {
+	test("checked per application; the body never sees a violating value", () => {
+		const src = "double(v: .is_integer) = 2 * v\n";
+		expect(asm(src + ".byte double(4)\n").bytes).toEqual([8]);
+		expect(asm(src + '.byte double("s")\n').messages).toEqual([
+			'"double" requires `.is_integer(v)`',
+		]);
+		// Prevention: the body (with a division and an undefined name that
+		// would both report) never evaluates on a violating argument.
+		expect(
+			asm('crash(v: .is_integer) = 1 / v + nope\n.byte crash("s")\n').messages,
+		).toEqual(['"crash" requires `.is_integer(v)`']);
+	});
+
+	test("cross-param contracts and defaults; a defaulted violation points at the default", () => {
+		const src = "clamp(v: .is_integer, hi: v <= hi = 255) = v > hi ? hi : v\n";
+		expect(asm(src + ".byte clamp(3), clamp(300, 400) - 45\n").bytes).toEqual([
+			3, 255,
+		]);
+		const r = assemble(src + ".byte clamp(300)\n", "t");
+		const error = r.diagnostics.find((d) => d.code === "SP4023")!;
+		expect(error.message).toBe('"clamp" requires `v <= hi`');
+		expect([error.start, error.end]).toEqual([
+			src.indexOf("255"),
+			src.indexOf("255") + 3,
+		]);
+		expect(error.notes?.map((n) => n.message)).toEqual([
+			'In the body of "clamp"',
+			'While applying "clamp"',
+		]);
+	});
+
+	test("the violation points at the argument at the application site", () => {
+		const src = 'double(v: .is_integer) = 2 * v\n.byte double("s")\n';
+		const r = assemble(src, "t");
+		const error = r.diagnostics.find((d) => d.code === "SP4023")!;
+		expect([error.start, error.end]).toEqual([
+			src.indexOf('"s"'),
+			src.indexOf('"s"') + 3,
+		]);
+		expect(error.notes?.map((n) => [n.message, n.origin])).toEqual([
+			['In the body of "double"', true],
+		]);
+	});
+
+	test("`==` compares inside a function contract; a contract must yield an integer", () => {
+		expect(asm("pick(v: v == 3) = v\n.byte pick(3)\n").bytes).toEqual([3]);
+		expect(asm('f(v: "yes") = v\n.byte f(1)\n').messages).toEqual([
+			'"f": the contract of "v" must yield an integer',
+		]);
+	});
+
+	test("a parameter used only by a contract is not unused; spread contracts bind the list", () => {
+		expect(
+			asm("f(dst, len: len <= .sizeof(dst)) = len\n.ignore f\n").warnings,
+		).toEqual([]);
+		const spread = "f(...rest: .length(rest) <= 2) = .length(rest)\n";
+		expect(asm(spread + ".byte f(1, 2)\n").bytes).toEqual([2]);
+		expect(asm(spread + ".byte f(1, 2, 3)\n").messages).toEqual([
+			'"f" requires `.length(rest) <= 2`',
+		]);
+	});
+});
+
 describe("never-expanded macro bodies: static checks", () => {
 	test("an unknown mnemonic in an unexpanded body is reported", () => {
 		expect(

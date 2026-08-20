@@ -32,6 +32,13 @@ export interface UserFunctionValue {
 	/** Per-param: the spread parameter (`...name`). */
 	spread: readonly boolean[];
 	body: Expression;
+	/** Per-param contracts (see the manual, "Parameter contracts"): the
+	 * expression (bare-name sugar applied), checked per application before
+	 * the body evaluates; `text` is the contract as written, applied form. */
+	contracts?: readonly (
+		| { expression: Expression; text?: string }
+		| undefined
+	)[];
 	/** The module the body's free names resolve in (lexical hygiene). */
 	moduleId: string;
 }

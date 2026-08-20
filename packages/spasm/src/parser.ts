@@ -2579,67 +2579,67 @@ export function getExpressionAnchorToken(
 export function forEachIdentifier(
 	expression: Expression,
 	visit: (token: Token<"identifier">) => void,
+	/** Also visit each `*` (the location counter). */
+	visitStar?: (token: Token<"*">) => void,
 ): void {
+	const recur = (e: Expression) => forEachIdentifier(e, visit, visitStar);
 	switch (expression.type) {
 		case "identifier":
 			visit(expression);
 			return;
+		case "*":
+			visitStar?.(expression);
+			return;
 		case "member-expression":
-			forEachIdentifier(expression.object, visit);
+			recur(expression.object);
 			return;
 		case "grouped-expression":
 		case "prefix-expression":
 		case "weak-expression":
 		case "spread-expression":
-			forEachIdentifier(expression.expression, visit);
+			recur(expression.expression);
 			return;
 		case "conditional-expression":
-			forEachIdentifier(expression.condition, visit);
-			forEachIdentifier(expression.thenExpression, visit);
-			forEachIdentifier(expression.elseExpression, visit);
+			recur(expression.condition);
+			recur(expression.thenExpression);
+			recur(expression.elseExpression);
 			return;
 		case "list-literal":
-			for (const [item] of expression.items) forEachIdentifier(item, visit);
+			for (const [item] of expression.items) recur(item);
 			return;
 		case "index-expression":
-			forEachIdentifier(expression.object, visit);
-			forEachIdentifier(expression.index, visit);
+			recur(expression.object);
+			recur(expression.index);
 			return;
 		case "infix-expression":
-			forEachIdentifier(expression.left, visit);
-			forEachIdentifier(expression.right, visit);
+			recur(expression.left);
+			recur(expression.right);
 			return;
 		case "call-expression":
-			forEachIdentifier(expression.callee, visit);
-			for (const argument of expression.args) {
-				forEachIdentifier(argument, visit);
-			}
+			recur(expression.callee);
+			for (const argument of expression.args) recur(argument);
 			return;
 		case "dict-literal":
-			for (const entry of expression.entries) {
-				forEachIdentifier(entry.value, visit);
-			}
+			for (const entry of expression.entries) recur(entry.value);
 			return;
 		case "builtin-call":
-			for (const argument of expression.args) {
-				forEachIdentifier(argument, visit);
-			}
+			for (const argument of expression.args) recur(argument);
 			return;
 		case "segment-expression":
-			if (expression.argument) forEachIdentifier(expression.argument, visit);
+			if (expression.argument) recur(expression.argument);
 			return;
 		case "operand-literal":
 			if (
 				expression.operand.type !== "accumulator-operand" &&
 				expression.operand.type !== "register-operand"
 			) {
-				forEachIdentifier(expression.operand.expression, visit);
+				recur(expression.operand.expression);
 			}
 			return;
 		case "null-literal":
 			return;
 		default:
-			return; // literals and `*`
+			return; // literals
 	}
 }
 
@@ -2773,6 +2773,10 @@ export interface ExpansionSite {
 	file: string;
 	start: number;
 	end: number;
+	/** The expansion's id: `*` tokens in its arguments carry it (see
+	 * `Token.anchor`), and the collector records the location counter at
+	 * the expansion's first statement under it. */
+	anchor?: number;
 }
 
 export type StatementContent =

@@ -566,6 +566,9 @@ export function expandModules(
 	}
 
 	let counter = 0;
+	// Expansion ids for `*` anchors, apart from the hygiene gensym so the
+	// `name@N` suffixes stay as they were.
+	let anchorCounter = 0;
 	const expanded = new Set<Macro>();
 
 	// `scopeId` is the module whose macros are lexically in scope: the module
@@ -632,6 +635,8 @@ export function expandModules(
 					defaulted,
 				);
 				if (args) {
+					const anchor = ++anchorCounter;
+					anchorStars(args, anchor);
 					const body = expandCall(
 						found.macro,
 						found.definingId,
@@ -652,9 +657,15 @@ export function expandModules(
 					} else if (statement.labels.length) {
 						out.push({ ...statement, content: null });
 					}
-					attachTrail(body, statement, found.macro, content.mnemonic, scopeId, {
-						end: content.memberTokens.at(-1)!.end,
-					});
+					attachTrail(
+						body,
+						statement,
+						found.macro,
+						content.mnemonic,
+						scopeId,
+						anchor,
+						{ end: content.memberTokens.at(-1)!.end },
+					);
 					out.push(
 						...expand(body, found.definingId, depth + 1, found.scoped.chain),
 					);
@@ -737,6 +748,8 @@ export function expandModules(
 						defaulted,
 					);
 					if (args) {
+						const anchor = ++anchorCounter;
+						anchorStars(args, anchor);
 						const body = expandCall(
 							found.macro,
 							found.definingId,
@@ -764,6 +777,7 @@ export function expandModules(
 							found.macro,
 							content.mnemonic,
 							scopeId,
+							anchor,
 						);
 						out.push(
 							...expand(body, found.definingId, depth + 1, found.scoped.chain),
@@ -1360,6 +1374,7 @@ function attachTrail(
 	macro: Macro,
 	mnemonic: Token<"identifier">,
 	file: string,
+	anchor: number,
 	span?: { end: number },
 ): void {
 	const site: ExpansionSite = {
@@ -1369,6 +1384,7 @@ function attachTrail(
 		file: mnemonic.origin ?? file,
 		start: mnemonic.start,
 		end: span?.end ?? mnemonic.end,
+		anchor,
 	};
 	const expansionTrail = [site, ...(call.expansionTrail ?? [])];
 	// `.if` arms included: their statements are collected individually, so
@@ -1386,6 +1402,27 @@ function attachTrail(
 		}
 	};
 	stamp(body);
+}
+
+/**
+ * `*` in a call's arguments means the location counter *at the call*: stamp
+ * each with the expansion's id (the collector records that location under
+ * it). A `*` that arrived through an outer call keeps the outer stamp - it
+ * was written at that call.
+ */
+function anchorStars(args: readonly Operand[], anchor: number): void {
+	for (const arg of args) {
+		if (arg.type === "accumulator-operand" || arg.type === "register-operand") {
+			continue;
+		}
+		forEachIdentifier(
+			arg.expression,
+			() => {},
+			(star) => {
+				if (star.anchor === undefined) star.anchor = anchor;
+			},
+		);
+	}
 }
 
 // A contract that is *syntactically* a bare name - an identifier, a `::`

@@ -1838,6 +1838,9 @@ function collect(
 	let locationsOf = (): Map<string, bigint> => locations;
 	const locationOf = (name: string) =>
 		locationsOf().get(name) ?? bases.get(name) ?? 0n;
+	// Per expansion id, the location counter at its first statement (see
+	// `ExpansionSite.anchor`).
+	const anchors = new Map<number, bigint>();
 	// The attributes `*` carries in a segment: this pass's declarations once
 	// reached, else the previous pass's, else the defaults (applied by `*`).
 	// By name, creating nothing: a read (`*`'s attributes) must not conjure
@@ -2110,6 +2113,7 @@ function collect(
 			},
 			isLiveKey: (key) => liveness.isLive(key),
 			finalVariables: previousVariables,
+			anchorLocation: (anchor) => anchors.get(anchor),
 			currentDebugChannel: () => debugChannel,
 			popValue: () => {
 				const entry = valueStack.pop();
@@ -2221,6 +2225,13 @@ function collect(
 				}
 			}
 			syncExpansions(chainOf(statement.expansionTrail, 0));
+			// The expansion's first statement stands where the call was: that
+			// is what a `*` in the call's arguments means.
+			for (const site of statement.expansionTrail ?? []) {
+				if (site.anchor !== undefined && !anchors.has(site.anchor)) {
+					anchors.set(site.anchor, locationOf(currentName));
+				}
+			}
 
 			const content = statement.content;
 			if (!content) return;
@@ -3693,6 +3704,8 @@ interface StackHooks {
 	isLiveKey?: (key: string) => boolean;
 	/** `.final(var)`: the previous pass's end-of-pass variable table. */
 	finalVariables?: ReadonlyMap<string, Value | undefined>;
+	/** See `EvalEnv.anchorLocation`. */
+	anchorLocation?: (anchor: number) => bigint | undefined;
 }
 
 function moduleEnv(
@@ -3775,6 +3788,7 @@ function moduleEnv(
 				: undefined;
 		},
 		locationCounter: location,
+		anchorLocation: hooks?.anchorLocation,
 		locationAttributes: hooks?.currentAttributes?.(),
 		report: (code, message, span, file, options) =>
 			report(code, message, span, file ?? moduleId, options),

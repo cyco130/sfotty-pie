@@ -317,6 +317,14 @@ interface TypedToken<T extends TokenType = TokenType> {
 	 */
 	substitutedAt?: readonly SubstitutionSite[];
 	/**
+	 * For a `*` written inside a macro-call argument: the id of the
+	 * expansion it was passed to. It then means the location counter *at
+	 * the call* (what the caller meant), not at each body statement the
+	 * argument is spliced into. Set once, by the outermost call that took
+	 * the argument; forwarding through inner calls keeps it.
+	 */
+	anchor?: number;
+	/**
 	 * For an identifier whose binding is already decided - a spliced macro
 	 * argument (it means what it meant where the caller wrote it) or a name
 	 * lowered from `.outer::` (it names a level the surrounding scopes must

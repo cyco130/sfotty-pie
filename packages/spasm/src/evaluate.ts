@@ -117,6 +117,9 @@ export interface EvalEnv {
 	 * an error (a function parameter given a failing argument): reading it
 	 * yields unresolved *silently* - the error was the report. */
 	isErrored?: (name: string, origin?: string) => boolean;
+	/** The location counter at a macro expansion's call, by the expansion's
+	 * id - what a `*` written in that call's arguments means. */
+	anchorLocation?: (anchor: number) => bigint | undefined;
 	/** Whether the name resolves to an `.if` arm's sentinel - defined by
 	 * another arm of the chain than the one taken. */
 	isSentinel?: (name: string, origin?: string) => boolean;
@@ -263,21 +266,27 @@ export function evaluate(expr: Expression, env: EvalEnv): Value | undefined {
 			}
 			return value;
 		}
-		case "*":
+		case "*": {
 			// The location counter is a *place*: an unmarked, byte-sized
 			// address in the current segment's space. (Internal callers thread
 			// `locationCounter` as a bigint; only the language-level `*` wraps
-			// it in the address type.)
-			if (env.locationCounter === undefined) return undefined;
+			// it in the address type.) A `*` passed as a macro argument is the
+			// counter at the call, not at the body statement it landed in.
+			const counter =
+				expr.anchor !== undefined
+					? env.anchorLocation?.(expr.anchor)
+					: env.locationCounter;
+			if (counter === undefined) return undefined;
 			return {
 				type: "address",
-				base: wrapBase(env.locationCounter, addressSpace(null)),
+				base: wrapBase(counter, addressSpace(null)),
 				size: 1n,
 				addrsize: null,
 				addrspace: env.locationAttributes?.addrspace ?? 0n,
 				readable: env.locationAttributes?.readable ?? 1,
 				writable: env.locationAttributes?.writable ?? 1,
 			};
+		}
 		case "weak-expression": {
 			// The operand is a symbol path (the parser checked); resolve it
 			// through the weak hook, which answers `.null` for a dead group.
@@ -981,6 +990,7 @@ function applyFunction(
 				: env.resolve(name, origin ?? fn.moduleId, refSpan),
 		moduleId: fn.moduleId,
 		locationCounter: env.locationCounter,
+		anchorLocation: env.anchorLocation,
 		locationAttributes: env.locationAttributes,
 		// Body diagnostics narrate the application, innermost first - the
 		// body's span alone doesn't say which use of the macro tripped it.

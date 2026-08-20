@@ -83,12 +83,26 @@ label: mnemonic operands ; comment
 
 Every part is optional. A statement may start with any number of `name:` labels (usually zero or one), which may also stand on a line of their own. Comments run from `;` to the end of the line. Blank lines are ignored.
 
-A backslash at the end of a line continues the statement onto the next line. Trailing blanks and a comment may follow the backslash (but the backslash must come first - inside a comment it is just comment text):
+**Line continuation.** A statement continues onto the next line while inside `(`, `[`, or `{`, or when the line ends with a binary operator - the operator table (arithmetic, comparison, logical, bitwise), `=`, `::`, and the ternary `?` and `:`:
+
+```
+total =
+	first_term +
+	second_term
+	lda #(BASE
+		+ OFFSET)
+```
+
+A comma is a separator, not an operator, so a trailing comma ends the line and the optional trailing comma of a list keeps working. A label's `:` is not an infix operator, so `end:` ends its line. Everything else ends the line too, by design: a line left incomplete by mistake (`lda #`, a bare `.byte`) is reported where the mistake is, not one line down. The one thing to know about the bracket clause is the flip side of that: an unclosed bracket keeps the statement open until an error is reported at the first token that cannot belong to it.
+
+Where neither clause applies, a backslash at the end of a line continues the statement onto the next line. Trailing blanks and a comment may follow the backslash (but the backslash must come first - inside a comment it is just comment text):
 
 ```
 	.byte 1, 2, 3, \ ; six bytes
 	      4, 5, 6
 ```
+
+Multi-line data tables are conventionally written as repeated `.byte` lines instead; the output is the same.
 
 **Labels require the colon.** `foo bar` is not a label `foo` followed by `bar`; it is a call of the macro `foo` with the operand `bar`. The colon rule keeps macro invocations and labels unambiguous.
 
@@ -547,6 +561,22 @@ A macro is a named statement sequence, expanded at each call site before assembl
 
 Definitions are top-level only (not inside another macro body) and take a parameter list (the commas between parameters are optional). A call is written like an instruction: the macro's name in mnemonic position followed by operands.
 
+The parameter list may also be parenthesized. Inside the parentheses the list may span lines and end with a trailing comma, which keeps a long signature - one with [contracts](#parameter-contracts) and defaults - inside the margin:
+
+```
+.export .macro open (
+		channel: is_optional_channel_no = .null,
+		mode: fits::lda,
+		secondary_mode: fits::lda = .operand(#0),
+		spec,
+		.kwonly append_eol = .null,
+	)
+	; body
+.endmacro
+```
+
+The two forms are equivalent. The parentheses belong to definitions only: after `.macro NAME` a `(` can only open a parameter list, but at a call site `open (foo)` already means a grouped expression or an indirect operand, so calls are written as before - `open _, #4, buf`, never `open(_, #4, buf)`.
+
 **Arguments bind by one rule everywhere** - macros, [expression macros](#expression-macros), and (in time) builtins and directives share it. A call is a positional prefix followed by keywords, `name: value`; a positional after a keyword is an error. Positionals fill the parameters left to right, keywords name any parameter not yet filled (an unknown or already-filled name is an error), and what's left takes its default - a parameter is `name = default` (an operand for a macro, an expression for an expression macro; a default may refer to earlier parameters and resolves in the defining module) - or is a missing-argument error. A default may sit anywhere - before a required parameter too - because **`_` as an argument takes the default**, the positional way past one: `.macro foo bar = 1, baz = 2` is called `foo _, 3`, and `.macro open channel = .null, mode, spec` is called `open _, #4, buf` (`_` for a parameter without a default is an error; the same works in `F(_, 3)`, `.str(255, _)`, and any `:=`/`.address` size slot). `.kwonly` before a parameter makes it and everything after it **keyword-only** - `.macro copy src, dst, .kwonly unroll = 0` is called `copy a, b` or `copy a, b, unroll: 1`, never `copy a, b, 1`.
 
 **Spreads.** A `...name` parameter collects the positional overflow as a list (`.macro log first, ...rest` - `rest` is `{ ... }` of what followed `first`, empty if nothing did; it can also be given directly by keyword, `rest: T`), and parameters after it are keyword-only. At a call, `...list` spreads a list's elements as positionals and `...dict` a dictionary's entries as keywords, bound exactly as if written out - so `...dict, ...list` is a positional-after-keyword error like any other. Expression macros and builtins take spreads of any list/dictionary value (`F(1, ...T)`, `.str(5, ...{ min_length: 4 })`); a macro call's spread must be a list or dictionary _literal_ by expansion time, since macro expansion is static - which is what a spread parameter is after substitution, so forwarding works: `inner ...rest`, `inner ...rest, tag: 1`. In a macro body `rest` is a list literal of the operands the caller wrote (shaped ones as operand values): `.length(rest)`, `rest[0]` (a literal there stays as untyped as at the call, so `lda rest[0]` is fine), `.for op : rest`.
@@ -738,7 +768,7 @@ JoystickBits = {
 	lda #JoystickBits::UP | JoystickBits::LEFT
 ```
 
-Entries are `key: value` pairs separated by commas or newlines (a trailing comma is fine). Values are arbitrary expressions with the same forward-reference power as any constant - an entry may reference another symbol defined later, or a sibling entry through the dictionary's own name (`N = { foo: 1, bar: N::foo + 1 }`, in either order). Entries can themselves be dictionaries, accessed by chaining: `Config::Video::HEIGHT`.
+Entries are `key: value` pairs separated by commas (a trailing comma is fine; inside the braces the literal may span lines). Values are arbitrary expressions with the same forward-reference power as any constant - an entry may reference another symbol defined later, or a sibling entry through the dictionary's own name (`N = { foo: 1, bar: N::foo + 1 }`, in either order). Entries can themselves be dictionaries, accessed by chaining: `Config::Video::HEIGHT`.
 
 A dictionary is an ordinary value. It can be aliased (`Alias = JoystickBits`), passed to a macro, returned from an expression macro, and held in another dictionary's entry - `::` walks whatever value it finds. The rules:
 

@@ -412,8 +412,9 @@ describe("directives", () => {
 			"N = {OPEN: 0, CLOSE: 2}",
 		]);
 		expect(dump("lda #NOTES::A4")).toEqual(["lda #NOTES::A4"]);
-		// Newlines separate entries inside braces; trailing comma accepted.
-		expect(dump("N = {\nC4: 1 ; comment\nB: 2,\n}")).toEqual([
+		// Braces continue across lines; entries need commas (a trailing one
+		// is accepted).
+		expect(dump("N = {\nC4: 1, ; comment\nB: 2,\n}")).toEqual([
 			"N = {C4: 1, B: 2}",
 		]);
 		// Register names are reserved as keys, like everywhere else - a future
@@ -529,10 +530,21 @@ describe(".if blocks and .error", () => {
 
 describe("error recovery", () => {
 	test("a bad line is reported and parsing recovers on the next", () => {
-		const { module, errors } = parse(new SourceFile("t", "lda (\nnop\n"));
+		// A trailing `#` is a prefix, not a binary operator, so the line ends
+		// there and the error lands on it - not one line downstream.
+		const { module, errors } = parse(new SourceFile("t", "lda #\nnop\n"));
 		expect(errors).toHaveLength(1);
 		expect(errors[0]!.message).toBe("Expression expected");
 		expect(module.statements.map(stmt)).toEqual(["nop"]);
+	});
+
+	test("an unclosed bracket continues the statement (the bracket rule)", () => {
+		// Deliberate: inside `(` the next line is part of the statement, so
+		// `nop` is read as the operand and the missing `)` is what's reported.
+		const { module, errors } = parse(new SourceFile("t", "lda (\nnop\n"));
+		expect(errors).toHaveLength(1);
+		expect(errors[0]!.message).toBe(") expected");
+		expect(module.statements).toEqual([]);
 	});
 
 	test("recovery can run to EOF (final line, no newline)", () => {
@@ -601,5 +613,162 @@ describe("error recovery inside blocks", () => {
 		expect(module.statements.map((s) => s.content?.type)).toEqual([
 			"assignment",
 		]);
+	});
+});
+
+describe("automatic line continuation", () => {
+	test("a line ending with a binary operator continues", () => {
+		expect(dump("V = 1 +\n\t2\nnop")).toEqual(["V = (1 + 2)", "nop"]);
+		expect(dump("V = B &&\n\tC ||\n\tD")).toEqual(["V = ((B && C) || D)"]);
+		expect(dump("V = B <<\n\t2")).toEqual(["V = (B << 2)"]);
+		expect(dump("lda #FOO::\n\tBAR")).toEqual(["lda #FOO::BAR"]);
+	});
+
+	test("`=` counts even though it is a definition, not an expression", () => {
+		expect(dump("sum =\n\tfirst +\n\tsecond")).toEqual([
+			"sum = (first + second)",
+		]);
+	});
+
+	test("the ternary continues after both `?` and its infix `:`", () => {
+		expect(dump("V = C ?\n\t1 :\n\t2")).toEqual(["V = (C ? 1 : 2)"]);
+	});
+
+	test("inside ( and [ newlines are blanks", () => {
+		expect(dump("V = (1\n\t+ 2\n)")).toEqual(["V = [(1 + 2)]"]);
+		expect(dump("V = L[\n\t1\n]")).toEqual(["V = L[1]"]);
+		expect(dump("lda (\n\t$80\n), y")).toEqual(["lda ($80),y"]);
+	});
+
+	test("inside {} too - entries need commas, trailing or leading", () => {
+		expect(dump("V = .sum({\n\t1,\n\t2,\n})")).toEqual(["V = .sum({1, 2})"]);
+		expect(dump("V = { 1\n\t, 2\n}")).toEqual(["V = {1, 2}"]);
+		const { errors } = parse(new SourceFile("t", "V = {\n\t1\n\t2\n}\n"));
+		expect(errors.map((e) => e.message)).toEqual(['"," or "}" expected']);
+	});
+
+	test("a trailing comma terminates: it is a separator, not an operator", () => {
+		expect(dump(".byte 1,\n.byte 2")).toEqual([".byte 1,", ".byte 2"]);
+		expect(dump(".word 1, 2,\nnop")).toEqual([".word 1, 2,", "nop"]);
+	});
+
+	test("a label's colon terminates", () => {
+		expect(dump("end:\nnop")).toEqual(["end:", "nop"]);
+		const [m] = parseOk(".macro m\nend:\n.endmacro\n");
+		expect(m!.content?.type).toBe("macro");
+	});
+
+	test("prefix-position operators terminate: `jmp *`, `bne :-`, `lda #<`", () => {
+		expect(dump("jmp *\nnop")).toEqual(["jmp *", "nop"]);
+		expect(dump("bne :-\nnop")).toEqual(["bne :-", "nop"]);
+		expect(parse(new SourceFile("t", "V = -\nnop\n")).errors).toHaveLength(1);
+		expect(dump("lda #5\njmp *\nnop")).toEqual(["lda #5", "jmp *", "nop"]);
+	});
+
+	test("`*` as the program counter versus multiplication", () => {
+		expect(dump("V = 2 *\n\t3")).toEqual(["V = (2 * 3)"]);
+		expect(dump("V = * +\n\t1")).toEqual(["V = (* + 1)"]);
+	});
+
+	test("an unclassified trailing token terminates (fails in place)", () => {
+		const { errors } = parse(new SourceFile("t", ".byte\n.byte 1\n"));
+		expect(errors).toHaveLength(1);
+		expect(errors[0]!.start).toBeLessThan(6);
+		const r = parse(new SourceFile("t", "lda #~\nnop\n"));
+		expect(r.errors).toHaveLength(1);
+		expect(r.module.statements.map(stmt)).toEqual(["nop"]);
+	});
+
+	test("the absorbed newline is kept as trivia", () => {
+		const [s] = parseOk("V = 1 +\n\t2\n");
+		const c = s!.content;
+		expect(c?.type).toBe("assignment");
+		if (c?.type === "assignment" && c.expression.type === "infix-expression") {
+			const after = c.expression.operator.after ?? [];
+			expect(after.some((t) => t.type === "newline")).toBe(true);
+		}
+	});
+
+	test("backslash continuation still works", () => {
+		expect(dump(".byte 1, \\ ; six\n\t2")).toEqual([".byte 1, 2"]);
+	});
+});
+
+describe("parenthesized macro parameter lists", () => {
+	function params(src: string) {
+		const [m] = parseOk(src);
+		const c = m!.content?.type === "export" ? m!.content.content : m!.content;
+		if (c?.type !== "macro") throw new Error("expected a macro definition");
+		return c;
+	}
+
+	test("a multi-line list with contracts, defaults, .kwonly and a trailing comma", () => {
+		const m = params(
+			".export .macro open (\n" +
+				"\t\tchannel: is_channel = .null,\n" +
+				"\t\tmode: fits::lda,\n" +
+				"\t\tsecondary_mode: fits::lda = .operand(#0),\n" +
+				"\t\tspec,\n" +
+				"\t\t.kwonly append_eol = .null,\n" +
+				"\t)\n" +
+				"\tnop\n" +
+				".endmacro\n",
+		);
+		expect(m.params.map((p) => p.nameToken.text)).toEqual([
+			"channel",
+			"mode",
+			"secondary_mode",
+			"spec",
+			"append_eol",
+		]);
+		expect(m.params.map((p) => !!p.contract)).toEqual([
+			true,
+			true,
+			true,
+			false,
+			false,
+		]);
+		expect(m.params.map((p) => !!p.defaultOperand)).toEqual([
+			true,
+			false,
+			true,
+			false,
+			true,
+		]);
+		expect(m.params[4]!.keywordOnly).toBe(true);
+		expect(m.parens?.[0].type).toBe("(");
+		expect(m.parens?.[1].type).toBe(")");
+		expect(m.body.map(stmt)).toEqual(["nop"]);
+	});
+
+	test("the bare form is unchanged", () => {
+		const m = params(".macro mva src, dest\n\tnop\n.endmacro\n");
+		expect(m.params.map((p) => p.nameToken.text)).toEqual(["src", "dest"]);
+		expect(m.parens).toBeUndefined();
+	});
+
+	test("an empty list and a one-line list", () => {
+		expect(params(".macro m ()\n.endmacro\n").params).toEqual([]);
+		expect(
+			params(".macro m (a_, ...rest)\n.endmacro\n").params.map((p) => [
+				p.nameToken.text,
+				!!p.spread,
+			]),
+		).toEqual([
+			["a_", false],
+			["rest", true],
+		]);
+	});
+
+	test("a missing `)` is reported on the header and the body is skipped", () => {
+		const { errors, module } = parse(
+			new SourceFile("t", ".macro m (a_, b_\n\tnop\n.endmacro\nnop\n"),
+		);
+		expect(errors.map((e) => e.message)).toEqual([") expected"]);
+		expect(module.statements.map(stmt)).toEqual(["nop"]);
+	});
+
+	test("call sites are untouched: `m (1)` is a grouped argument", () => {
+		expect(dump("m (1)\nm (1), y")).toEqual(["m (1)", "m (1),y"]);
 	});
 });

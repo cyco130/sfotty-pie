@@ -30,11 +30,11 @@
 
 ; HATABS handler-table offsets
 .export HatabsOffset = {
-	OPEN: 0
-	CLOSE: 2
-	GET_BYTE: 4
-	PUT_BYTE: 6
-	STATUS: 8
+	OPEN: 0,
+	CLOSE: 2,
+	GET_BYTE: 4,
+	PUT_BYTE: 6,
+	STATUS: 8,
 	SPECIAL: 10
 }
 

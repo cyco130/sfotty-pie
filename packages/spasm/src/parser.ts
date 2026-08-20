@@ -45,6 +45,7 @@ class Parser {
 				}
 
 				this.#errors.push(error);
+				this.#resetContinuation();
 
 				// Try to recover by ignoring everything until newline or EOF.
 				// The cast defeats TS narrowing `#token.type` to exclude "eof" (from
@@ -81,6 +82,7 @@ class Parser {
 		} catch (error) {
 			if (!(error instanceof ParseError)) throw error;
 			this.#errors.push(error);
+			this.#resetContinuation();
 			while (
 				this.#token.type !== "newline" &&
 				(this.#token.type as TokenType) !== "eof"
@@ -153,6 +155,7 @@ class Parser {
 		switch (token.type) {
 			case "identifier": {
 				const identifier = token;
+				this.#operandFollows();
 				this.#consume();
 
 				// `NAME(params) = expr` - an expression macro (a function-valued
@@ -189,6 +192,7 @@ class Parser {
 					const memberTokens: Token<"identifier">[] = [];
 					while (this.#token.type === "::") {
 						this.#consume();
+						this.#operandFollows();
 						memberTokens.push(this.#expect("identifier"));
 					}
 					return { ...this.#instruction(identifier), memberTokens };
@@ -705,18 +709,33 @@ class Parser {
 				this.#consume();
 				const nameToken = this.#expect("identifier");
 				const params: MacroParam[] = [];
+				// `.macro name (a, b)` - the optional parenthesized form. After
+				// `.macro NAME` a `(` can only open a parameter list, so the
+				// definition side is unambiguous (a call site's `open (foo)` is
+				// not: there parens group or mean indirect addressing, so the
+				// paren form is definitions-only). Inside the parens newlines
+				// continue the statement, so a long signature can span lines.
+				let parens: readonly [Token<"(">, Token<")">] | undefined;
 				try {
+					const openingToken =
+						(this.#token.type as TokenType) === "("
+							? (this.#consume() as Token<"(">)
+							: undefined;
 					this.#macroParams(params);
 					// A register where the next parameter would go (`, x`) ends
 					// the list early: name the real problem.
 					const t = this.#token.type as TokenType;
 					if (t === "a" || t === "x" || t === "y") this.#expect("identifier");
+					if (openingToken) {
+						parens = [openingToken, this.#expect(")")];
+					}
 					this.#expect("newline");
 				} catch (error) {
 					// A broken header: skip the body too, so it isn't parsed as
 					// module-level text (a wall of unrelated errors) - the caller's
 					// recovery then lands on the line after `.endmacro`.
 					if (!(error instanceof ParseError)) throw error;
+					this.#resetContinuation();
 					while (
 						(this.#token.type as TokenType) !== "endmacro" &&
 						(this.#token.type as TokenType) !== "eof"
@@ -737,7 +756,14 @@ class Parser {
 					}
 				}
 				this.#expect("endmacro");
-				return { type: "macro", macroToken: token, nameToken, params, body };
+				return {
+					type: "macro",
+					macroToken: token,
+					nameToken,
+					params,
+					...(parens && { parens }),
+					body,
+				};
 			}
 		}
 
@@ -1103,6 +1129,9 @@ class Parser {
 		this.#consume();
 		const thenExpression = this.#expression(1);
 		const colonToken = this.#expect(":");
+		// The ternary `:` is infix, so a line ending with it continues. The
+		// token screen can't tell it from a label's colon; here the parser can.
+		this.#skipNewlines();
 		const elseExpression = this.#expression(1);
 		return {
 			type: "conditional-expression",
@@ -1216,7 +1245,6 @@ class Parser {
 				this.#consume();
 				const entries: DictEntry[] = [];
 				const items: [Expression, Token<",">?][] = [];
-				this.#skipNewlines();
 				while (this.#token.type !== "}") {
 					// Two-token lookahead splits the shapes: an identifier
 					// followed by `:` is a key (a positional ternary's `?`
@@ -1240,23 +1268,17 @@ class Parser {
 					}
 					const value = this.#expression(1);
 					let commaToken: Token<","> | undefined;
-					let separated = false;
 					if (this.#token.type === ",") {
 						commaToken = this.#token;
 						this.#consume();
-						separated = true;
-					}
-					if ((this.#token.type as TokenType) === "newline") {
-						this.#skipNewlines();
-						separated = true;
 					}
 					if (key && colonToken) {
 						entries.push({ key, colonToken, value, commaToken });
 					} else {
 						items.push([value, commaToken]);
 					}
-					if (!separated && (this.#token.type as TokenType) !== "}") {
-						throw new ParseError(this.#token, ['","', "newline", '"}"']);
+					if (!commaToken && (this.#token.type as TokenType) !== "}") {
+						throw new ParseError(this.#token, ['","', '"}"']);
 					}
 				}
 				const closingBraceToken = this.#expect("}");
@@ -1684,7 +1706,6 @@ class Parser {
 	// comma tolerated, like everywhere else.
 	#destructureNames(): DestructureName[] {
 		const names: DestructureName[] = [];
-		this.#skipNewlines();
 		while (this.#token.type === "identifier") {
 			const nameToken = this.#expect("identifier");
 			let localToken: Token<"identifier"> | undefined;
@@ -1706,13 +1727,11 @@ class Parser {
 				entry.commaToken = this.#token as Token as Token<",">;
 				names.push(entry);
 				this.#consume();
-				this.#skipNewlines();
 				continue;
 			}
 			names.push(entry);
 			break;
 		}
-		this.#skipNewlines();
 		return names;
 	}
 
@@ -1849,18 +1868,24 @@ class Parser {
 
 	// Speculation support: snapshot/restore the lexer position and the two
 	// buffered tokens, so a tentative parse can back out without side effects.
-	#save(): { position: number; token: Token; lookahead: Token } {
+	#save(): SavedState {
 		return {
 			position: this.#lexer.position,
 			token: this.#token,
 			lookahead: this.#lookahead,
+			depth: this.#depth,
+			lastBinary: this.#lastBinary,
+			lastEndsOperand: this.#lastEndsOperand,
 		};
 	}
 
-	#restore(state: { position: number; token: Token; lookahead: Token }): void {
+	#restore(state: SavedState): void {
 		this.#lexer.position = state.position;
 		this.#token = state.token;
 		this.#lookahead = state.lookahead;
+		this.#depth = state.depth;
+		this.#lastBinary = state.lastBinary;
+		this.#lastEndsOperand = state.lastEndsOperand;
 	}
 
 	// At `(` after a statement-position identifier: try to read a function
@@ -2025,13 +2050,27 @@ class Parser {
 		return attributes;
 	}
 
-	// Call the lexer, skipping whitespace tokens
+	// Call the lexer, skipping whitespace tokens - and the newlines that
+	// automatic line continuation absorbs. A statement continues onto the
+	// next line while inside `(`, `[`, or `{`, or when the line ends with a
+	// binary operator. Comma is a
+	// separator, not an operator, so a trailing comma ends the line; a
+	// label's `:` is not an infix operator, so `end:` ends the line too. An
+	// unclassified trailing token terminates, on purpose: an error then lands
+	// where the mistake is rather than one line downstream.
 	#screen(): Token {
 		const skipped: SkippedToken[] = [];
 		const prev = this.#token as Token | undefined;
 		for (;;) {
 			const token = this.#lexer.next();
+			if (token.type === "newline") {
+				if (this.#depth > 0 || this.#lastBinary) {
+					skipped.push(token);
+					continue;
+				}
+			}
 			if (token.type !== "whitespace" && token.type !== "comment") {
+				this.#track(token);
 				if (skipped.length) {
 					token.before = skipped;
 					if (prev) {
@@ -2043,6 +2082,60 @@ class Parser {
 			}
 			skipped.push(token);
 		}
+	}
+
+	// Error recovery resynchronizes at the next physical line: an unclosed
+	// bracket must not keep absorbing newlines, or the skip-to-newline
+	// recovery would swallow the rest of the file as one statement.
+	#resetContinuation(): void {
+		this.#depth = 0;
+		this.#lastBinary = false;
+		this.#lastEndsOperand = false;
+	}
+
+	// Grammar context the token screen lacks: the current token is a
+	// statement-head name (a mnemonic or macro name - an identifier like any
+	// other to the lexer), so an operator right after it starts an operand.
+	// `jmp *` and `bne -1` must end their lines; `* +` would not. Called
+	// before the head is consumed, i.e. before the token after the operator
+	// is lexed and the newline decision is made.
+	#operandFollows(): void {
+		const next = this.#lookahead;
+		if (INFIX_OR_PREFIX.has(next.type)) {
+			this.#lastBinary = false;
+			this.#lastEndsOperand = next.type === "*";
+		}
+	}
+
+	// Continuation state, updated per significant token as it is lexed. A
+	// newline that reaches the parser ends a statement, so it resets the
+	// operator state (the next line's leading `*` is the program counter).
+	#track(token: Token): void {
+		if (token.type === "newline") {
+			this.#lastBinary = false;
+			this.#lastEndsOperand = false;
+			return;
+		}
+		switch (token.type) {
+			case "(":
+			case "[":
+			case "{":
+				this.#depth++;
+				break;
+			case ")":
+			case "]":
+			case "}":
+				if (this.#depth > 0) this.#depth--;
+				break;
+		}
+		const endsOperand = this.#lastEndsOperand;
+		// `+ - * < >` are binary only in infix position: `bne :-`, `jmp *`,
+		// and `lda #<label` end their lines; `a +`, `* +`, `x <` continue.
+		this.#lastBinary =
+			ALWAYS_BINARY.has(token.type) ||
+			(INFIX_OR_PREFIX.has(token.type) && endsOperand);
+		this.#lastEndsOperand =
+			ENDS_OPERAND.has(token.type) || (token.type === "*" && !endsOperand);
 	}
 
 	#consume(): Token {
@@ -2058,7 +2151,60 @@ class Parser {
 	#token!: Token;
 	#lookahead: Token;
 	#errors: ParseError[] = [];
+	// Line-continuation state (see `#screen`): the bracket depth, whether the
+	// last significant token was a binary operator, and whether it can end an
+	// operand (which decides the infix-or-prefix operators).
+	#depth = 0;
+	#lastBinary = false;
+	#lastEndsOperand = false;
 }
+
+// Operators that are always binary: a line ending with one continues.
+const ALWAYS_BINARY: ReadonlySet<TokenType> = new Set<TokenType>([
+	"||",
+	"&&",
+	"=",
+	"==",
+	"!=",
+	"<>",
+	"<=",
+	">=",
+	"/",
+	"%",
+	"^",
+	"&",
+	"|",
+	"<<",
+	">>",
+	"::",
+	"?",
+]);
+
+// Operators that are binary in infix position and prefix (or, for `*`, the
+// program counter) otherwise.
+const INFIX_OR_PREFIX: ReadonlySet<TokenType> = new Set<TokenType>([
+	"+",
+	"-",
+	"*",
+	"<",
+	">",
+]);
+
+// Tokens after which an operator is in infix position.
+const ENDS_OPERAND: ReadonlySet<TokenType> = new Set<TokenType>([
+	"identifier",
+	"decimal",
+	"hexadecimal",
+	"binary",
+	"string",
+	"character",
+	")",
+	"]",
+	"}",
+	"a",
+	"x",
+	"y",
+]);
 
 export interface ParsedModule {
 	sourceFile: SourceFile;
@@ -3333,7 +3479,18 @@ export interface Macro {
 	macroToken: Token<"macro">;
 	nameToken: Token<"identifier">;
 	params: MacroParam[];
+	/** The brackets of the parenthesized parameter-list form, when used. */
+	parens?: readonly [Token<"(">, Token<")">];
 	body: Statement[];
+}
+
+interface SavedState {
+	position: number;
+	token: Token;
+	lookahead: Token;
+	depth: number;
+	lastBinary: boolean;
+	lastEndsOperand: boolean;
 }
 
 export type Expression =

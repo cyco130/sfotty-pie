@@ -6,8 +6,8 @@
 .export PAL := $D014
 
 .export TvSystem = {
-	MASK: $0E
+	MASK: $0E,
 
-	PAL: $0
+	PAL: $0,
 	NTSC: $E
 }

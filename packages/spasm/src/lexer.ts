@@ -333,6 +333,8 @@ export interface SubstitutionSite {
 	end: number;
 }
 
-export type SkippedToken = Token<"whitespace" | "comment">;
+/** Trivia attached to the surrounding tokens: blanks, comments, and the
+ * newlines automatic line continuation turned into blanks. */
+export type SkippedToken = Token<"whitespace" | "comment" | "newline">;
 
 type Distribute<T> = T extends TokenType ? TypedToken<T> : never;

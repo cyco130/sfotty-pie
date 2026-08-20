@@ -1050,11 +1050,11 @@ describe("namespaces (dict-valued symbols)", () => {
 		});
 	});
 
-	test("multiline literal: newline separators, comments, trailing comma", () => {
+	test("multiline literal: comments, trailing comma", () => {
 		const { bytes, messages } = asm(
 			"HATABS_OFFSET = {\n" +
-				"\tOPEN: 0 ; open vector\n" +
-				"\tCLOSE: 2\n" +
+				"\tOPEN: 0, ; open vector\n" +
+				"\tCLOSE: 2,\n" +
 				"\tGET_BYTE: 4, PUT_BYTE: 6,\n" +
 				"}\n" +
 				".byte HATABS_OFFSET::PUT_BYTE\n",
@@ -3838,9 +3838,9 @@ describe("lists", () => {
 		expect(bytes).toEqual([5, 4, 8, 8]);
 	});
 
-	test("newlines separate entries like commas, as in dicts", () => {
+	test("entries are comma-separated across lines, as in dicts", () => {
 		const { bytes, messages } = asm(
-			"T = {\n\t5 ; five\n\t6\n\t7,\n}\n.byte T[2]\n",
+			"T = {\n\t5, ; five\n\t6,\n\t7,\n}\n.byte T[2]\n",
 		);
 		expect(messages).toEqual([]);
 		expect(bytes).toEqual([7]);
@@ -7605,5 +7605,51 @@ describe(".final(var)", () => {
 		);
 		expect(messages).toEqual([]);
 		expect(bytes).toEqual([1, 5]);
+	});
+});
+
+describe("automatic line continuation", () => {
+	test("a trailing binary operator continues the statement", () => {
+		const { bytes, messages } = asm(
+			"sum =\n\t1 +\n\t2\n.byte sum, 4 *\n\t2\nlda #sum <<\n\t1\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([3, 8, 0xa9, 6]);
+	});
+
+	test("open (, [ and { continue", () => {
+		const { bytes, messages } = asm(
+			"L = {\n\t1,\n\t2\n}\n.byte .sum({\n\t1,\n\t2\n}), L[\n\t1\n], (3\n\t+ 4)\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([3, 2, 7]);
+	});
+
+	test("a trailing comma and a label colon terminate", () => {
+		const { bytes, messages } = asm(
+			".macro m\n\t.byte 1,\n\t.byte 2\nend:\n.endmacro\nm\njmp *\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([1, 2, 0x4c, 0x02, 0x00]);
+	});
+
+	test("a parenthesized macro parameter list spanning lines", () => {
+		const { bytes, messages } = asm(
+			".macro put (\n" +
+				"\t\tvalue: .is_immediate_operand(value),\n" +
+				"\t\tdest = $80,\n" +
+				"\t\t.kwonly twice = 0,\n" +
+				"\t)\n" +
+				"\tlda value\n" +
+				"\tsta dest\n" +
+				"\t.if twice\n\t\tsta dest + 1\n\t.endif\n" +
+				".endmacro\n" +
+				"put #1\n" +
+				"put #2, $90, twice: 1\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([
+			0xa9, 1, 0x85, 0x80, 0xa9, 2, 0x85, 0x90, 0x85, 0x91,
+		]);
 	});
 });

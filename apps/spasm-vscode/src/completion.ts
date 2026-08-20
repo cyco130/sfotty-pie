@@ -388,31 +388,7 @@ function addKeywordArgs(
 ): void {
 	const head = CALL_HEAD.exec(inputs.linePrefix)?.[1];
 	if (!head) return;
-
-	// Resolve the callee to a macro: own, splat-exported, or `ns::name`.
-	const scope = inputs.moduleScopes.get(inputs.path);
-	let key: string | undefined;
-	const sep = head.indexOf("::");
-	if (sep !== -1) {
-		const bound = scope?.bindings.get(head.slice(0, sep));
-		const name = head.slice(sep + 2);
-		if (bound && inputs.moduleScopes.get(bound)?.macroExports.has(name)) {
-			key = bound + "\0\0" + name;
-		}
-	} else if (inputs.definitions.has(inputs.path + "\0\0" + head)) {
-		key = inputs.path + "\0\0" + head;
-	} else {
-		for (const splat of scope?.splats ?? []) {
-			const exported = throughSplat(splat, head);
-			if (
-				exported !== undefined &&
-				inputs.moduleScopes.get(splat.id)?.macroExports.has(exported)
-			) {
-				key = splat.id + "\0\0" + exported;
-				break;
-			}
-		}
-	}
+	const key = resolveMacroKey(inputs, head);
 	if (key === undefined) return;
 
 	const prefix = key + "\0";
@@ -547,9 +523,45 @@ function innermostOpenCall(
 	return undefined;
 }
 
+/** The scope inputs name resolution needs (signature help shares them). */
+export type ResolveInputs = Pick<
+	CompletionInputs,
+	"path" | "definitions" | "moduleScopes"
+>;
+
+/** A macro call's qualified key: own, splat-exported, or `ns::name`. */
+export function resolveMacroKey(
+	inputs: ResolveInputs,
+	head: string,
+): string | undefined {
+	const scope = inputs.moduleScopes.get(inputs.path);
+	const sep = head.indexOf("::");
+	if (sep !== -1) {
+		const bound = scope?.bindings.get(head.slice(0, sep));
+		const name = head.slice(sep + 2);
+		if (bound && inputs.moduleScopes.get(bound)?.macroExports.has(name)) {
+			return bound + "\0\0" + name;
+		}
+		return undefined;
+	}
+	if (inputs.definitions.has(inputs.path + "\0\0" + head)) {
+		return inputs.path + "\0\0" + head;
+	}
+	for (const splat of scope?.splats ?? []) {
+		const exported = throughSplat(splat, head);
+		if (
+			exported !== undefined &&
+			inputs.moduleScopes.get(splat.id)?.macroExports.has(exported)
+		) {
+			return splat.id + "\0\0" + exported;
+		}
+	}
+	return undefined;
+}
+
 /** A symbol's qualified key: own, splat-exported, or `ns::name`. */
-function resolveSymbolKey(
-	inputs: CompletionInputs,
+export function resolveSymbolKey(
+	inputs: ResolveInputs,
 	head: string,
 ): string | undefined {
 	const scope = inputs.moduleScopes.get(inputs.path);

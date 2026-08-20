@@ -852,22 +852,48 @@ export const SIGNATURES: ReadonlyMap<string, SignatureSpec> = new Map(
 
 /** Render a signature the way hover shows it: `.name a, b = 1, ..., c: 2`. */
 export function formatSignature(spec: SignatureSpec): string {
-	const parts: string[] = [];
+	return formatSignatureParts(spec).label;
+}
+
+/**
+ * A signature's label plus each parameter's `[start, end)` range in it (the
+ * parameter as shown, `name = default`), for signature help's highlighting
+ * of the active parameter.
+ */
+export function formatSignatureParts(spec: SignatureSpec): {
+	label: string;
+	params: [number, number][];
+} {
+	const shown: string[] = [];
 	let keywordOnly = false;
 	for (const param of spec.params) {
 		const name = `${param.out ? ".out " : ""}${param.spread ? "..." : ""}${param.name}`;
-		const shown =
+		const text =
 			param.default === undefined ? name : `${name} = ${param.default}`;
 		if (param.keywordOnly && !keywordOnly) {
 			keywordOnly = true;
-			parts.push(`.kwonly ${shown}`);
+			shown.push(`.kwonly ${text}`);
 		} else {
-			parts.push(shown);
+			shown.push(text);
 		}
 	}
-	const args = parts.join(", ");
-	if (spec.kind === "builtin") return `.${spec.name}(${args})`;
-	if (spec.kind === "function") return `${spec.name}(${args})`;
-	if (spec.kind === "macro") return args ? `${spec.name} ${args}` : spec.name;
-	return args ? `.${spec.name} ${args}` : `.${spec.name}`;
+	const head =
+		spec.kind === "builtin"
+			? `.${spec.name}(`
+			: spec.kind === "function"
+				? `${spec.name}(`
+				: spec.kind === "macro"
+					? `${spec.name}${shown.length ? " " : ""}`
+					: `.${spec.name}${shown.length ? " " : ""}`;
+	const params: [number, number][] = [];
+	let label = head;
+	shown.forEach((text, index) => {
+		if (index > 0) label += ", ";
+		// The `.kwonly ` marker is part of the list, not of the parameter.
+		const marker = text.startsWith(".kwonly ") ? ".kwonly ".length : 0;
+		params.push([label.length + marker, label.length + text.length]);
+		label += text;
+	});
+	if (spec.kind === "builtin" || spec.kind === "function") label += ")";
+	return { label, params };
 }

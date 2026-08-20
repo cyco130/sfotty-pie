@@ -10,6 +10,7 @@ export {
 	ADDRESS_ATTRIBUTE_PARAMS,
 	SEGMENT_ATTRIBUTE_PARAMS,
 	formatSignature,
+	formatSignatureParts,
 	type ParamSpec,
 	type SignatureSpec,
 } from "./signatures.ts";
@@ -50,3 +51,5 @@ export {
 	type DocBlock,
 	type DocSection,
 } from "./docs.ts";
+export { callContextAt, type CallContext } from "./call-context.ts";
+export { activeParameter } from "./signature.ts";

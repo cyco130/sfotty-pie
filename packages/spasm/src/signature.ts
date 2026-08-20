@@ -48,6 +48,29 @@ export type BindReporter = (
 ) => void;
 
 /**
+ * The formal the cursor's argument would bind to, for signature help - the
+ * binder's rules applied to a partial call: a keyword names its parameter;
+ * the n-th positional (blanks count) is the n-th positional-capable formal
+ * (the ones before the spread, or all non-keyword-only ones); past those,
+ * everything goes to the spread if there is one. Undefined when nothing
+ * would bind (a positional past the list, an unknown keyword).
+ */
+export function activeParameter(
+	formals: readonly { name: string; keywordOnly?: boolean; spread?: boolean }[],
+	call: { positionals: number; keyword?: string },
+): number | undefined {
+	if (call.keyword !== undefined) {
+		const at = formals.findIndex((f) => f.name === call.keyword);
+		return at === -1 ? undefined : at;
+	}
+	const spreadAt = formals.findIndex((f) => f.spread === true);
+	const positionalCount =
+		spreadAt >= 0 ? spreadAt : formals.filter((f) => !f.keywordOnly).length;
+	if (call.positionals < positionalCount) return call.positionals;
+	return spreadAt >= 0 ? spreadAt : undefined;
+}
+
+/**
  * Bind actuals to formals. Returns the payload per formal (undefined = take
  * the default), or undefined after reporting. `what` names the callee in
  * messages (`Macro "foo"`, `Function "F"`); `callSpan` is where a missing

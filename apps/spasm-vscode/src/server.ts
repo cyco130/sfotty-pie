@@ -8,6 +8,9 @@ import {
 	scanExports,
 	SIGNATURES,
 	formatSignature,
+	formatSignatureParts,
+	callContextAt,
+	activeParameter,
 	docMarkdown as renderDoc,
 	type DocBlock,
 	type SignatureSpec,
@@ -25,7 +28,11 @@ import {
 	type FileHostOptions,
 } from "@sfotty-pie/spasm/file-host";
 
-import { buildCompletions } from "./completion.ts";
+import {
+	buildCompletions,
+	resolveMacroKey,
+	resolveSymbolKey,
+} from "./completion.ts";
 import { buildOutline, formatValue } from "./outline.ts";
 import {
 	buildSemanticTokens,
@@ -45,6 +52,7 @@ import {
 	type CompletionItem,
 	type Diagnostic,
 	type Hover,
+	type SignatureHelp,
 	type Location,
 	type Range,
 	type TextEdit,
@@ -69,6 +77,10 @@ connection.onInitialize((params) => {
 			hoverProvider: true,
 			documentSymbolProvider: true,
 			completionProvider: { triggerCharacters: [":", ".", '"', "/"] },
+			signatureHelpProvider: {
+				triggerCharacters: ["(", ",", ":", " "],
+				retriggerCharacters: ["(", ",", ":", " "],
+			},
 			semanticTokensProvider: {
 				legend: {
 					tokenTypes: [...TOKEN_TYPES],
@@ -1111,6 +1123,73 @@ connection.onHover((params): Hover | null => {
 			start: doc.positionAt(hit.span[0]),
 			end: doc.positionAt(hit.span[1]),
 		},
+	};
+});
+
+/**
+ * Signature help: the call under the cursor (a statement macro, an
+ * expression macro, or a builtin), its signature with the active parameter
+ * highlighted, and the docs - the signature's summary on the signature, each
+ * parameter's doc (with its contract and default) on the parameter.
+ */
+connection.onSignatureHelp((params): SignatureHelp | null => {
+	const doc = documents.get(params.textDocument.uri);
+	if (!doc) return null;
+	const path = URI.parse(doc.uri).fsPath;
+	const offset = doc.offsetAt(params.position);
+	const call = callContextAt(doc.getText(), offset, path);
+	if (!call) return null;
+
+	let spec: SignatureSpec | undefined;
+	if (call.kind === "builtin") {
+		const registry = SIGNATURES.get(call.callee.slice(1).toLowerCase());
+		if (registry?.kind === "builtin") spec = registry;
+	} else {
+		const inputs = {
+			path,
+			definitions: analysis.definitions,
+			moduleScopes: analysis.moduleScopes,
+		};
+		const key =
+			call.kind === "macro"
+				? resolveMacroKey(inputs, call.callee)
+				: resolveSymbolKey(inputs, call.callee);
+		if (key !== undefined) spec = analysis.signatures.get(key);
+	}
+	if (!spec) return null;
+
+	const { label, params: ranges } = formatSignatureParts(spec);
+	const active = activeParameter(spec.params, call);
+	const signatureDoc = fenceSpasm(
+		renderDoc({
+			summary: spec.doc,
+			body: [...(spec.body ?? [])],
+			sections: [...(spec.sections ?? [])],
+		}),
+	).join("\n");
+	return {
+		signatures: [
+			{
+				label,
+				...(signatureDoc && {
+					documentation: { kind: "markdown", value: signatureDoc },
+				}),
+				parameters: spec.params.map((param, index) => {
+					const shown = `${param.name}${param.contract ? `: ${param.contract}` : ""}${
+						param.default !== undefined ? ` = ${param.default}` : ""
+					}`;
+					const lines = ["```spasm", shown, "```"];
+					if (param.doc) lines.push("", ...fenceSpasm(param.doc.split("\n")));
+					return {
+						label: ranges[index]!,
+						documentation: { kind: "markdown", value: lines.join("\n") },
+					};
+				}),
+			},
+		],
+		activeSignature: 0,
+		// Out of range highlights nothing (a positional past the list).
+		activeParameter: active ?? spec.params.length,
 	};
 });
 

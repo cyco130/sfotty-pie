@@ -26,10 +26,11 @@
 	.endif
 .endmacro
 
+; `value` may name a register by string: "x"/"y" take it from there.
 .macro load_a value
-	.if .is_x_operand(value)
+	.if value = "x"
 		txa
-	.elseif .is_y_operand(value)
+	.elseif value = "y"
 		tya
 	.else
 		lda value

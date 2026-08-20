@@ -3155,7 +3155,7 @@ describe("operand values", () => {
 			"SAME = CH = .immediate_operand(0)",
 			"OTHER = CH = .immediate_operand(1)",
 			"SHAPE = CH = .x_indexed_operand(0)",
-			"REG = .x_operand() = .x_operand()",
+			"REG = .a_operand() = .a_operand()",
 			"\tnop",
 			"",
 		].join("\n");
@@ -3222,7 +3222,7 @@ describe("operand values", () => {
 		expect(errors(result)).toEqual([]);
 		expect(loc(result.symbols.get("V"))).toBe(42n);
 
-		expect(asm("R = .operand_value(.x_operand())\n\tnop\n").messages).toContain(
+		expect(asm("R = .operand_value(.a_operand())\n\tnop\n").messages).toContain(
 			"A register operand wraps no value",
 		);
 		// A plain value is its own simple operand: identity.
@@ -3233,12 +3233,12 @@ describe("operand values", () => {
 		expect(plain.bytes).toEqual([0xea, 3, 42]);
 	});
 
-	test("register operands parse but no instruction takes them", () => {
+	test("a bare x/y is not an operand", () => {
 		expect(asm("\tldx y\n").messages).toContain(
-			"No instruction takes a register operand",
+			"`y` is a register, not an operand - it indexes as `addr,y`; `.y` is its run-time value in a debug expression",
 		);
-		expect(asm("FOO = .x_operand()\n\tlda FOO\n").messages).toContain(
-			"No instruction takes a register operand",
+		expect(asm(".macro m v\n\tnop\n.endmacro\n\tm x\n").messages).toContain(
+			"`x` is a register, not an operand - it indexes as `addr,x`; `.x` is its run-time value in a debug expression",
 		);
 	});
 
@@ -6160,11 +6160,7 @@ describe(".addressing_mode_name", () => {
 		expect(bytes).toEqual(["(indirect),Y".length, "absolute,X".length, 9]);
 	});
 
-	test("registers and non-operands are errors", () => {
-		expect(
-			asm(".macro t op\n\t.byte .addressing_mode_name(op)\n.endmacro\nt x\n")
-				.messages,
-		).toEqual(["A register operand has no addressing mode"]);
+	test("non-operands are errors", () => {
 		expect(asm('.byte .addressing_mode_name("s")\n').messages).toEqual([
 			"`.addressing_mode_name` takes an operand, not a string",
 		]);

@@ -948,11 +948,14 @@ class Parser {
 				};
 			}
 
+			// A bare `x`/`y` is not an operand: the registers index (`addr,x`),
+			// and their run-time values are `.x`/`.y`.
 			case "x":
 			case "y": {
-				const registerToken = token;
-				this.#consume();
-				return { type: "register-operand", registerToken };
+				const error = new ParseError(token, ["an operand"]);
+				error.code = Codes.RegisterAsName;
+				error.message = `\`${token.type}\` is a register, not an operand - it indexes as \`addr,${token.type}\`; \`.${token.type}\` is its run-time value in a debug expression`;
+				throw error;
 			}
 
 			case "(":
@@ -1381,8 +1384,6 @@ class Parser {
 			}
 
 			case "a_operand":
-			case "x_operand":
-			case "y_operand":
 			case "immediate_operand":
 			case "x_indexed_operand":
 			case "y_indexed_operand":
@@ -1390,8 +1391,6 @@ class Parser {
 			case "x_indexed_indirect_operand":
 			case "indirect_y_indexed_operand":
 			case "is_a_operand":
-			case "is_x_operand":
-			case "is_y_operand":
 			case "is_immediate_operand":
 			case "is_x_indexed_operand":
 			case "is_y_indexed_operand":
@@ -2619,7 +2618,6 @@ export function getExpressionAnchorToken(
 			if (operand.type === "accumulator-operand") {
 				return operand.accumulatorToken;
 			}
-			if (operand.type === "register-operand") return operand.registerToken;
 			return getExpressionAnchorToken(operand.expression);
 		}
 		default:
@@ -2682,10 +2680,7 @@ export function forEachIdentifier(
 			if (expression.argument) recur(expression.argument);
 			return;
 		case "operand-literal":
-			if (
-				expression.operand.type !== "accumulator-operand" &&
-				expression.operand.type !== "register-operand"
-			) {
+			if (expression.operand.type !== "accumulator-operand") {
 				recur(expression.operand.expression);
 			}
 			return;
@@ -2702,8 +2697,6 @@ export function getOperandLocation(
 	switch (operand.type) {
 		case "accumulator-operand":
 			return [operand.accumulatorToken.start, operand.accumulatorToken.end];
-		case "register-operand":
-			return [operand.registerToken.start, operand.registerToken.end];
 		case "simple-operand":
 			return getExpressionLocation(operand.expression);
 		case "immediate-operand":
@@ -2745,8 +2738,6 @@ export function getOperandPunctuationTokens(operand: Operand): Token[] {
 	switch (operand.type) {
 		case "accumulator-operand":
 			return [operand.accumulatorToken];
-		case "register-operand":
-			return [operand.registerToken];
 		case "simple-operand":
 			return [];
 		case "immediate-operand":
@@ -3124,7 +3115,6 @@ export interface Instruction {
 
 export type Operand =
 	| AccumulatorOperand
-	| RegisterOperand
 	| SimpleOperand
 	| ImmediateOperand
 	| IndexedOperand
@@ -3135,13 +3125,6 @@ export type Operand =
 export interface AccumulatorOperand {
 	type: "accumulator-operand";
 	accumulatorToken: Token<"a">;
-}
-
-/** A bare `x` or `y` operand. No instruction accepts one - they exist as
- * macro-argument currency (register-shaped operand values). */
-export interface RegisterOperand {
-	type: "register-operand";
-	registerToken: Token<"x"> | Token<"y">;
 }
 
 export interface SimpleOperand {
@@ -3290,8 +3273,6 @@ export interface SegmentExpression {
 /** The operand/value builtin names, callable in expression position. */
 export const BUILTIN_NAMES = [
 	"a_operand",
-	"x_operand",
-	"y_operand",
 	"immediate_operand",
 	"x_indexed_operand",
 	"y_indexed_operand",
@@ -3299,8 +3280,6 @@ export const BUILTIN_NAMES = [
 	"x_indexed_indirect_operand",
 	"indirect_y_indexed_operand",
 	"is_a_operand",
-	"is_x_operand",
-	"is_y_operand",
 	"is_immediate_operand",
 	"is_x_indexed_operand",
 	"is_y_indexed_operand",

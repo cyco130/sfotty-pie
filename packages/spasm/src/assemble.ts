@@ -4548,7 +4548,6 @@ function collectContent(
 function operandExpression(operand: Operand | null): Expression | null {
 	if (operand === null) return null;
 	if (operand.type === "accumulator-operand") return null;
-	if (operand.type === "register-operand") return null;
 	return operand.expression;
 }
 

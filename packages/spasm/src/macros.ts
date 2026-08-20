@@ -1290,10 +1290,7 @@ function recordParamUses(
 					break;
 				case "instruction":
 					for (const operand of content.operands) {
-						if (
-							operand.type !== "accumulator-operand" &&
-							operand.type !== "register-operand"
-						) {
+						if (operand.type !== "accumulator-operand") {
 							walkExpr(operand.expression);
 						}
 					}
@@ -1333,11 +1330,7 @@ function recordParamUses(
 	walk(macro.body);
 	for (const param of macro.params) {
 		const operand = param.defaultOperand;
-		if (
-			operand &&
-			operand.type !== "accumulator-operand" &&
-			operand.type !== "register-operand"
-		) {
+		if (operand && operand.type !== "accumulator-operand") {
 			walkExpr(operand.expression);
 		}
 	}
@@ -1412,7 +1405,7 @@ function attachTrail(
  */
 function anchorStars(args: readonly Operand[], anchor: number): void {
 	for (const arg of args) {
-		if (arg.type === "accumulator-operand" || arg.type === "register-operand") {
+		if (arg.type === "accumulator-operand") {
 			continue;
 		}
 		forEachIdentifier(
@@ -1522,10 +1515,8 @@ function expandCall(
 		// the call took, in the macro's header.
 		const arg = args[i]!;
 		const anchor =
-			arg.type === "accumulator-operand" || arg.type === "register-operand"
-				? arg.type === "accumulator-operand"
-					? arg.accumulatorToken
-					: arg.registerToken
+			arg.type === "accumulator-operand"
+				? arg.accumulatorToken
 				: getExpressionAnchorToken(arg.expression);
 		checks.push({
 			type: "statement",
@@ -2105,10 +2096,7 @@ function substituteOperand(
 	origin: string,
 	report: Reporter,
 ): Operand {
-	if (
-		operand.type === "accumulator-operand" ||
-		operand.type === "register-operand"
-	) {
+	if (operand.type === "accumulator-operand") {
 		return operand;
 	}
 	if (
@@ -2118,10 +2106,7 @@ function substituteOperand(
 		const s = subst.get(operand.expression.text);
 		if (s?.kind === "operand") {
 			const clone = structuredClone(s.operand);
-			if (
-				clone.type !== "accumulator-operand" &&
-				clone.type !== "register-operand"
-			) {
+			if (clone.type !== "accumulator-operand") {
 				recordSplice(clone.expression, operand.expression, origin);
 				fixIdentifiers(clone.expression);
 			}
@@ -2537,10 +2522,7 @@ function validateBody(
 				break;
 			case "operand-literal":
 				// A spread's shaped item (`(src),y` forwarded in a list).
-				if (
-					expr.operand.type !== "accumulator-operand" &&
-					expr.operand.type !== "register-operand"
-				) {
+				if (expr.operand.type !== "accumulator-operand") {
 					check(expr.operand.expression);
 				}
 				break;
@@ -2608,10 +2590,7 @@ function validateBody(
 						for (const [i, param] of nested.macro.params.entries()) {
 							const arg = provided[i];
 							if (!arg || param.outToken || isBlankOperand(arg)) continue;
-							if (
-								arg.type !== "accumulator-operand" &&
-								arg.type !== "register-operand"
-							) {
+							if (arg.type !== "accumulator-operand") {
 								check(arg.expression);
 							}
 						}
@@ -2638,10 +2617,7 @@ function validateBody(
 						break;
 					}
 					for (const operand of content.operands) {
-						if (
-							operand.type !== "accumulator-operand" &&
-							operand.type !== "register-operand"
-						) {
+						if (operand.type !== "accumulator-operand") {
 							check(operand.expression);
 						}
 					}
@@ -2897,10 +2873,7 @@ export function visitContentExpressions(
 			break;
 		case "instruction":
 			for (const operand of content.operands) {
-				if (
-					operand.type !== "accumulator-operand" &&
-					operand.type !== "register-operand"
-				) {
+				if (operand.type !== "accumulator-operand") {
 					visitExpression(operand.expression, visit);
 				}
 			}
@@ -2997,10 +2970,7 @@ export function visitExpression(
 			for (const argument of expr.args) visitExpression(argument, visit);
 			break;
 		case "operand-literal":
-			if (
-				expr.operand.type !== "accumulator-operand" &&
-				expr.operand.type !== "register-operand"
-			) {
+			if (expr.operand.type !== "accumulator-operand") {
 				visitExpression(expr.operand.expression, visit);
 			}
 			break;

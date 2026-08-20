@@ -68,8 +68,6 @@ function operand(o: Operand): string {
 	switch (o.type) {
 		case "accumulator-operand":
 			return o.accumulatorToken.text;
-		case "register-operand":
-			return o.registerToken.text;
 		case "immediate-operand":
 			return `#${expr(o.expression)}`;
 		case "simple-operand":

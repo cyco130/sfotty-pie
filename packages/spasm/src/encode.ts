@@ -165,17 +165,6 @@ export function encodeInstruction(
 			: nameSpan;
 	const file = expression ? getExpressionOrigin(expression) : mnemonic.origin;
 
-	// A bare `x`/`y` never encodes - registers are macro-argument currency.
-	if (operand?.type === "register-operand") {
-		context.report(
-			Codes.NoRegisterOperand,
-			"No instruction takes a register operand",
-			getOperandLocation(operand),
-			operand.registerToken.origin ?? mnemonic.origin,
-		);
-		return [];
-	}
-
 	// Operand-value coercion: a *simple* operand whose value is an operand
 	// value becomes that operand, shape and all - `lda foo` with
 	// `foo = .immediate_operand(3)` is `lda #3`. Inside a shaped operand
@@ -187,15 +176,6 @@ export function encodeInstruction(
 			? operandValue
 			: null;
 	if (coerced) {
-		if (coerced.shape === "x" || coerced.shape === "y") {
-			context.report(
-				Codes.NoRegisterOperand,
-				"No instruction takes a register operand",
-				span,
-				file,
-			);
-			return [];
-		}
 		value = coerced.value;
 		mode = modeForShape(coerced.shape, value, modes);
 	} else {
@@ -344,14 +324,13 @@ function modeForShape(
 		case "indirect_y_indexed":
 			return "iny";
 		default:
-			return "imp"; // x/y - unreachable, rejected by the caller
+			return "imp"; // unreachable
 	}
 }
 
 function expressionOf(operand: Operand | null): Expression | null {
 	if (operand === null) return null;
 	if (operand.type === "accumulator-operand") return null;
-	if (operand.type === "register-operand") return null;
 	return operand.expression;
 }
 
@@ -370,8 +349,6 @@ function resolveMode(
 	switch (operand.type) {
 		case "accumulator-operand":
 			return "acc";
-		case "register-operand":
-			return "imp"; // unreachable - rejected before mode resolution
 		case "immediate-operand":
 			return "imm";
 		case "indirect-operand":

@@ -132,8 +132,6 @@ export const NULL: NullValue = { type: "null" };
  */
 export type OperandShape =
 	| "a"
-	| "x"
-	| "y"
 	| "immediate"
 	| "x_indexed"
 	| "y_indexed"

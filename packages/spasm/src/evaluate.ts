@@ -381,8 +381,6 @@ export function evaluate(expr: Expression, env: EvalEnv): Value | undefined {
 			const shape = operandShape(operand)!;
 			if (operand.type === "accumulator-operand")
 				return { type: "operand", shape };
-			if (operand.type === "register-operand")
-				return { type: "operand", shape };
 			const value = evaluate(operand.expression, env);
 			if (!checkOperandValue(shape, value, operand.expression, env)) {
 				return undefined;
@@ -1116,8 +1114,6 @@ function applyFunction(
 /** Constructor builtin -> the shape it makes; register shapes take no value. */
 const CONSTRUCTOR_SHAPES: Record<string, OperandShape> = {
 	a_operand: "a",
-	x_operand: "x",
-	y_operand: "y",
 	immediate_operand: "immediate",
 	x_indexed_operand: "x_indexed",
 	y_indexed_operand: "y_indexed",
@@ -1129,8 +1125,6 @@ const CONSTRUCTOR_SHAPES: Record<string, OperandShape> = {
 /** Shape predicate -> the shape it tests. */
 const PREDICATE_SHAPES: Record<string, OperandShape> = {
 	is_a_operand: "a",
-	is_x_operand: "x",
-	is_y_operand: "y",
 	is_immediate_operand: "immediate",
 	is_x_indexed_operand: "x_indexed",
 	is_y_indexed_operand: "y_indexed",
@@ -1139,7 +1133,7 @@ const PREDICATE_SHAPES: Record<string, OperandShape> = {
 	is_indirect_y_indexed_operand: "indirect_y_indexed",
 };
 
-const REGISTER_SHAPES: ReadonlySet<string> = new Set(["a", "x", "y"]);
+const REGISTER_SHAPES: ReadonlySet<string> = new Set(["a"]);
 
 function isOperand(value: Value): value is OperandValue {
 	return typeof value === "object" && value.type === "operand";
@@ -1171,8 +1165,6 @@ export function operandShape(operand: Operand): OperandShape | null {
 			return null;
 		case "accumulator-operand":
 			return "a";
-		case "register-operand":
-			return operand.registerToken.type === "x" ? "x" : "y";
 		case "immediate-operand":
 			return "immediate";
 		case "indexed-operand":
@@ -1213,7 +1205,7 @@ export function checkOperandValue(
 	env: EvalEnv,
 ): boolean {
 	if (value === undefined) return true;
-	if (shape === "a" || shape === "x" || shape === "y") return true;
+	if (shape === "a") return true;
 	const span = getExpressionLocation(expr);
 	const file = getExpressionOrigin(expr);
 	if (isOperand(value)) {
@@ -2441,17 +2433,6 @@ function evaluateBuiltin(
 			switch (shape) {
 				case "a":
 					return "accumulator";
-				case "x":
-				case "y":
-					env.report(
-						Codes.OperandType,
-						"A register operand has no addressing mode",
-						getExpressionLocation(expr.args[0]!),
-						// An unstamped argument (a caller's spliced register, say) lives
-						// in the collecting module, not the builtin's file.
-						getExpressionOrigin(expr.args[0]!) ?? env.moduleId ?? origin,
-					);
-					return undefined;
 				case "immediate":
 					return "immediate";
 				case "indirect":

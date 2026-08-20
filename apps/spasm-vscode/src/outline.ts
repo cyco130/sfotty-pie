@@ -289,8 +289,6 @@ export function formatValue(value: Value | undefined): string | undefined {
 		const inner = formatValue(value.value) ?? "?";
 		switch (value.shape) {
 			case "a":
-			case "x":
-			case "y":
 				return value.shape;
 			case "immediate":
 				return `#${inner}`;
@@ -305,6 +303,9 @@ export function formatValue(value: Value | undefined): string | undefined {
 			case "indirect_y_indexed":
 				return `(${inner}),y`;
 		}
+	}
+	if (value.type === "runtime") {
+		return `${JSON.stringify(value.tree)} - run-time expression`;
 	}
 	if (value.builtin !== undefined) return `.${value.builtin} - builtin`;
 	return `(${value.params.join(", ")}) - expression macro`;

@@ -138,7 +138,7 @@ export const Codes = {
 	NoCurrentSegment: "SP3028",
 	BuiltinArity: "SP3029",
 	OperandValueOfRegister: "SP3030",
-	NoRegisterOperand: "SP3031",
+	NoRegisterOperand: "SP3031", // burned: bare x/y no longer parse as operands
 	OperandWholeOnly: "SP3032",
 	ComparisonTypeMismatch: "SP3034",
 	OperandAsData: "SP3035",

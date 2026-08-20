@@ -748,15 +748,13 @@ const SPECS: SignatureSpec[] = [
 		returns: "string",
 	},
 	// Operand constructors and predicates
-	...(["a", "x", "y"] as const).map(
-		(r): SignatureSpec => ({
-			name: `${r}_operand`,
-			kind: "builtin",
-			params: [],
-			doc: `The bare register operand \`${r}\`.`,
-			returns: "operand",
-		}),
-	),
+	{
+		name: "a_operand",
+		kind: "builtin",
+		params: [],
+		doc: "The accumulator operand (`asl a`).",
+		returns: "operand",
+	},
 	...(
 		[
 			"immediate",
@@ -778,8 +776,6 @@ const SPECS: SignatureSpec[] = [
 	...(
 		[
 			"a",
-			"x",
-			"y",
 			"immediate",
 			"x_indexed",
 			"y_indexed",

@@ -22,18 +22,30 @@ export interface ParamSpec {
 	 * `"address"`, `"segment"`, `"list"`, `"dictionary"`, `"expression"`,
 	 * `"operand"`, `"symbol"`, `"items"`, `"any"`). */
 	type?: string;
+	/** Markdown; for a user macro/function, its doc comment lines joined. */
 	doc?: string;
+	/** A user parameter's contract, as source text (`fits::lda`). */
+	contract?: string;
+	/** `...name`: the spread parameter. */
+	spread?: true;
+	/** `.out name`: a macro's output parameter. */
+	out?: true;
 }
 
 export interface SignatureSpec {
-	/** The dotted name, without the dot. */
+	/** The dotted name, without the dot - or the user macro/function's name. */
 	name: string;
-	kind: "directive" | "builtin" | "block" | "form";
+	/** `macro`: a user statement macro; `function`: a user expression macro. */
+	kind: "directive" | "builtin" | "block" | "form" | "macro" | "function";
 	params: readonly ParamSpec[];
-	/** One line. */
+	/** One line - a user definition's doc summary (empty when undocumented). */
 	doc: string;
 	/** For an expression form: what it evaluates to. */
 	returns?: string;
+	/** A user definition's doc body: the paragraphs after the summary. */
+	body?: readonly string[];
+	/** A user definition's `@key:` doc sections. */
+	sections?: readonly { key: string; lines: string[] }[];
 }
 
 const p = (
@@ -843,10 +855,9 @@ export function formatSignature(spec: SignatureSpec): string {
 	const parts: string[] = [];
 	let keywordOnly = false;
 	for (const param of spec.params) {
+		const name = `${param.out ? ".out " : ""}${param.spread ? "..." : ""}${param.name}`;
 		const shown =
-			param.default === undefined
-				? param.name
-				: `${param.name} = ${param.default}`;
+			param.default === undefined ? name : `${name} = ${param.default}`;
 		if (param.keywordOnly && !keywordOnly) {
 			keywordOnly = true;
 			parts.push(`.kwonly ${shown}`);
@@ -856,5 +867,7 @@ export function formatSignature(spec: SignatureSpec): string {
 	}
 	const args = parts.join(", ");
 	if (spec.kind === "builtin") return `.${spec.name}(${args})`;
+	if (spec.kind === "function") return `${spec.name}(${args})`;
+	if (spec.kind === "macro") return args ? `${spec.name} ${args}` : spec.name;
 	return args ? `.${spec.name} ${args}` : `.${spec.name}`;
 }

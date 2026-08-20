@@ -44,3 +44,9 @@ export {
 	type DebugExpr,
 	type DebugOp,
 } from "./debug-info.ts";
+export {
+	docMarkdown,
+	parseDocLines,
+	type DocBlock,
+	type DocSection,
+} from "./docs.ts";

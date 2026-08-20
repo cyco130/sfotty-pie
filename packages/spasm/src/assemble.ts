@@ -60,7 +60,14 @@ import {
 } from "./parser.ts";
 import type { SubstitutionSite, Token } from "./lexer.ts";
 import { bindArguments } from "./signature.ts";
-import { ADDRESS_ATTRIBUTE_PARAMS } from "./signatures.ts";
+import { ADDRESS_ATTRIBUTE_PARAMS, type SignatureSpec } from "./signatures.ts";
+import {
+	extractDocs,
+	functionSignature,
+	macroSignature,
+	moduleDoc,
+	type DocBlock,
+} from "./docs.ts";
 import {
 	exportSites,
 	exportedMacroParams,
@@ -107,6 +114,18 @@ export interface AssembleResult {
 	 * symbols, and covers all modules, not just the entry.
 	 */
 	definitions: Map<string, Definition>;
+	/**
+	 * Every documented definition's `;;` doc block, keyed like `definitions`
+	 * (macro and function parameters included, under their parameter keys;
+	 * a module's doc under the module id).
+	 */
+	docs: Map<string, DocBlock>;
+	/**
+	 * Every user macro's and function's signature - parameters with contract
+	 * and default source text, docs attached - keyed like `definitions`. The
+	 * builtin registry (`SIGNATURES`) has the same shape.
+	 */
+	signatures: Map<string, SignatureSpec>;
 	/**
 	 * Every resolved symbol reference of the converged pass, per file:
 	 * referencing span -> qualified name (a `definitions` key). Powers
@@ -1412,7 +1431,15 @@ function assembleModules(
 			{ breaks: m.lineBreaks, length: m.sourceFile.source.length },
 		]),
 	);
-	for (const definition of definitions.values()) {
+	// Docs and signatures: the extractor keys a module's documented names by
+	// name-token start, which is a definition's `start`. It reads the loaded
+	// (parsed) statements - expansion consumes macro definitions.
+	const docsOf = new Map(
+		loaded.map((m) => [m.id, { module: m, docs: extractDocs(m.statements) }]),
+	);
+	const docs = new Map<string, DocBlock>();
+	const signatures = new Map<string, SignatureSpec>();
+	for (const [key, definition] of definitions) {
 		const lines = lineBreaksOf.get(definition.file);
 		if (lines) {
 			definition.statementEnd = lineEnd(
@@ -1421,7 +1448,29 @@ function assembleModules(
 				lines.length,
 			);
 		}
+		const extracted = docsOf.get(definition.file);
+		const entry = extracted?.docs.get(definition.start);
+		if (entry) {
+			const source = extracted!.module.sourceFile.source;
+			if (entry.block) docs.set(key, entry.block);
+			if (entry.macro && definition.kind === "macro") {
+				signatures.set(
+					key,
+					macroSignature(entry.macro, source, extracted!.docs),
+				);
+			}
+			if (entry.func && definition.kind === "function") {
+				signatures.set(
+					key,
+					functionSignature(entry.func, source, extracted!.docs),
+				);
+			}
+		}
 		definition.file = toPath(definition.file)!;
+	}
+	for (const module of loaded) {
+		const block = moduleDoc(module.statements);
+		if (block) docs.set(module.id, block);
 	}
 	for (const module of modules) {
 		definitions.set(module.id, {
@@ -1477,6 +1526,8 @@ function assembleModules(
 		debugInfos,
 		symbols: scopes.resolvedFor(entryId),
 		definitions,
+		docs,
+		signatures,
 		references,
 		// Per-path visibility (a mapped instance's equals its file's; import
 		// ids inside become paths too).

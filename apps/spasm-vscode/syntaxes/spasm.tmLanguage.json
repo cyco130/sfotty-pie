@@ -3,22 +3,124 @@
 	"name": "spasm",
 	"scopeName": "source.spasm",
 	"patterns": [
-		{ "include": "#line-continuation" },
-		{ "include": "#comments" },
-		{ "include": "#directives" },
-		{ "include": "#strings" },
-		{ "include": "#characters" },
-		{ "include": "#labels" },
-		{ "include": "#mnemonics" },
-		{ "include": "#registers" },
-		{ "include": "#numbers" },
-		{ "include": "#anonymous-labels" },
-		{ "include": "#operators" }
+		{
+			"include": "#line-continuation"
+		},
+		{
+			"include": "#doc-fences"
+		},
+		{
+			"include": "#doc-comments"
+		},
+		{
+			"include": "#comments"
+		},
+		{
+			"include": "#directives"
+		},
+		{
+			"include": "#strings"
+		},
+		{
+			"include": "#characters"
+		},
+		{
+			"include": "#labels"
+		},
+		{
+			"include": "#mnemonics"
+		},
+		{
+			"include": "#registers"
+		},
+		{
+			"include": "#numbers"
+		},
+		{
+			"include": "#anonymous-labels"
+		},
+		{
+			"include": "#operators"
+		}
 	],
 	"repository": {
 		"line-continuation": {
 			"match": "\\\\[ \\t]*(?=;|$)",
 			"name": "constant.character.escape.line-continuation.spasm"
+		},
+		"doc-fences": {
+			"begin": "^[ \\t]*(;;)[ \\t]*(`{3,}|~{3,})[ \\t]*[A-Za-z0-9_-]*[ \\t]*$",
+			"beginCaptures": {
+				"1": {
+					"name": "punctuation.definition.comment.documentation.spasm"
+				},
+				"2": {
+					"name": "punctuation.definition.fence.spasm"
+				},
+				"0": {
+					"name": "comment.line.documentation.spasm"
+				}
+			},
+			"end": "^[ \\t]*(;;)[ \\t]*(`{3,}|~{3,})[ \\t]*$|^(?![ \\t]*;;)",
+			"endCaptures": {
+				"1": {
+					"name": "punctuation.definition.comment.documentation.spasm"
+				},
+				"2": {
+					"name": "punctuation.definition.fence.spasm"
+				},
+				"0": {
+					"name": "comment.line.documentation.spasm"
+				}
+			},
+			"name": "markup.fenced_code.block.documentation.spasm",
+			"patterns": [
+				{
+					"match": "^[ \\t]*(;;)",
+					"captures": {
+						"1": {
+							"name": "punctuation.definition.comment.documentation.spasm comment.line.documentation.spasm"
+						}
+					}
+				}
+			],
+			"contentName": "markup.raw.block.documentation.spasm constant.numeric.documentation.spasm"
+		},
+		"doc-comments": {
+			"begin": ";;",
+			"beginCaptures": {
+				"0": {
+					"name": "punctuation.definition.comment.documentation.spasm"
+				}
+			},
+			"end": "$",
+			"name": "comment.line.documentation.spasm",
+			"patterns": [
+				{
+					"match": "(?<=;;)[ \\t]*(@[a-z][a-z0-9_-]*:)",
+					"captures": {
+						"1": {
+							"name": "meta.doc-section.spasm storage.type.class.jsdoc"
+						}
+					}
+				},
+				{
+					"match": "(?<=;;)[ \\t]*([-*+])(?=[ \\t])",
+					"captures": {
+						"1": {
+							"name": "punctuation.definition.list.begin.markdown"
+						}
+					}
+				},
+				{
+					"match": "`[^`\\n]+`",
+					"name": "markup.inline.raw.string.markdown"
+				},
+				{
+					"match": "\\*\\*[^*\\n]+\\*\\*",
+					"name": "markup.bold.markdown"
+				}
+			]
 		},
 		"comments": {
 			"match": ";[^\\n\\r]*",
@@ -41,7 +143,10 @@
 			"begin": "\"",
 			"end": "\"|$",
 			"patterns": [
-				{ "match": "\\\\.", "name": "constant.character.escape.spasm" }
+				{
+					"match": "\\\\.",
+					"name": "constant.character.escape.spasm"
+				}
 			]
 		},
 		"characters": {
@@ -49,14 +154,21 @@
 			"begin": "'",
 			"end": "'|$",
 			"patterns": [
-				{ "match": "\\\\.", "name": "constant.character.escape.spasm" }
+				{
+					"match": "\\\\.",
+					"name": "constant.character.escape.spasm"
+				}
 			]
 		},
 		"labels": {
 			"match": "(@?[A-Za-z_][A-Za-z_0-9]*)[ \\t]*(:)(?![:=+\\-])",
 			"captures": {
-				"1": { "name": "entity.name.function.label.spasm" },
-				"2": { "name": "punctuation.separator.label.spasm" }
+				"1": {
+					"name": "entity.name.function.label.spasm"
+				},
+				"2": {
+					"name": "punctuation.separator.label.spasm"
+				}
 			}
 		},
 		"mnemonics": {
@@ -73,7 +185,10 @@
 					"match": "\\$[0-9A-Fa-f_]+",
 					"name": "constant.numeric.hexadecimal.spasm"
 				},
-				{ "match": "%[01_]+", "name": "constant.numeric.binary.spasm" },
+				{
+					"match": "%[01_]+",
+					"name": "constant.numeric.binary.spasm"
+				},
 				{
 					"match": "\\b[0-9][0-9_]*",
 					"name": "constant.numeric.decimal.spasm"
@@ -85,7 +200,9 @@
 				{
 					"match": "^[ \\t]*(:)(?=[ \\t]|$|;)",
 					"captures": {
-						"1": { "name": "variable.language.label.anonymous.spasm" }
+						"1": {
+							"name": "variable.language.label.anonymous.spasm"
+						}
 					}
 				},
 				{
@@ -100,7 +217,10 @@
 					"match": "\\|\\||&&|!=|<<|>>|:=|[=<>!~+\\-*/%^&|#]",
 					"name": "keyword.operator.spasm"
 				},
-				{ "match": "::", "name": "punctuation.accessor.spasm" }
+				{
+					"match": "::",
+					"name": "punctuation.accessor.spasm"
+				}
 			]
 		}
 	}

@@ -171,6 +171,7 @@ class Parser {
 							identifier,
 							fn.operatorToken,
 							fn.params,
+							fn.parens,
 						);
 					}
 					this.#restore(saved);
@@ -717,6 +718,7 @@ class Parser {
 				// paren form is definitions-only). Inside the parens newlines
 				// continue the statement, so a long signature can span lines.
 				let parens: readonly [Token<"(">, Token<")">] | undefined;
+				let headerNewline: Token<"newline">;
 				try {
 					const openingToken =
 						(this.#token.type as TokenType) === "("
@@ -730,7 +732,7 @@ class Parser {
 					if (openingToken) {
 						parens = [openingToken, this.#expect(")")];
 					}
-					this.#expect("newline");
+					headerNewline = this.#expect("newline");
 				} catch (error) {
 					// A broken header: skip the body too, so it isn't parsed as
 					// module-level text (a wall of unrelated errors) - the caller's
@@ -763,6 +765,7 @@ class Parser {
 					nameToken,
 					params,
 					...(parens && { parens }),
+					headerNewline,
 					body,
 				};
 			}
@@ -1746,6 +1749,7 @@ class Parser {
 			this.#token.type === "kwonly" ||
 			this.#token.type === "..."
 		) {
+			const leadingToken = this.#token;
 			// `...name` - the spread parameter, collecting the positional
 			// overflow as a list; everything after it is keyword-only.
 			if (this.#token.type === "...") {
@@ -1770,6 +1774,7 @@ class Parser {
 					}
 				}
 				params.push({
+					leadingToken,
 					outToken: null,
 					nameToken: spreadName,
 					contract: spreadContract,
@@ -1815,6 +1820,7 @@ class Parser {
 				}
 			}
 			params.push({
+				leadingToken,
 				outToken,
 				nameToken: nameTokenParam,
 				contract,
@@ -1895,8 +1901,9 @@ class Parser {
 	#tryFunctionParams(): {
 		params: FunctionParam[];
 		operatorToken: Token<"=">;
+		parens: readonly [Token<"(">, Token<")">];
 	} | null {
-		this.#consume(); // the "("
+		const openingToken = this.#consume() as Token<"(">;
 		const params: FunctionParam[] = [];
 		let keywordOnly = false;
 		while (
@@ -1904,6 +1911,7 @@ class Parser {
 			this.#token.type === "kwonly" ||
 			this.#token.type === "..."
 		) {
+			const leadingToken = this.#token;
 			if (this.#token.type === "...") {
 				if (keywordOnly) return null;
 				keywordOnly = true;
@@ -1926,6 +1934,7 @@ class Parser {
 					}
 				}
 				params.push({
+					leadingToken,
 					nameToken: spreadName,
 					contract: spreadContract,
 					...(spreadContract && {
@@ -1974,6 +1983,7 @@ class Parser {
 				}
 			}
 			params.push({
+				leadingToken,
 				nameToken,
 				contract,
 				...(contract && {
@@ -1989,11 +1999,11 @@ class Parser {
 			this.#consume();
 		}
 		if ((this.#token.type as TokenType) !== ")") return null;
-		this.#consume();
+		const closingToken = this.#consume() as Token<")">;
 		if (this.#token.type !== "=") return null;
 		const operatorToken = this.#token;
 		this.#consume();
-		return { params, operatorToken };
+		return { params, operatorToken, parens: [openingToken, closingToken] };
 	}
 
 	// The shared back half of a definition: RHS expression plus the attribute
@@ -2003,6 +2013,7 @@ class Parser {
 		identifier: Token<"identifier">,
 		operatorToken: Token<"=" | ":=">,
 		params: FunctionParam[] | null,
+		parens?: readonly [Token<"(">, Token<")">],
 	): Assignment {
 		const expression = this.#expression(1);
 		return {
@@ -2010,6 +2021,7 @@ class Parser {
 			identifier,
 			operatorToken,
 			expression,
+			...(parens && { parens }),
 			// `:=`'s tail is `.address`'s parameter list: `size` positional
 			// (`BUF := $600, 128`), the rest keyword-only.
 			attributes: this.#attributeTail(operatorToken.type === ":="),
@@ -2976,6 +2988,8 @@ export interface Assignment {
 	/** Parameters of an expression macro (`DOUBLE(x) = 2 * x`); null for a
 	 * plain definition. */
 	params: FunctionParam[] | null;
+	/** The parameter list's brackets (present with `params`). */
+	parens?: readonly [Token<"(">, Token<")">];
 }
 
 /** `.set name = expr` - update a settable symbol (`.var`) defined above. */
@@ -2989,6 +3003,9 @@ export interface SetDirective {
 
 /** One expression-macro parameter, with an optional default. */
 export interface FunctionParam {
+	/** The parameter's first token as written (`...`, `.kwonly`, or the
+	 * name) - where its leading trivia (doc comments) hangs. */
+	leadingToken: Token;
 	nameToken: Token<"identifier">;
 	/** `name: expr` - the parameter's contract (see MacroParam.contract). */
 	contract?: Expression;
@@ -3473,6 +3490,9 @@ export interface SegmentShorthand {
 /** A macro parameter; `.out` marks the outward channel (the caller's plain
  * identifier receives a definition made by the body). */
 export interface MacroParam {
+	/** The parameter's first token as written (`...`, `.kwonly`, `.out`, or
+	 * the name) - where its leading trivia (doc comments) hangs. */
+	leadingToken: Token;
 	outToken: Token<"out"> | null;
 	nameToken: Token<"identifier">;
 	/** `name: expr` - the parameter's contract, an expression with the
@@ -3496,6 +3516,9 @@ export interface Macro {
 	params: MacroParam[];
 	/** The brackets of the parenthesized parameter-list form, when used. */
 	parens?: readonly [Token<"(">, Token<")">];
+	/** The newline ending the header line (the statement's own `newline` is
+	 * the one after `.endmacro`). */
+	headerNewline: Token<"newline">;
 	body: Statement[];
 }
 

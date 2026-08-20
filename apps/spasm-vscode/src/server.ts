@@ -8,6 +8,9 @@ import {
 	scanExports,
 	SIGNATURES,
 	formatSignature,
+	docMarkdown as renderDoc,
+	type DocBlock,
+	type SignatureSpec,
 	type ScannedExports,
 	type Definition,
 	type Host,
@@ -109,6 +112,8 @@ let lastPublished = new Set<string>();
  */
 let analysis = {
 	definitions: new Map<string, Definition>(),
+	docs: new Map<string, DocBlock>(),
+	signatures: new Map<string, SignatureSpec>(),
 	references: new Map<string, Reference[]>(),
 	moduleScopes: new Map<string, ModuleScope>(),
 	segments: new Map<string, SegmentInfo>(),
@@ -299,6 +304,8 @@ async function validateAll(): Promise<void> {
 	}
 
 	const definitions = new Map<string, Definition>();
+	const docs = new Map<string, DocBlock>();
+	const signatures = new Map<string, SignatureSpec>();
 	const references = new Map<string, Reference[]>();
 	const moduleScopes = new Map<string, ModuleScope>();
 	const segments = new Map<string, SegmentInfo>();
@@ -319,6 +326,14 @@ async function validateAll(): Promise<void> {
 		const result = await assemble(entry.module, hostFor(options), options);
 		for (const message of result.diagnostics) {
 			addMessage(message, entry.module);
+		}
+		// Docs and signatures are entry-invariant (source structure): first
+		// entry wins, like a definition's site.
+		for (const [key, block] of result.docs) {
+			if (!docs.has(key)) docs.set(key, block);
+		}
+		for (const [key, spec] of result.signatures) {
+			if (!signatures.has(key)) signatures.set(key, spec);
 		}
 		for (const [key, definition] of result.definitions) {
 			const existing = definitions.get(key);
@@ -468,6 +483,8 @@ async function validateAll(): Promise<void> {
 	lastPublished = published;
 	analysis = {
 		definitions,
+		docs,
+		signatures,
 		references,
 		moduleScopes,
 		segments,
@@ -1046,26 +1063,24 @@ connection.onHover((params): Hover | null => {
 
 	const text = analysis.texts.get(definition.file);
 	const parts: string[] = [];
+	// The `;;` doc block (a module's is the one at the top of its file),
+	// rendered as markdown: the convention is that doc comments *are*
+	// markdown.
+	const block = analysis.docs.get(hit.symbol);
 	if (definition.kind === "module") {
-		// An import specifier: the module's doc is the leading comment block
-		// at the top of its file, rendered as prose.
-		const doc = text === undefined ? [] : moduleDoc(text);
-		if (doc.length) parts.push(...docMarkdown(doc));
+		if (block) parts.push(...fenceSpasm(renderDoc(block)));
 	} else {
-		const excerpt =
+		const lines =
 			text === undefined
-				? { doc: [], code: [] }
+				? []
 				: definitionExcerpt(text, definition.start, definition.statementEnd);
-		const lines = excerpt.code;
 		// A settable symbol's initializer is just the first value; showing it
 		// beside "last = ..." misleads, so the excerpt keeps `.var name` only.
 		if (definition.kind === "variable" && lines.length) {
 			const head = lines[0]!.replace(/^(\s*\.var\s+\S+)\s*=.*$/i, "$1");
 			lines.splice(0, lines.length, head);
 		}
-		// The doc comment renders as markdown (fenced examples highlight as
-		// spasm); the definition itself stays code.
-		if (excerpt.doc.length) parts.push(...docMarkdown(excerpt.doc), "");
+		if (block) parts.push(...fenceSpasm(renderDoc(block)), "");
 		parts.push("```spasm", ...lines, "```");
 	}
 	// Layout is per-program: when entries converge this symbol to different
@@ -1250,31 +1265,11 @@ connection.onDocumentSymbol((params) => {
 });
 
 /**
- * A module's doc: the leading whole-line comment block at the top of its
- * file (leading blanks skipped, a bare `;` is a paragraph break), with the
- * comment markers stripped - markdown-ready prose.
+ * Rendered doc lines, with one tweak for the hover: a bare ``` fence opens
+ * as spasm, so examples highlight with the extension's own grammar. Fences
+ * with an explicit language keep it.
  */
-function moduleDoc(text: string): string[] {
-	const lines: string[] = [];
-	for (const raw of text.split("\n", 64)) {
-		const line = raw.trim();
-		if (line === "" && lines.length === 0) continue;
-		if (!line.startsWith(";")) break;
-		lines.push(line.replace(/^;+ ?/, ""));
-		if (lines.length >= 24) break;
-	}
-	while (lines.at(-1) === "") lines.pop();
-	return lines;
-}
-
-/**
- * A doc comment's lines (comment markers already stripped) as markdown for
- * the hover: passed through as written - the convention is that doc
- * comments *are* markdown - except that a bare ``` fence opens as spasm, so
- * examples highlight with the extension's own grammar. Fences with an
- * explicit language keep it.
- */
-function docMarkdown(lines: readonly string[]): string[] {
+function fenceSpasm(lines: readonly string[]): string[] {
 	let inFence = false;
 	return lines.map((line) => {
 		const fence = /^(\s*)(```+|~~~+)(.*)$/.exec(line);
@@ -1286,20 +1281,6 @@ function docMarkdown(lines: readonly string[]): string[] {
 		inFence = true;
 		return fence[3]!.trim() === "" ? `${fence[1]}${fence[2]}spasm` : line;
 	});
-}
-
-/** Whether a source line ends in a `;` comment (outside strings). */
-function hasTrailingComment(line: string): boolean {
-	let quoted: '"' | "'" | undefined;
-	for (let i = 0; i < line.length; i++) {
-		const char = line[i]!;
-		if (quoted) {
-			if (char === "\\") i++;
-			else if (char === quoted) quoted = undefined;
-		} else if (char === '"' || char === "'") quoted = char;
-		else if (char === ";") return true;
-	}
-	return false;
 }
 
 /**
@@ -1339,27 +1320,22 @@ function keywordHover(doc: TextDocument, offset: number): Hover | null {
 const EXCERPT_LINE_CAP = 24;
 
 /**
- * The definition at `offset` for the hover: `code` is its logical line -
+ * The definition at `offset` for the hover's code block: its logical line -
  * physical lines through `statementEnd`, the assembler's record of where
  * the statement's (possibly continued) line ends, capped at
  * `EXCERPT_LINE_CAP` lines with the last one kept so a parenthesized macro
  * header still closes - plus, for a label alone on its line, the line it
- * labels; `doc` is the run of whole-line comments above it with the comment
- * markers stripped (capped at 120 lines, for pathological comment walls). A
- * single empty line may sit between the comment block and the definition -
- * so doc comments don't have to touch the `.macro` they describe - unless
- * the definition line carries its own trailing comment; a blank *within* the
- * run still ends it.
+ * labels. (The documentation itself comes from the assembler's `docs`.)
  */
 function definitionExcerpt(
 	text: string,
 	offset: number,
 	statementEnd: number,
-): { doc: string[]; code: string[] } {
+): string[] {
 	const lineStart = (from: number): number =>
 		text.lastIndexOf("\n", from - 1) + 1;
 
-	let start = lineStart(offset);
+	const start = lineStart(offset);
 	const endIndex = text.indexOf("\n", offset);
 	const definitionLine = text
 		.slice(start, endIndex === -1 ? text.length : endIndex)
@@ -1377,27 +1353,6 @@ function definitionExcerpt(
 			statementLines.length - EXCERPT_LINE_CAP,
 			"\t; ...",
 		);
-	}
-
-	// Preceding comment lines belong to the definition; one blank line may
-	// separate them - unless the definition carries its own trailing comment,
-	// which then is its documentation, and a comment block across a gap is
-	// somebody else's.
-	const comments: string[] = [];
-	let separatorBudget = hasTrailingComment(definitionLine) ? 0 : 1;
-	// Generous cap - a documented macro's parameter list runs long, and the
-	// walk is upward, so a cap cuts the *top* of the doc.
-	while (start > 0 && comments.length < 120) {
-		const previousStart = lineStart(start - 1);
-		const line = text.slice(previousStart, start - 1).trim();
-		if (line === "" && comments.length === 0 && separatorBudget > 0) {
-			separatorBudget--;
-			start = previousStart;
-			continue;
-		}
-		if (!line.startsWith(";")) break;
-		comments.unshift(line.replace(/^;+ ?/, ""));
-		start = previousStart;
 	}
 
 	const lines = statementLines;
@@ -1421,7 +1376,7 @@ function definitionExcerpt(
 		}
 	}
 
-	return { doc: comments, code: lines };
+	return lines;
 }
 
 /**

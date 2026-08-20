@@ -838,6 +838,7 @@ connection.onCompletion(async (params) => {
 		definitions: analysis.definitions,
 		moduleScopes: analysis.moduleScopes,
 		segments: analysis.segments,
+		signatures: analysis.signatures,
 	});
 
 	// Explicit replace range covering the word plus a leading `.`, which the
@@ -1092,8 +1093,14 @@ connection.onHover((params): Hover | null => {
 			const head = lines[0]!.replace(/^(\s*\.var\s+\S+)\s*=.*$/i, "$1");
 			lines.splice(0, lines.length, head);
 		}
-		if (block) parts.push(...fenceSpasm(renderDoc(block)), "");
+		// Summary, then the definition, then the rest of the doc - so the
+		// first line says what it is and the signature follows right after,
+		// before any longer prose, sections, and examples.
+		if (block?.summary) parts.push(block.summary, "");
 		parts.push("```spasm", ...lines, "```");
+		if (block && (block.body.length || block.sections.length)) {
+			parts.push("", ...fenceSpasm(renderDoc({ ...block, summary: "" })));
+		}
 	}
 	// Layout is per-program: when entries converge this symbol to different
 	// values, show each with its entry's name.

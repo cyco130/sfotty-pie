@@ -3,6 +3,8 @@ import {
 	DOT_KEYWORDS,
 	SIGNATURES,
 	formatSignature,
+	callContextAt,
+	activeParameter,
 	evaluate,
 	OPCODES,
 	parse,
@@ -12,6 +14,7 @@ import {
 	type EvalEnv,
 	type ModuleScope,
 	type SegmentInfo,
+	type SignatureSpec,
 	type Value,
 } from "@sfotty-pie/spasm";
 
@@ -55,6 +58,8 @@ export interface CompletionInputs {
 	/** Every segment the analysis saw (`.segment(name)`'s view), for name
 	 * completion and value-directed `::` completion. */
 	segments?: Map<string, SegmentInfo>;
+	/** User macro/function signatures, for keyword-argument completion. */
+	signatures?: Map<string, SignatureSpec>;
 }
 
 // Optional label prefixes (named or anonymous), then the word being typed.
@@ -341,14 +346,12 @@ function expressionCompletions(
 	addLocals(out, inputs);
 	addEnclosingMacroParams(out, inputs);
 	addExpressionMacroParams(out, inputs);
-	addKeywordArgs(out, inputs);
 	// At an argument's start inside a call whose positional slots are used
 	// up (or after a keyword), only keywords can follow: offer just them.
 	// Otherwise they join the expression candidates in normal order.
-	const keys = new Map<string, CompletionCandidate>();
-	const keywordsOnly = addCallKeywordArgs(keys, inputs);
-	if (keywordsOnly && keys.size) return [...keys.values()];
-	for (const [label, candidate] of keys) out.set(label, candidate);
+	const call = callKeywordArgs(inputs);
+	if (call?.exclusive && call.keys.size) return [...call.keys.values()];
+	for (const [label, candidate] of call?.keys ?? []) out.set(label, candidate);
 	// The expression builtins: operand constructors/predicates, value
 	// predicates, `.segment()`, `.pop()`.
 	for (const name of BUILTIN_NAMES) {
@@ -373,154 +376,62 @@ function expressionCompletions(
 	return [...out.values()];
 }
 
-// The head of a macro-call line: optional labels, then the callee (possibly
-// `ns::name`), then whitespace - meaning the cursor is in the argument area.
-const CALL_HEAD =
-	/^[ \t]*(?::[ \t]+)?(?:@?[A-Za-z_]\w*[ \t]*:[ \t]+)*(@?[A-Za-z_]\w*(?:::@?[A-Za-z_]\w*)?)[ \t]/;
-
 /**
- * In a macro call's argument area, offer the params as keyword arguments
- * (`aux1:`), skipping ones already given by name on the line.
+ * Inside a call - a statement macro's argument area, an expression macro's
+ * or a builtin's `(...)` - the parameters still available as keyword
+ * arguments (`aux1:`): not given by name already, not filled positionally.
+ * `exclusive` when the cursor is at an argument's start and no positional
+ * can follow (the positional slots are used up, or a keyword came before),
+ * so only keywords make sense there. The call is read by the same scan
+ * signature help uses, so the two agree on what is being called.
  */
-function addKeywordArgs(
-	out: Map<string, CompletionCandidate>,
+function callKeywordArgs(
 	inputs: CompletionInputs,
-): void {
-	const head = CALL_HEAD.exec(inputs.linePrefix)?.[1];
-	if (!head) return;
-	const key = resolveMacroKey(inputs, head);
-	if (key === undefined) return;
-
-	const prefix = key + "\0";
-	for (const [symbol, definition] of inputs.definitions) {
-		if (definition.kind !== "parameter" || !symbol.startsWith(prefix)) {
-			continue;
-		}
-		const name = symbol.slice(prefix.length);
-		if (name.includes("\0")) continue;
-		// Already given by name on this line?
-		if (new RegExp(`\\b${name}[ \\t]*:`).test(inputs.linePrefix)) continue;
-		out.set(name + ":", { label: name + ":", kind: KIND.variable });
+): { keys: Map<string, CompletionCandidate>; exclusive: boolean } | undefined {
+	const word = /@?\w*$/.exec(inputs.linePrefix)?.[0] ?? "";
+	const call = callContextAt(
+		inputs.text,
+		inputs.offset - word.length,
+		inputs.path,
+	);
+	if (!call) return undefined;
+	let spec: SignatureSpec | undefined;
+	if (call.kind === "builtin") {
+		const registry = SIGNATURES.get(call.callee.slice(1).toLowerCase());
+		if (registry?.kind === "builtin") spec = registry;
+	} else {
+		const key =
+			call.kind === "macro"
+				? resolveMacroKey(inputs, call.callee)
+				: resolveSymbolKey(inputs, call.callee);
+		if (key !== undefined) spec = inputs.signatures?.get(key);
 	}
-}
-
-/**
- * Inside the innermost open call `(...)` on the line - a builtin's
- * (`.dump_text(...`) or an expression macro's (`F(...`, `ns::F(...`) - offer
- * its parameters as keyword arguments (`until:`), from the signature
- * registry or the function's own parameter definitions, skipping ones
- * already given by name. Everything with a signature, one mechanism.
- */
-function addCallKeywordArgs(
-	out: Map<string, CompletionCandidate>,
-	inputs: CompletionInputs,
-): boolean {
-	const call = innermostOpenCall(inputs.linePrefix);
-	if (!call) return false;
-	const given = inputs.linePrefix.slice(call.argsStart);
-	// The arguments written so far, split at the call's own commas; the
-	// cursor is at an argument's start when the current one is a bare word.
-	const args = splitTopLevel(given);
-	const current = args[args.length - 1] ?? "";
-	const atArgumentStart = /^[ \t]*@?\w*$/.test(current);
-	const isKeyword = (arg: string) => /^[ \t]*@?\w+[ \t]*:/.test(arg);
-	const positionalsGiven = args
-		.slice(0, -1)
-		.filter((a) => !isKeyword(a)).length;
-	const sawKeyword = args.slice(0, -1).some(isKeyword);
-	const offer = (name: string, detail?: string, documentation?: string) => {
-		if (new RegExp(`\\b${name}[ \\t]*:`).test(given)) return;
-		out.set(name + ":", {
-			label: name + ":",
+	if (!spec) return undefined;
+	const keys = new Map<string, CompletionCandidate>();
+	const spreadAt = spec.params.findIndex((p) => p.spread);
+	spec.params.forEach((param, index) => {
+		if (call.given.includes(param.name)) return;
+		// A slot already filled positionally isn't offered.
+		const positionalSlot =
+			spreadAt >= 0 ? index < spreadAt : !param.keywordOnly;
+		if (positionalSlot && index < call.positionals) return;
+		const detail = [
+			param.contract ?? param.type ?? "",
+			param.default === undefined ? "" : `= ${param.default}`,
+		]
+			.filter(Boolean)
+			.join(" ");
+		keys.set(param.name + ":", {
+			label: param.name + ":",
 			kind: KIND.variable,
 			...(detail && { detail }),
-			...(documentation && { documentation }),
+			...(param.doc && { documentation: param.doc }),
 		});
-	};
-	let positionalCount: number;
-	if (call.callee.startsWith(".")) {
-		const spec = SIGNATURES.get(call.callee.slice(1).toLowerCase());
-		if (!spec || spec.kind !== "builtin") return false;
-		positionalCount = spec.params.filter((p) => !p.keywordOnly).length;
-		spec.params.forEach((param, i) => {
-			// A slot already filled positionally isn't offered.
-			if (!param.keywordOnly && i < positionalsGiven) return;
-			offer(
-				param.name,
-				`${param.type ?? ""}${param.default === undefined ? "" : ` = ${param.default}`}`.trim(),
-				param.doc,
-			);
-		});
-	} else {
-		// A user function: its params are symbols under its name, in
-		// definition order.
-		const key = resolveSymbolKey(inputs, call.callee);
-		if (key === undefined) return false;
-		const prefix = key + "\0";
-		const names: string[] = [];
-		for (const [symbol, definition] of inputs.definitions) {
-			if (definition.kind !== "parameter" || !symbol.startsWith(prefix)) {
-				continue;
-			}
-			const name = symbol.slice(prefix.length);
-			if (name.includes("\0")) continue;
-			names.push(name);
-		}
-		positionalCount = names.length;
-		names.forEach((name, i) => {
-			if (i < positionalsGiven) return;
-			offer(name);
-		});
-	}
-	return atArgumentStart && (sawKeyword || positionalsGiven >= positionalCount);
-}
-
-/** Split text at commas outside brackets and strings. */
-function splitTopLevel(text: string): string[] {
-	const parts: string[] = [];
-	let depth = 0;
-	let quote: string | undefined;
-	let start = 0;
-	for (let i = 0; i < text.length; i++) {
-		const char = text[i]!;
-		if (quote) {
-			if (char === "\\") i++;
-			else if (char === quote) quote = undefined;
-			continue;
-		}
-		if (char === '"' || char === "'") quote = char;
-		else if (char === "(" || char === "{" || char === "[") depth++;
-		else if (char === ")" || char === "}" || char === "]") depth--;
-		else if (char === "," && depth === 0) {
-			parts.push(text.slice(start, i));
-			start = i + 1;
-		}
-	}
-	parts.push(text.slice(start));
-	return parts;
-}
-
-/** The innermost `(` still open on the line, and the callee written before
- * it (`.name`, `name`, or `ns::name`); undefined when not inside a call. */
-function innermostOpenCall(
-	linePrefix: string,
-): { callee: string; argsStart: number } | undefined {
-	const stack: number[] = [];
-	for (let i = 0; i < linePrefix.length; i++) {
-		const char = linePrefix[i];
-		if (char === "(" || char === "{" || char === "[") stack.push(i);
-		else if (char === ")" || char === "}" || char === "]") stack.pop();
-	}
-	while (stack.length) {
-		const at = stack.pop()!;
-		if (linePrefix[at] !== "(") return undefined; // inside a list/dict, not a call
-		const head = /(\.?@?[A-Za-z_]\w*(?:::@?[A-Za-z_]\w*)*)[ \t]*$/.exec(
-			linePrefix.slice(0, at),
-		);
-		if (head) return { callee: head[1]!, argsStart: at + 1 };
-		return undefined; // `(` of grouping, not a call
-	}
-	return undefined;
+	});
+	const exclusive =
+		call.argumentTokens === 0 &&
+		(call.afterKeyword || activeParameter(spec.params, call) === undefined);
+	return { keys, exclusive };
 }
 
 /** The scope inputs name resolution needs (signature help shares them). */

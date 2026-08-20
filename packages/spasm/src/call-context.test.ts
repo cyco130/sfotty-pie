@@ -27,7 +27,15 @@ describe("callContextAt", () => {
 			positionals: 1,
 			keyword: "mode",
 		});
-		expect(at("\topen _, mode: #4 |")).toMatchObject({ keyword: "mode" });
+		expect(at("\topen _, mode: #4 |")).toMatchObject({
+			keyword: "mode",
+			given: ["mode"],
+			argumentTokens: 3,
+		});
+		expect(at("\topen _, mode: #4, |")).toMatchObject({
+			given: ["mode"],
+			argumentTokens: 0,
+		});
 	});
 
 	test("labels, namespaced callees, and register suffixes", () => {

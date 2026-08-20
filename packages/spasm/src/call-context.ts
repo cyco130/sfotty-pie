@@ -26,6 +26,10 @@ export interface CallContext {
 	/** Whether a keyword argument precedes the cursor's argument (a further
 	 * positional would be an error). */
 	afterKeyword: boolean;
+	/** The keywords given so far in this call (the cursor's included). */
+	given: readonly string[];
+	/** Tokens of the cursor's argument written so far (0 = at its start). */
+	argumentTokens: number;
 }
 
 interface Frame {
@@ -35,6 +39,7 @@ interface Frame {
 	positionals: number;
 	keyword?: string;
 	afterKeyword: boolean;
+	given: string[];
 	/** Tokens seen in the cursor's argument so far. */
 	argTokens: number;
 	/** Brackets opened inside the current argument, not yet closed. */
@@ -113,16 +118,7 @@ export function callContextAt(
 		const next = tokens[j]?.type;
 		// A definition, not a call.
 		if (next === "=" || next === ":=" || next === "==") return undefined;
-		frames.push({
-			kind: "macro",
-			callee,
-			calleeSpan,
-			positionals: 0,
-			afterKeyword: false,
-			argTokens: 0,
-			depth: 0,
-			ternary: 0,
-		});
+		frames.push(frame("macro", callee, calleeSpan));
 		headEnd = j - 1;
 		i = j;
 	} else {
@@ -216,6 +212,7 @@ export function callContextAt(
 			!hugsSign(tokens[i + 1]!, tokens[i + 2])
 		) {
 			top.keyword = token.text;
+			top.given.push(token.text);
 			top.argTokens = 1;
 			i++; // the colon
 			continue;
@@ -232,6 +229,8 @@ export function callContextAt(
 		positionals: top.positionals,
 		...(top.keyword !== undefined && { keyword: top.keyword }),
 		afterKeyword: top.afterKeyword,
+		given: top.given,
+		argumentTokens: top.argTokens,
 	};
 }
 
@@ -246,6 +245,7 @@ function frame(
 		calleeSpan,
 		positionals: 0,
 		afterKeyword: false,
+		given: [],
 		argTokens: 0,
 		depth: 0,
 		ternary: 0,

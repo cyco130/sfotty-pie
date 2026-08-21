@@ -136,7 +136,9 @@ Free names of macros that are never expanded are still checked structurally at t
 
 The exported-macro mechanism is also the **output-format channel**: lib.s exports `output_sfotty_exe start`, whose body defines the segments and the OUTPUT script; each program calls it once, passing its entry label.
 
-## Syntax decisions worth knowing
+## Tests (`.test` / `spasm test`)
+
+[src/testing.ts](src/testing.ts) owns the transform, [src/test-command.ts](src/test-command.ts) the command. A `.test` block parses to a `test-block` statement that normal assembly strips at the one funnel (`assembleModules`, so the default-output wrapper's reload can't resurrect it). A test build passes `options.test = { module, name }`: the named block is rewritten in place into `.group` / `.code` / `.export __spasm_test__:` / body / `rts` / `.endgroup` (token clones keep the body's positions), its `.expect`s are lifted into `Expectation`s (the text plus the next statement's span), the other blocks are stripped, and a synthetic wrapper module (`testWrapperIdFor`/`testWrapperSource`, served through `wrappingHost` like the default output's) is the entry: `jsr` the routine, then the host's exit convention (`sta $0200` with 0 on sfotty). The runner matches each expectation to a diagnostic in the same file whose span overlaps the statement and whose message contains the text; a static test stops there, a runtime one writes the image plus sidecar to a temp directory and spawns the host (`-g --max-cycles=N`), reading its exit code: 0 pass, 2 assert/crash, 3 cycle limit.
 
 - **`=` vs `:=`.** `name = expr` defines a _constant_; `name := expr` (and `name:`) defines a _label_ (address-valued). The kind is recorded on the symbol; it carries no behavior yet but is the hook for future address attributes.
 - **`::`, not `.`, for dictionary/scope access.** A member dot would collide with the dotted-keyword lexing (`.byte`, `.word`), so access uses `::` (ca65-style): `NOTES::C4`. Resolution is value-directed (see Values).
@@ -192,5 +194,7 @@ All four samples (hello/echo/cat/guess) now assemble and run. Not yet built (rou
 | [src/layout.ts](src/layout.ts)                     | `Segment` and `render` - the segment/OUTPUT layout engine.                                                                                                                         |
 | [src/assemble.ts](src/assemble.ts)                 | The orchestrator: `assemble()`, `collect`, and the multipass loop.                                                                                                                 |
 | [src/cli.ts](src/cli.ts)                           | The `spasm` CLI (`bin`): `spasm INPUT -o OUTPUT` over an async fs host.                                                                                                            |
+| [src/testing.ts](src/testing.ts)                   | `.test` blocks: stripping, the selected block's transform, `.expect` lifting, the host wrapper source.                                                                             |
+| [src/test-command.ts](src/test-command.ts)         | `spasm test`: discovery, per-test builds, expectation matching, running in the host.                                                                                               |
 | [src/utils.ts](src/utils.ts)                       | Tiny helpers (`impossible` exhaustiveness check, `assume`).                                                                                                                        |
 | [src/index.ts](src/index.ts)                       | Public API.                                                                                                                                                                        |

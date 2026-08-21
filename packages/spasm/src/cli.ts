@@ -14,8 +14,14 @@ import {
 } from "./index.ts";
 import { createFileHost } from "./file-host.ts";
 import { formatForOutput } from "./default-output.ts";
+import { testCommand } from "./test-command.ts";
 
 async function main(): Promise<void> {
+	// `spasm test ...` is its own command (test-command.ts).
+	if (process.argv[2] === "test") {
+		await testCommand(process.argv.slice(3));
+		return;
+	}
 	const { values, positionals } = parseArgs({
 		options: {
 			output: { type: "string", short: "o", multiple: true },

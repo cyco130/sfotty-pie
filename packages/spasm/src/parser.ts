@@ -509,6 +509,52 @@ class Parser {
 				this.#consume();
 				return { type: "group", groupToken: token };
 			}
+
+			// `.test "name"[, static: 1]` ... `.endtest` (see TestBlock).
+			case "test": {
+				this.#consume();
+				const nameToken = this.#expect("string");
+				let staticExpression: Expression | undefined;
+				if ((this.#token.type as TokenType) === ",") {
+					this.#consume();
+					const key = this.#expect("identifier");
+					if (key.text !== "static") {
+						const error = new ParseError(key, ['"static"']);
+						error.message = `\`.test\` takes \`static: 1\` only, not "${key.text}"`;
+						throw error;
+					}
+					this.#expect(":");
+					staticExpression = this.#expression(1);
+				}
+				this.#expect("newline");
+				const body: Statement[] = [];
+				while (
+					(this.#token.type as TokenType) !== "endtest" &&
+					(this.#token.type as TokenType) !== "eof"
+				) {
+					const parsed = this.#bodyStatement();
+					if (parsed) body.push(parsed);
+				}
+				const endtestToken = this.#expect("endtest");
+				return {
+					type: "test-block",
+					testToken: token,
+					nameToken,
+					...(staticExpression && { staticExpression }),
+					body,
+					endtestToken,
+				};
+			}
+
+			// `.expect "text"` - see ExpectDirective.
+			case "expect": {
+				this.#consume();
+				return {
+					type: "expect-directive",
+					keywordToken: token,
+					message: this.#expression(1),
+				};
+			}
 			case "endgroup": {
 				this.#consume();
 				return { type: "endgroup", endgroupToken: token };
@@ -707,6 +753,7 @@ class Parser {
 			case "endif":
 			case "endfor":
 			case "endrepeat":
+			case "endtest":
 			case "endscope": {
 				const error = new ParseError(token, ["a statement"]);
 				error.code = Codes.StrayConditionalKeyword;
@@ -715,9 +762,11 @@ class Parser {
 						? "for"
 						: token.type === "endrepeat"
 							? "repeat"
-							: token.type === "endscope"
-								? "scope"
-								: "if"
+							: token.type === "endtest"
+								? "test"
+								: token.type === "endscope"
+									? "scope"
+									: "if"
 				}\``;
 				throw error;
 			}
@@ -2987,6 +3036,8 @@ export interface ExpansionSite {
 
 export type StatementContent =
 	| ArgumentTouch
+	| TestBlock
+	| ExpectDirective
 	| Instruction
 	| Org
 	| Byte
@@ -3690,6 +3741,31 @@ export interface Export {
 	 * (define a label here and export it). */
 	nameToken?: Token<"identifier">;
 	definesLabel?: boolean;
+}
+
+/**
+ * `.test "name"[, static: 1]` ... `.endtest` - a test block: parsed, and
+ * otherwise ignored by normal assembly (no expansion, no layout, no cost to
+ * importers); `spasm test` builds each block as its own program with the
+ * enclosing module's scope visible. `static: 1` means assemble and lay out
+ * only, never run.
+ */
+export interface TestBlock {
+	type: "test-block";
+	testToken: Token<"test">;
+	nameToken: Token<"string">;
+	/** The `static:` argument, when given. */
+	staticExpression?: Expression;
+	body: Statement[];
+	endtestToken: Token<"endtest">;
+}
+
+/** `.expect "text"` inside a test block: the next statement must produce a
+ * diagnostic whose message contains `text`. */
+export interface ExpectDirective {
+	type: "expect-directive";
+	keywordToken: Token<"expect">;
+	message: Expression;
 }
 
 /** `.res count` reserves zeros; `.fill count, value` (same node, `fill`

@@ -95,6 +95,9 @@ export interface AssembleOptions {
 	/** Internal: the default output's wrapper module, set by the assembler
 	 * for itself when it wraps an entry. */
 	wrapper?: import("./default-output.ts").WrapperInfo;
+	/** `spasm test`: build this one test block of `module` as the program
+	 * (see testing.ts); every other test block is dropped. */
+	test?: { module: string; name: string };
 }
 
 /** The extension-to-target inference the CLI uses when no target is given:

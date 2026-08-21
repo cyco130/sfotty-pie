@@ -225,6 +225,9 @@ export const Codes = {
 	OutWithVar: "SP1010",
 	WithRequiresDict: "SP2103",
 	NoSuchMember: "SP2104",
+	TestNotAtRoot: "SP3066",
+	ExpectOutsideTest: "SP3067",
+	NoSuchTest: "SP3068",
 
 	// 5xxx - modules
 	ImportCycle: "SP5001",

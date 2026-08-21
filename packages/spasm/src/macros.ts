@@ -3523,7 +3523,7 @@ function tokenSpan(token: {
 	return [token.start, token.end];
 }
 
-function statementSpan(statement: Statement): readonly [number, number] {
+export function statementSpan(statement: Statement): readonly [number, number] {
 	const label = statement.labels[0];
 	return label ? tokenSpan(label.identifier) : [0, 0];
 }

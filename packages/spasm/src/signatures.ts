@@ -326,6 +326,16 @@ const SPECS: SignatureSpec[] = [
 	},
 	{ name: "endgroup", kind: "block", params: [], doc: "Close a `.group`." },
 	{
+		name: "test",
+		kind: "block",
+		params: [
+			p("name", "string"),
+			kw("static", "integer", "0", "1: assemble and lay out only, never run"),
+		],
+		doc: 'Open a test block (`.endtest` closes): ignored by normal assembly, built and run as its own program by `spasm test`, with the module\'s scope visible. Inside, `.expect "text"` before a statement requires that statement to raise a diagnostic containing the text; `rts` from the body passes, a failed `.dbgassert` or a crash fails.',
+	},
+	{ name: "endtest", kind: "block", params: [], doc: "Close a `.test` block." },
+	{
 		name: "scope",
 		kind: "block",
 		params: [p("name", "symbol")],

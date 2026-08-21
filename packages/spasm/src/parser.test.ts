@@ -97,6 +97,10 @@ function content(c: StatementContent): string {
 			return "<contract-check>";
 		case "argument-touch": // synthesized at expansion, never parsed
 			return "<argument-touch>";
+		case "test-block":
+			return `.test ${c.nameToken.text}${c.staticExpression ? ", static: " + expr(c.staticExpression) : ""} / ${c.body.length} statements`;
+		case "expect-directive":
+			return `.expect ${expr(c.message)}`;
 		case "destructure":
 			return `{ ${c.names
 				.map(

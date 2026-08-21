@@ -322,6 +322,12 @@ async function main() {
 		dump();
 		process.exit(2);
 	}
+
+	// The loop only ends this way by running out of cycles: the program
+	// never wrote EXIT.
+	console.error("Cycle limit reached");
+	dump();
+	process.exit(3);
 }
 
 main().catch((error) => {

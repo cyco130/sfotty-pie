@@ -27,6 +27,7 @@ import {
 	type SegmentInfo,
 } from "./evaluate.ts";
 import { render, Segment, type Item } from "./layout.ts";
+import { selectTest, stripTestBlocks, type Expectation } from "./testing.ts";
 import { loadModules, type Host, type LoadedModule } from "./loader.ts";
 import {
 	directNames,
@@ -142,6 +143,8 @@ export interface AssembleResult {
 	 * tooling like completion. */
 	moduleScopes: Map<string, ModuleScope>;
 	diagnostics: Message[];
+	/** A test build's lifted `.expect`s (see testing.ts); empty otherwise. */
+	expectations: Expectation[];
 	/** Runtime debug records (`.dbgtrace`/`.dbgassert`), for the sidecar. */
 	debugInfo: DebugInfo;
 	/** Every segment of the converged pass: declared attributes and where it
@@ -553,6 +556,28 @@ function assembleModules(
 	options?: AssembleOptions,
 ): AssembleResult {
 	const target = resolveTarget(options);
+	// A test build: the selected block becomes its module's exported routine
+	// (see testing.ts); then every test block is stripped - parsed and
+	// otherwise absent. Here, the one funnel: the default-output wrapper
+	// reloads the modules, so an earlier transform would be lost.
+	let expectations: Expectation[] = [];
+	if (options?.test) {
+		const under = loaded.find((m) => m.id === options.test!.module);
+		const lifted = under && selectTest(under, options.test.name);
+		if (lifted) {
+			expectations = lifted;
+		} else {
+			priorDiagnostics.push({
+				type: "error",
+				code: Codes.NoSuchTest,
+				start: 0,
+				end: 0,
+				message: `No test block named "${options.test.name}"`,
+				file: options.test.module,
+			});
+		}
+	}
+	stripTestBlocks(loaded);
 	// Macro expansion is static and runs once, before the multipass.
 	const expandReport: Reporter = (code, message, span, file, options) => {
 		priorDiagnostics.push({
@@ -1588,6 +1613,7 @@ function assembleModules(
 			[...outputs].map(([name, bytes]) => [name, new Uint8Array(bytes)]),
 		),
 		debugInfos,
+		expectations,
 		symbols: scopes.resolvedFor(entryId),
 		definitions,
 		docs,
@@ -2903,6 +2929,24 @@ function collect(
 					collectBody(arm?.body ?? [], scope, "an `.if` arm", false);
 					break;
 				}
+				case "test-block":
+					// Root-level blocks were stripped or selected before this;
+					// one still here is nested where it cannot be.
+					report(
+						Codes.TestNotAtRoot,
+						"A `.test` block must be at the module's root",
+						[content.testToken.start, content.testToken.end],
+						content.testToken.origin ?? moduleId,
+					);
+					break;
+				case "expect-directive":
+					report(
+						Codes.ExpectOutsideTest,
+						"`.expect` is only meaningful inside a `.test` block",
+						[content.keywordToken.start, content.keywordToken.end],
+						content.keywordToken.origin ?? moduleId,
+					);
+					break;
 				case "dbgtrace":
 				case "dbgassert": {
 					// Zero bytes, no location advance: fold the expressions

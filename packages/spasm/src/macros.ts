@@ -1032,6 +1032,15 @@ function matchArguments(
 			}
 			continue;
 		}
+		if (param.varToken && nameOfOperand(arg) === undefined) {
+			report(
+				Codes.VarArgumentShape,
+				`Argument for \`.var\` parameter "${param.nameToken.text}" must be the name of a \`.var\` symbol`,
+				getOperandLocation(arg),
+				file,
+			);
+			return undefined;
+		}
 		if (param.outToken && nameOfOperand(arg) === undefined) {
 			report(
 				Codes.OutArgumentShape,
@@ -1177,17 +1186,29 @@ function validateParams(macro: Macro, report: Reporter, file: string): void {
 	}
 	const direct = new Set<string>();
 	const inArm = new Set<string>();
+	// Names the body `.set`s: a plain parameter there is bound by value and
+	// would read stale - it wants `.var`.
+	const assigned = new Set<string>();
 	const walk = (
 		statements: readonly Statement[],
 		insideArm: boolean,
 		perIteration = false,
 	): void => {
-		if (perIteration) return; // a loop body's definitions reach nobody
+		if (perIteration) {
+			// A loop body's definitions reach nobody - but its `.set`s do.
+			for (const statement of statements) {
+				if (statement.content?.type === "set") {
+					assigned.add(statement.content.identifier.text);
+				}
+			}
+			return;
+		}
 		const defs = insideArm ? inArm : direct;
 		for (const statement of statements) {
 			for (const label of statement.labels) defs.add(label.identifier.text);
 			const content = statement.content;
 			if (content?.type === "assignment") defs.add(content.identifier.text);
+			if (content?.type === "set") assigned.add(content.identifier.text);
 			if (content?.type === "destructure") {
 				for (const local of destructureLocals(content.names)) {
 					defs.add(local.text);
@@ -1225,6 +1246,13 @@ function validateParams(macro: Macro, report: Reporter, file: string): void {
 			report(
 				Codes.ParamNeedsOut,
 				`Parameter "${name}" is defined in the macro body - declare it \`.out\``,
+				tokenSpan(param.nameToken),
+				file,
+			);
+		} else if (!param.varToken && assigned.has(name)) {
+			report(
+				Codes.ParamNeedsVar,
+				`Parameter "${name}" is \`.set\` in the macro body - declare it \`.var\` to bind the caller's variable by name`,
 				tokenSpan(param.nameToken),
 				file,
 			);
@@ -1501,6 +1529,13 @@ function expandCall(
 			});
 			return;
 		}
+		// A `.var` parameter binds by *name*: no cell, the identifier splices
+		// as written, so `.set` writes the caller's variable and every read
+		// sees its current value.
+		if (param.varToken) {
+			subst.set(param.nameToken.text, { kind: "operand", operand: arg });
+			return;
+		}
 		subst.set(param.nameToken.text, {
 			kind: "operand",
 			operand: arg,
@@ -1542,7 +1577,7 @@ function expandCall(
 	const checks: Statement[] = [];
 	for (const [i, param] of macro.params.entries()) {
 		const arg = args[i]!;
-		if (param.outToken || isBlankOperand(arg)) continue;
+		if (param.outToken || param.varToken || isBlankOperand(arg)) continue;
 		const occurrence = structuredClone(param.nameToken);
 		const expression = substituteExpr(occurrence, subst, definingId, report);
 		if (expression === occurrence) continue; // not an operand (unreachable)

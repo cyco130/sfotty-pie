@@ -1802,6 +1802,7 @@ class Parser {
 			this.#token.type === "out" ||
 			this.#token.type === "kwonly" ||
 			this.#token.type === "operand" ||
+			this.#token.type === "var" ||
 			this.#token.type === "..."
 		) {
 			const leadingToken = this.#token;
@@ -1814,6 +1815,7 @@ class Parser {
 			if (modifiers.kwonly) keywordOnly = true;
 			const outToken = modifiers.out ?? null;
 			const operandToken = modifiers.operand;
+			const varToken = modifiers.var;
 			// `...name` - the spread parameter, collecting the positional
 			// overflow as a list; everything after it is keyword-only.
 			if ((this.#token.type as TokenType) === "...") {
@@ -1822,10 +1824,10 @@ class Parser {
 						"a parameter (the spread parameter comes before the keyword-only ones)",
 					]);
 				}
-				if (outToken) {
+				if (outToken ?? varToken) {
 					const error = new ParseError(this.#token, ["a parameter name"]);
 					error.code = Codes.OutArgumentShape;
-					error.message = "`.out` cannot mark the spread parameter";
+					error.message = `\`.${outToken ? "out" : "var"}\` cannot mark the spread parameter`;
 					throw error;
 				}
 				keywordOnly = true;
@@ -1883,6 +1885,7 @@ class Parser {
 				leadingToken,
 				outToken,
 				...(operandToken && { operandToken }),
+				...(varToken && { varToken }),
 				nameToken: nameTokenParam,
 				contract,
 				defaultOperand,
@@ -1904,7 +1907,8 @@ class Parser {
 			if (
 				token.type !== "kwonly" &&
 				token.type !== "out" &&
-				token.type !== "operand"
+				token.type !== "operand" &&
+				token.type !== "var"
 			) {
 				break;
 			}
@@ -1925,6 +1929,18 @@ class Parser {
 			error.code = Codes.OutWithOperand;
 			error.message =
 				"`.out` and `.operand` cannot combine - an `.out` argument is a name, not a value";
+			throw error;
+		}
+		// `.var` names a settable symbol: neither a fresh name (`.out`) nor a
+		// value (`.operand`).
+		const clash = seen.var && (seen.out ?? seen.operand);
+		if (seen.var && clash) {
+			const error = new ParseError(
+				seen.var.start > clash.start ? seen.var : clash,
+				["a parameter name"],
+			);
+			error.code = Codes.OutWithVar;
+			error.message = `\`.var\` and \`.${clash.type}\` cannot combine - a \`.var\` argument is the name of a settable symbol`;
 			throw error;
 		}
 		return seen;
@@ -2025,7 +2041,7 @@ class Parser {
 				if (error instanceof ParseError) return null;
 				throw error;
 			}
-			if (modifiers.out) return null;
+			if (modifiers.out || modifiers.var) return null;
 			if ((this.#token.type as TokenType) === "...") {
 				if (keywordOnly) return null;
 				keywordOnly = true;
@@ -2892,6 +2908,7 @@ interface ParamModifiers {
 	kwonly?: Token<"kwonly">;
 	out?: Token<"out">;
 	operand?: Token<"operand">;
+	var?: Token<"var">;
 }
 
 /**
@@ -3658,6 +3675,10 @@ export interface MacroParam {
 	 * argument is read as an address, the way an instruction reads its
 	 * operand; everything else is taken as written. */
 	operandToken?: Token<"operand">;
+	/** `.var name`: the argument is the name of a settable symbol (a
+	 * `.var`), bound by name - the body's `.set name = ...` writes the
+	 * caller's variable and its reads see the current value. */
+	varToken?: Token<"var">;
 	nameToken: Token<"identifier">;
 	/** `name: expr` - the parameter's contract, an expression with the
 	 * macro's parameters in scope, checked per call (see ContractCheck).

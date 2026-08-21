@@ -220,6 +220,9 @@ export const Codes = {
 	DirectiveInScope: "SP4021",
 	ContractViolated: "SP4023",
 	ContractOnOut: "SP4024",
+	ParamNeedsVar: "SP4026",
+	VarArgumentShape: "SP4027",
+	OutWithVar: "SP1010",
 
 	// 5xxx - modules
 	ImportCycle: "SP5001",

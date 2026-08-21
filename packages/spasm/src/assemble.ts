@@ -13,6 +13,7 @@ import {
 	constructAddress,
 	evaluate,
 	evaluateAddressAttributes,
+	describeFailedCondition,
 	formatReason,
 	operandShape,
 	reasonNotes,
@@ -3310,11 +3311,14 @@ function collect(
 						break;
 					}
 					if (condition !== 0n) break; // holds
+					// A predicate's reason about its subject; else what the
+					// condition's own shape says it wanted.
 					const reason = reasonSlot.value;
 					let message =
 						reason?.subject !== undefined
 							? `\`${reason.subject}\` ${formatReason(reason)}`
-							: "Assertion failed";
+							: (describeFailedCondition(content.condition, env) ??
+								"Assertion failed");
 					if (content.message) {
 						const value = evaluate(content.message, env);
 						if (value === undefined) break; // resolves or strict-reports

@@ -1402,6 +1402,62 @@ function claim(
 	return result;
 }
 
+/**
+ * What a failed `.assert` wanted, from the condition's shape when no
+ * predicate left a reason: a comparison names its sides as written and the
+ * value it got ("`n` must be above `0`, it is `-3`"), a negation "must not
+ * hold", anything else "must hold". Undefined when the condition cannot be
+ * quoted (no source text).
+ */
+export function describeFailedCondition(
+	condition: Expression,
+	env: EvalEnv,
+): string | undefined {
+	let expr = condition;
+	while (expr.type === "grouped-expression") expr = expr.expression;
+	const shown = (e: Expression, value: Value | undefined): string => {
+		const text = writtenAs(e, env);
+		if (text !== undefined) return `\`${text}\``;
+		return value === undefined ? "the value" : `\`${formatStatic(value)}\``;
+	};
+	if (expr.type === "infix-expression" && expr.operator.type in FAILED_VERBS) {
+		const verb = FAILED_VERBS[expr.operator.type as keyof typeof FAILED_VERBS];
+		const lv = evaluate(expr.left, env);
+		const rv = evaluate(expr.right, env);
+		const got = lv === undefined ? "" : `, it is \`${formatStatic(lv)}\``;
+		return `${shown(expr.left, lv)} must ${verb} ${shown(expr.right, rv)}${got}`;
+	}
+	if (expr.type === "prefix-expression" && expr.operator.type === "!") {
+		let operand = expr.expression;
+		while (operand.type === "grouped-expression") operand = operand.expression;
+		const inner = writtenAs(operand, env);
+		return inner === undefined ? undefined : `\`${inner}\` must not hold`;
+	}
+	const text = writtenAs(expr, env);
+	return text === undefined ? undefined : `\`${text}\` must hold`;
+}
+
+const FAILED_VERBS = {
+	"=": "be",
+	"!=": "not be",
+	"<": "be below",
+	"<=": "be at most",
+	">": "be above",
+	">=": "be at least",
+} as const;
+
+/** A static value for a diagnostic: integers in decimal, addresses in hex,
+ * strings quoted, the rest by kind. */
+function formatStatic(value: Value): string {
+	if (typeof value === "bigint") return value.toString();
+	if (typeof value === "string") return JSON.stringify(value);
+	if (isAddressValue(value)) return `$${value.base.toString(16).toUpperCase()}`;
+	if (typeof value === "object" && value.type === "unique") {
+		return `.unique("${value.name}")`;
+	}
+	return aKind(value);
+}
+
 /** An expression as written, for a reason's subject; undefined without
  * source text (a value spliced in with none). */
 function writtenAs(expr: Expression, env: EvalEnv): string | undefined {

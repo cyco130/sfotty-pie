@@ -5743,7 +5743,11 @@ describe("collect-time evaluation errors in macro expansions", () => {
 describe(".assert", () => {
 	test("a holding assertion is silent; a failing one reports", () => {
 		expect(asm(".assert 1 = 1\n.byte 5\n").messages).toEqual([]);
-		expect(asm(".assert 1 = 2\n").messages).toEqual(["Assertion failed"]);
+		expect(asm(".assert 1 = 2\n").messages).toEqual([
+			"`1` must be `2`, it is `1`",
+		]);
+		// A condition with no shape to describe keeps the generic text.
+		expect(asm("K = 0\n.assert K\n").messages).toEqual(["`K` must hold"]);
 	});
 
 	test("the message is optional and must be a string", () => {

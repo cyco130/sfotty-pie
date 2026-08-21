@@ -1795,16 +1795,32 @@ class Parser {
 			this.#token.type === "identifier" ||
 			this.#token.type === "out" ||
 			this.#token.type === "kwonly" ||
+			this.#token.type === "addr" ||
 			this.#token.type === "..."
 		) {
 			const leadingToken = this.#token;
+			// Modifiers, in any order, each at most once: `.kwonly` (this
+			// parameter and everything after it are keyword-only), `.out`
+			// (the argument is a name the body defines), `.addr` (a
+			// memory-operand position). `.out` and `.addr` exclude each
+			// other - a name is not a value.
+			const modifiers = this.#paramModifiers();
+			if (modifiers.kwonly) keywordOnly = true;
+			const outToken = modifiers.out ?? null;
+			const addrToken = modifiers.addr;
 			// `...name` - the spread parameter, collecting the positional
 			// overflow as a list; everything after it is keyword-only.
-			if (this.#token.type === "...") {
-				if (keywordOnly) {
+			if ((this.#token.type as TokenType) === "...") {
+				if (keywordOnly && !modifiers.kwonly) {
 					throw new ParseError(this.#token, [
 						"a parameter (the spread parameter comes before the keyword-only ones)",
 					]);
+				}
+				if (outToken) {
+					const error = new ParseError(this.#token, ["a parameter name"]);
+					error.code = Codes.OutArgumentShape;
+					error.message = "`.out` cannot mark the spread parameter";
+					throw error;
 				}
 				keywordOnly = true;
 				this.#consume();
@@ -1824,6 +1840,7 @@ class Parser {
 				params.push({
 					leadingToken,
 					outToken: null,
+					...(addrToken && { addrToken }),
 					nameToken: spreadName,
 					contract: spreadContract,
 					spread: true,
@@ -1831,17 +1848,6 @@ class Parser {
 				if ((this.#token.type as TokenType) !== ",") break;
 				this.#consume();
 				continue;
-			}
-			// `.kwonly name` - this parameter and everything after it are
-			// keyword-only (repeating the marker is harmless).
-			if (this.#token.type === "kwonly") {
-				keywordOnly = true;
-				this.#consume();
-			}
-			let outToken: Token<"out"> | null = null;
-			if ((this.#token.type as TokenType) === "out") {
-				outToken = this.#token as Token<"out">;
-				this.#consume();
 			}
 			const nameTokenParam = this.#expect("identifier");
 			// `name: expr` - the contract. `=` inside it is illegal (write
@@ -1870,6 +1876,7 @@ class Parser {
 			params.push({
 				leadingToken,
 				outToken,
+				...(addrToken && { addrToken }),
 				nameToken: nameTokenParam,
 				contract,
 				defaultOperand,
@@ -1880,6 +1887,41 @@ class Parser {
 			if ((this.#token.type as TokenType) !== ",") break;
 			this.#consume();
 		}
+	}
+
+	/** A parameter's modifiers (`.kwonly`, `.out`, `.addr`), any order, no
+	 * repeats, `.out`/`.addr` exclusive. */
+	#paramModifiers(): ParamModifiers {
+		const seen: ParamModifiers = {};
+		for (;;) {
+			const token = this.#token;
+			if (
+				token.type !== "kwonly" &&
+				token.type !== "out" &&
+				token.type !== "addr"
+			) {
+				break;
+			}
+			if (seen[token.type]) {
+				const error = new ParseError(token, ["a parameter name"]);
+				error.code = Codes.DuplicateParamModifier;
+				error.message = `\`.${token.type}\` is given twice`;
+				throw error;
+			}
+			(seen as Record<string, Token>)[token.type] = token;
+			this.#consume();
+		}
+		if (seen.out && seen.addr) {
+			const error = new ParseError(
+				seen.addr.start > seen.out.start ? seen.addr : seen.out,
+				["a parameter name"],
+			);
+			error.code = Codes.OutWithAddr;
+			error.message =
+				"`.out` and `.addr` cannot combine - an `.out` argument is a name, not a value";
+			throw error;
+		}
+		return seen;
 	}
 
 	/** Set while parsing a macro parameter's contract expression: `=` does
@@ -1964,10 +2006,21 @@ class Parser {
 		while (
 			this.#token.type === "identifier" ||
 			this.#token.type === "kwonly" ||
+			this.#token.type === "addr" ||
 			this.#token.type === "..."
 		) {
 			const leadingToken = this.#token;
-			if (this.#token.type === "...") {
+			// Modifiers as in a macro header (`.out` has no meaning here and
+			// backs out of the function reading).
+			let modifiers: ParamModifiers;
+			try {
+				modifiers = this.#paramModifiers();
+			} catch (error) {
+				if (error instanceof ParseError) return null;
+				throw error;
+			}
+			if (modifiers.out) return null;
+			if ((this.#token.type as TokenType) === "...") {
 				if (keywordOnly) return null;
 				keywordOnly = true;
 				this.#consume();
@@ -1991,6 +2044,7 @@ class Parser {
 				params.push({
 					leadingToken,
 					nameToken: spreadName,
+					...(modifiers.addr && { addrToken: modifiers.addr }),
 					contract: spreadContract,
 					...(spreadContract && {
 						contractText: this.#sourceFile.source.slice(
@@ -2003,11 +2057,8 @@ class Parser {
 				this.#consume();
 				continue;
 			}
-			if (this.#token.type === "kwonly") {
-				keywordOnly = true;
-				this.#consume();
-				if ((this.#token.type as TokenType) !== "identifier") return null;
-			}
+			if (modifiers.kwonly) keywordOnly = true;
+			if ((this.#token.type as TokenType) !== "identifier") return null;
 			const nameToken = this.#token as Token<"identifier">;
 			this.#consume();
 			// `name: expr` - the contract, `=` banned inside it (this is a
@@ -2040,6 +2091,7 @@ class Parser {
 			params.push({
 				leadingToken,
 				nameToken,
+				...(modifiers.addr && { addrToken: modifiers.addr }),
 				contract,
 				...(contract && {
 					contractText: this.#sourceFile.source.slice(
@@ -2830,16 +2882,23 @@ export interface ContractCheck {
 	defaulted?: true;
 }
 
+interface ParamModifiers {
+	kwonly?: Token<"kwonly">;
+	out?: Token<"out">;
+	addr?: Token<"addr">;
+}
+
 /**
  * A macro argument at one of its parameter's occurrences - the *cell* that
  * makes substitution by-value: the caller's expression (cloned, splice-
  * recorded, identifiers fixed) behind a memo shared by every occurrence of
  * that parameter in the expansion, evaluated once per pass. The value is
- * then *promoted* the way an instruction operand would be: an all-literal
- * integer in an operand position is an address (`lda 1234` and `m 1234`
- * agree), an immediate's stays a number; a contract reads the value as
- * written (`raw`), before promotion. A spread parameter's list promotes
- * per item (`promote: "items"`).
+ * then *promoted* the way an instruction operand would be where the
+ * position says so - a memory shape (`1234,y`) always, a simple argument
+ * for an `.addr` parameter: an all-literal integer becomes an address
+ * (`lda 1234` and `m 1234` agree); an immediate's stays a number; elsewhere
+ * a literal is an integer. Contracts see the promoted value. A spread
+ * parameter's list promotes per item (`promote: "items"`).
  */
 export interface ArgumentExpression {
 	type: "argument";
@@ -2847,7 +2906,9 @@ export interface ArgumentExpression {
 	/** Memo key, unique per (expansion, parameter). */
 	cell: string;
 	promote: "value" | "items" | false;
-	raw?: true;
+	/** An `.addr` parameter: the touch checks the argument is an address or
+	 * an all-literal integer, and reports otherwise. */
+	check?: true;
 }
 
 /** One hop of a macro-expansion trail: the call to `macro` at this span. */
@@ -3104,6 +3165,8 @@ export interface FunctionParam {
 	 * name) - where its leading trivia (doc comments) hangs. */
 	leadingToken: Token;
 	nameToken: Token<"identifier">;
+	/** `.addr name` - see MacroParam.addrToken. */
+	addrToken?: Token<"addr">;
 	/** `name: expr` - the parameter's contract (see MacroParam.contract). */
 	contract?: Expression;
 	/** The contract as written, for diagnostics (sliced at parse - the
@@ -3579,6 +3642,10 @@ export interface MacroParam {
 	 * the name) - where its leading trivia (doc comments) hangs. */
 	leadingToken: Token;
 	outToken: Token<"out"> | null;
+	/** `.addr name`: a memory-operand position - the argument must be an
+	 * address or an all-literal integer, which is promoted to one before
+	 * the contract sees it. */
+	addrToken?: Token<"addr">;
 	nameToken: Token<"identifier">;
 	/** `name: expr` - the parameter's contract, an expression with the
 	 * macro's parameters in scope, checked per call (see ContractCheck).

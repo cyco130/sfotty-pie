@@ -10,7 +10,7 @@
 
 .library
 
-.export .macro mva src, dst
+.export .macro mva .addr src, .addr dst
 	lda src
 	sta dst
 .endmacro
@@ -25,7 +25,7 @@
 ; mvx $600,x, $700,y
 ; ```
 
-.export .macro mvx src, dst
+.export .macro mvx .addr src, .addr dst
 	ldx src
 	stx dst
 .endmacro
@@ -40,7 +40,7 @@
 ; mvy $600,x, $700,y
 ; ```
 
-.export .macro mvy src, dst
+.export .macro mvy .addr src, .addr dst
 	ldy src
 	sty dst
 .endmacro
@@ -115,7 +115,7 @@ xptr_gap(ix, other) = (ptr_of(ix) + .cpu::x - ptr_of(other)) & $FF
 ; mwa $6000, $7000
 ; ```
 
-.export .macro mwa src, dst
+.export .macro mwa .addr src, .addr dst
 	src_is_sane = \
 		.is_immediate_operand(src) || \
 		.is_simple_operand(src) || \
@@ -220,7 +220,7 @@ xptr_gap(ix, other) = (ptr_of(ix) + .cpu::x - ptr_of(other)) & $FF
 ; mwx $6000,y, $80
 ; ```
 
-.export .macro mwx src, dst
+.export .macro mwx .addr src, .addr dst
 	src_is_sane = \
 		.is_immediate_operand(src) || \
 		.is_simple_operand(src) || \
@@ -281,7 +281,7 @@ xptr_gap(ix, other) = (ptr_of(ix) + .cpu::x - ptr_of(other)) & $FF
 ; mwy $6000,x, $80
 ; ```
 
-.export .macro mwy src, dst
+.export .macro mwy .addr src, .addr dst
 	src_is_sane = \
 		.is_immediate_operand(src) || \
 		.is_simple_operand(src) || \

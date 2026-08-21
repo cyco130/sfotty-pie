@@ -626,6 +626,9 @@ function assembleModules(
 	let outputs = new Map<string, number[]>();
 	let rootOf = new Map<string, string>();
 	let diagnostics: Message[] = [];
+	// Definers of problems that were reported already (dedup'd repeats);
+	// see the errored-definitions closure after the loop.
+	let erroredDefiners = new Set<string>();
 	let debugRecords: PendingDebugRecord[] = [];
 	let bases = new Map<string, bigint>(); // segment run bases from the previous render
 	let loadBases = new Map<string, bigint | null>(); // and load bases
@@ -756,6 +759,7 @@ function assembleModules(
 		// Dedup on identity: a definition-site error in a macro body fires
 		// once per expansion; distinct problems always differ in span or file.
 		const seen = new Set<string>();
+		erroredDefiners = new Set();
 		// Calls whose parameter contract failed this pass: diagnostics from
 		// their expansions (nested calls included - the trail runs through
 		// the poisoned site) are suppressed, killing the garbage-argument
@@ -789,7 +793,12 @@ function assembleModules(
 				message,
 				outer ? `${outer.file ?? ""}:${outer.start}:${outer.end}` : "",
 			].join("\0");
-			if (seen.has(key)) return;
+			if (seen.has(key)) {
+				// A repeat of a reported problem, raised again while defining
+				// a symbol: the symbol is errored all the same.
+				if (options?.definer) erroredDefiners.add(options.definer);
+				return;
+			}
 			seen.add(key);
 			if (!outer) {
 				diagnostics.push({
@@ -1309,7 +1318,7 @@ function assembleModules(
 	// liveness dependency graph already records what each definition
 	// touched). Reading such a symbol then reports it as undefined - true,
 	// but an echo of the real error. Close over the graph and drop those.
-	const errored = new Set<string>();
+	const errored = new Set<string>(erroredDefiners);
 	for (const diagnostic of diagnostics) {
 		if (diagnostic.type === "error" && diagnostic.definer !== undefined) {
 			errored.add(diagnostic.definer);
@@ -1842,7 +1851,7 @@ function collect(
 	// `ExpansionSite.anchor`).
 	const anchors = new Map<number, bigint>();
 	// This pass's macro-argument memo (see `ArgumentExpression`).
-	const argumentCells = new Map<string, { raw: Value; promoted: Value }>();
+	const argumentCells = new Map<string, Value>();
 	// The attributes `*` carries in a segment: this pass's declarations once
 	// reached, else the previous pass's, else the defaults (applied by `*`).
 	// By name, creating nothing: a read (`*`'s attributes) must not conjure
@@ -3732,7 +3741,7 @@ interface StackHooks {
 	/** See `EvalEnv.anchorLocation`. */
 	anchorLocation?: (anchor: number) => bigint | undefined;
 	/** See `EvalEnv.argumentCells`. */
-	argumentCells?: Map<string, { raw: Value; promoted: Value }>;
+	argumentCells?: Map<string, Value>;
 }
 
 function moduleEnv(
@@ -4033,6 +4042,7 @@ function defineAssignmentInner(
 				defaults: assignment.params.map((p) => p.defaultExpression),
 				keywordOnly: assignment.params.map((p) => p.keywordOnly === true),
 				spread: assignment.params.map((p) => p.spread === true),
+				addr: assignment.params.map((p) => p.addrToken !== undefined),
 				body: assignment.expression,
 				...(assignment.params.some((p) => p.contract) && {
 					contracts: assignment.params.map((p) =>

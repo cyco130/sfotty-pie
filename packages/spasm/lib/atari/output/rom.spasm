@@ -5,7 +5,7 @@
 
 .import "atari/output/car"
 
-.export .macro output_rom start = .null, init = .null, size = 8, zp_start = $80, \
+.export .macro output_rom .addr start = .null, .addr init = .null, size = 8, .addr zp_start = $80, \
 		ram_start = $0700, boot_disk = 0, diagnostic = 0, output = "OUTPUT"
 	output_car start, init: init, size: size, zp_start: zp_start, \
 		ram_start: ram_start, boot_disk: boot_disk, diagnostic: diagnostic, \

@@ -87,7 +87,7 @@
 ; output_car start, init: init, size: 16
 ; ```
 
-.export .macro output_car start = .null, init = .null, size = 8, zp_start = $80, \
+.export .macro output_car .addr start = .null, .addr init = .null, size = 8, .addr zp_start = $80, \
 		ram_start = $0700, boot_disk = 0, diagnostic = 0, raw = 0, output = "OUTPUT"
 	.if start = .null && init = .null
 		.error "output_car: `start` or `init` is required - the program's entry point (`.export start:`)"

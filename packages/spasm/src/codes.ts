@@ -20,6 +20,9 @@ export const Codes = {
 	RegisterAsName: "SP1005",
 	ContractEquals: "SP1006",
 	ImportDefault: "SP1007",
+	DuplicateParamModifier: "SP1008",
+	OutWithAddr: "SP1009",
+	AddrParameterType: "SP4025",
 
 	// 2xxx - symbols, values, and evaluation
 	UndefinedSymbol: "SP2001",

@@ -27,7 +27,7 @@
 
 .library
 
-.export .macro jne target
+.export .macro jne .addr target
 	.if .int(target) - .int(*) < 130 && .int(*) - .int(target) < 127
 		bne target
 	.else
@@ -39,7 +39,7 @@
 
 ; Long-range beq: branch to `target` when the zero flag is set.
 
-.export .macro jeq target
+.export .macro jeq .addr target
 	.if .int(target) - .int(*) < 130 && .int(*) - .int(target) < 127
 		beq target
 	.else
@@ -51,7 +51,7 @@
 
 ; Long-range bcc: branch to `target` when the carry flag is clear.
 
-.export .macro jcc target
+.export .macro jcc .addr target
 	.if .int(target) - .int(*) < 130 && .int(*) - .int(target) < 127
 		bcc target
 	.else
@@ -63,7 +63,7 @@
 
 ; Long-range bcs: branch to `target` when the carry flag is set.
 
-.export .macro jcs target
+.export .macro jcs .addr target
 	.if .int(target) - .int(*) < 130 && .int(*) - .int(target) < 127
 		bcs target
 	.else
@@ -75,7 +75,7 @@
 
 ; Long-range bmi: branch to `target` when the negative flag is set.
 
-.export .macro jmi target
+.export .macro jmi .addr target
 	.if .int(target) - .int(*) < 130 && .int(*) - .int(target) < 127
 		bmi target
 	.else
@@ -87,7 +87,7 @@
 
 ; Long-range bpl: branch to `target` when the negative flag is clear.
 
-.export .macro jpl target
+.export .macro jpl .addr target
 	.if .int(target) - .int(*) < 130 && .int(*) - .int(target) < 127
 		bpl target
 	.else
@@ -99,7 +99,7 @@
 
 ; Long-range bvc: branch to `target` when the overflow flag is clear.
 
-.export .macro jvc target
+.export .macro jvc .addr target
 	.if .int(target) - .int(*) < 130 && .int(*) - .int(target) < 127
 		bvc target
 	.else
@@ -111,7 +111,7 @@
 
 ; Long-range bvs: branch to `target` when the overflow flag is set.
 
-.export .macro jvs target
+.export .macro jvs .addr target
 	.if .int(target) - .int(*) < 130 && .int(*) - .int(target) < 127
 		bvs target
 	.else
@@ -258,7 +258,7 @@
 
 ; Long-range bge: bcs, or the inverted branch over a jmp.
 
-.export .macro jge target
+.export .macro jge .addr target
 	.if .int(target) - .int(*) < 130 && .int(*) - .int(target) < 127
 		bcs target
 	.else
@@ -270,7 +270,7 @@
 
 ; Long-range blt: bcc, or the inverted branch over a jmp.
 
-.export .macro jlt target
+.export .macro jlt .addr target
 	.if .int(target) - .int(*) < 130 && .int(*) - .int(target) < 127
 		bcc target
 	.else
@@ -282,7 +282,7 @@
 
 ; Long-range bgt: the two-branch form in range, else ble over a jmp.
 
-.export .macro jgt target
+.export .macro jgt .addr target
 	.if .int(target) - .int(*) < 132 && .int(*) - .int(target) < 125
 		bgt target
 	.else
@@ -294,7 +294,7 @@
 
 ; Long-range ble: the two-branch form in range, else bgt over a jmp.
 
-.export .macro jle target
+.export .macro jle .addr target
 	.if .int(target) - .int(*) < 130 && .int(*) - .int(target) < 125
 		ble target
 	.else
@@ -306,12 +306,12 @@
 
 ; Long-range bnz - an alias of jne.
 
-.export .macro jnz target
+.export .macro jnz .addr target
 	jne target
 .endmacro
 
 ; Long-range bze - an alias of jeq.
 
-.export .macro jze target
+.export .macro jze .addr target
 	jeq target
 .endmacro

@@ -49,7 +49,7 @@
 ; output_bin start, load: $C000
 ; ```
 
-.export .macro output_bin start = .null, load = $200, zp_start = 0, output = "OUTPUT"
+.export .macro output_bin .addr start = .null, .addr load = $200, .addr zp_start = 0, output = "OUTPUT"
 	define_segments
 
 	load_addr := .int(load)

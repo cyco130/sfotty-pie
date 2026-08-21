@@ -46,6 +46,8 @@ type Substitution =
 			cell?: string;
 			/** A spread parameter: its list promotes per item. */
 			spread?: true;
+			/** An `.addr` parameter: a memory-operand position. */
+			addr?: true;
 	  }
 	| { kind: "rename"; name: string; local?: true };
 
@@ -1501,6 +1503,7 @@ function expandCall(
 			operand: arg,
 			cell: `${anchor}/${i}`,
 			...(param.spread && { spread: true as const }),
+			...(param.addrToken && { addr: true as const }),
 		});
 	});
 	for (const name of localNames(macro)) {
@@ -1553,10 +1556,6 @@ function expandCall(
 			definingId,
 			report,
 		);
-		// The predicate judges the argument as written, before promotion.
-		visitExpression(expression, (sub) => {
-			if (sub.type === "argument") sub.raw = true;
-		});
 		// A violation points at the argument as written - or at the default
 		// the call took, in the macro's header.
 		const arg = args[i]!;
@@ -2158,12 +2157,32 @@ function cellOf(
 	if (expression.type === "identifier" && expression.text === "_") {
 		return expression;
 	}
-	// Promotion (an all-literal integer argument as a place) is designed but
-	// off: on by default it taxes every integer-taking macro with
-	// `.int(v)` - the stdlib's output wrappers included. The position's
-	// promotion is computed so an opt-in per parameter can switch it on.
-	void shape;
-	return { type: "argument", expression, cell: s.cell, promote: false };
+	// Promotion - an all-literal integer argument becomes a place - where
+	// the position says so: a memory shape (`1234,y` - the caller wrote an
+	// operand) always; a simple argument only for an `.addr` parameter (the
+	// callee declared the position - on by default it would tax every
+	// integer-taking macro with `.int(v)`); an immediate never. An `.addr`
+	// parameter is also *checked*: not an address and not a literal is an
+	// error at the argument.
+	const promote: "value" | "items" | false = s.spread
+		? s.addr
+			? "items"
+			: false
+		: shape === "immediate-operand"
+			? false
+			: shape === "simple-operand" && !s.addr
+				? false
+				: "value";
+	// The check is for what the shape does not already judge: a simple
+	// argument, or a spread's simple items.
+	const check = s.addr && (shape === "simple-operand" || s.spread === true);
+	return {
+		type: "argument",
+		expression,
+		cell: s.cell,
+		promote,
+		...(check && { check: true as const }),
+	};
 }
 
 function substituteOperand(

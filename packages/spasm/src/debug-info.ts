@@ -10,6 +10,7 @@ import {
 	runtimeOperand,
 	type EvalEnv,
 } from "./evaluate.ts";
+import type { Value } from "./value.ts";
 import {
 	getExpressionLocation,
 	getExpressionOrigin,
@@ -199,6 +200,11 @@ export function collectDebugRecord(
 		const item = foldDebugItem(expression, env);
 		if (item !== undefined) items.push(item);
 	}
+	// An assert with nothing to say announces what it wanted: spasm knows
+	// the condition's shape, the host only its value.
+	if (content.type === "dbgassert" && items.length === 0 && content.list[0]) {
+		items.push(...defaultAssertItems(content.list[0][0], env));
+	}
 
 	return {
 		address: location,
@@ -382,6 +388,119 @@ function foldDebugExpr(expr: Expression, env: EvalEnv): DebugExpr {
 	if (value === undefined) return 0; // unresolved; strict-reported
 	return runtimeOperand(value, expr, env) ?? 0;
 }
+
+/**
+ * The announcement of a `.dbgassert` written without items, from the
+ * condition's shape: a flag or branch condition says which flag must be
+ * set or clear (`.cpu::cs` -> "`.cpu::c` must be set"), a register that it
+ * must be non-zero, a comparison names its sides as written and shows the
+ * run-time side's value ("`.a` must be `5`, it is " + the value), anything
+ * else falls back to "`<condition>` must hold". Text the host prints as is;
+ * the value is a run-time item it evaluates.
+ */
+function defaultAssertItems(condition: Expression, env: EvalEnv): DebugItem[] {
+	const written = (e: Expression): string | undefined => {
+		if (e.type === "value-literal") return undefined;
+		const source = env.sourceOf?.(getExpressionOrigin(e) ?? env.moduleId ?? "");
+		if (source === undefined) return undefined;
+		const [start, end] = getExpressionLocation(e);
+		return source.slice(start, end);
+	};
+	const shown = (e: Expression, value: Value | undefined): string => {
+		const text = written(e);
+		if (text !== undefined) return `\`${text}\``;
+		if (typeof value === "bigint") return `\`${value}\``;
+		if (typeof value === "object" && value?.type === "address") {
+			return `\`$${value.base.toString(16).toUpperCase()}\``;
+		}
+		return "the value";
+	};
+	const flag = (name: string, set: boolean): DebugItem[] => [
+		`\`.cpu::${name}\` must be ${set ? "set" : "clear"}`,
+	];
+	const cpuItems = (
+		e: Expression,
+		positive: boolean,
+	): DebugItem[] | undefined => {
+		if (e.type !== "cpu-expression") return undefined;
+		const name = e.member.text.toLowerCase();
+		const condition = CPU_CONDITION_FLAGS[name];
+		if (condition) return flag(condition.flag, condition.set === positive);
+		if (CPU_FLAGS.has(name)) return flag(name, positive);
+		return [
+			`\`${written(e) ?? `.cpu::${name}`}\` must be ${positive ? "non-zero" : "zero"}`,
+		];
+	};
+	const expr = unwrapGroups(condition);
+	const direct = cpuItems(expr, true);
+	if (direct) return direct;
+	if (expr.type === "prefix-expression" && expr.operator.type === "!") {
+		const inner = unwrapGroups(expr.expression);
+		const negated = cpuItems(inner, false);
+		if (negated) return negated;
+		return [`\`${written(inner) ?? "the condition"}\` must not hold`];
+	}
+	if (
+		expr.type === "infix-expression" &&
+		expr.operator.type in COMPARISON_VERBS
+	) {
+		const op = expr.operator.type as keyof typeof COMPARISON_VERBS;
+		const lv = evaluate(expr.left, env);
+		const rv = evaluate(expr.right, env);
+		// The run-time side is the subject; a static left side swaps the
+		// verb so the sentence still reads left to right.
+		const swap = !isRuntimeValue(lv) && isRuntimeValue(rv);
+		const [subjectExpr, subjectValue, otherExpr, otherValue] = swap
+			? [expr.right, rv, expr.left, lv]
+			: [expr.left, lv, expr.right, rv];
+		const verb = swap
+			? COMPARISON_VERBS[op].swapped
+			: COMPARISON_VERBS[op].verb;
+		const items: DebugItem[] = [
+			`${shown(subjectExpr, subjectValue)} must ${verb} ${shown(otherExpr, otherValue)}, it is `,
+		];
+		const subjectTree =
+			subjectValue === undefined
+				? undefined
+				: runtimeOperand(subjectValue, subjectExpr, env);
+		if (subjectTree !== undefined) items.push(subjectTree);
+		if (isRuntimeValue(otherValue) && otherValue !== undefined) {
+			const otherTree = runtimeOperand(otherValue, otherExpr, env);
+			if (otherTree !== undefined)
+				items.push(` (${shown(otherExpr, otherValue)} is `, otherTree, ")");
+		}
+		return items;
+	}
+	return [`\`${written(expr) ?? "the condition"}\` must hold`];
+}
+
+const CPU_FLAGS: ReadonlySet<string> = new Set([
+	"c",
+	"z",
+	"n",
+	"v",
+	"d",
+	"i",
+	"b",
+]);
+const CPU_CONDITION_FLAGS: Record<string, { flag: string; set: boolean }> = {
+	eq: { flag: "z", set: true },
+	ne: { flag: "z", set: false },
+	cs: { flag: "c", set: true },
+	cc: { flag: "c", set: false },
+	mi: { flag: "n", set: true },
+	pl: { flag: "n", set: false },
+	vs: { flag: "v", set: true },
+	vc: { flag: "v", set: false },
+};
+const COMPARISON_VERBS = {
+	"=": { verb: "be", swapped: "be" },
+	"!=": { verb: "not be", swapped: "not be" },
+	"<": { verb: "be below", swapped: "be above" },
+	"<=": { verb: "be at most", swapped: "be at least" },
+	">": { verb: "be above", swapped: "be below" },
+	">=": { verb: "be at least", swapped: "be at most" },
+} as const;
 
 function unwrapGroups(expr: Expression): Expression {
 	while (expr.type === "grouped-expression") expr = expr.expression;

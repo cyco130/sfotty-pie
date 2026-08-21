@@ -444,7 +444,7 @@ const SPECS: SignatureSpec[] = [
 			p("condition", "expression", "run-time expression"),
 			p("items", "items", "announcement items"),
 		],
-		doc: "A run-time assertion record at this address.",
+		doc: 'A run-time assertion record at this address. Without items it announces what it wanted: `.dbgassert .cpu::cs` reports "`.cpu::c` must be set", `.dbgassert .a == 5` reports "`.a` must be `5`, it is " + the value.',
 	},
 	{
 		name: "dbgchannel",

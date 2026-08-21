@@ -3291,7 +3291,14 @@ function collect(
 						scope,
 					);
 					const file = content.assertToken.origin ?? moduleId;
+					// The condition's reason, for a message-less assert: a
+					// predicate says what it wanted and of what.
+					const reasonSlot: { value: Reason | undefined } = {
+						value: undefined,
+					};
+					env.reasonSlot = reasonSlot;
 					const condition = evaluate(content.condition, env);
+					env.reasonSlot = undefined;
 					if (condition === undefined) break; // settles on a later pass
 					if (typeof condition !== "bigint") {
 						env.report(
@@ -3303,7 +3310,11 @@ function collect(
 						break;
 					}
 					if (condition !== 0n) break; // holds
-					let message = "Assertion failed";
+					const reason = reasonSlot.value;
+					let message =
+						reason?.subject !== undefined
+							? `\`${reason.subject}\` ${formatReason(reason)}`
+							: "Assertion failed";
 					if (content.message) {
 						const value = evaluate(content.message, env);
 						if (value === undefined) break; // resolves or strict-reports

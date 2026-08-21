@@ -128,7 +128,7 @@ export interface EvalEnv {
 	 * evaluated asserts (see `Reason`), written by the predicates, `.expect`,
 	 * and the connectives - what a failed contract is reported with.
 	 */
-	reasonSlot?: { value: Reason | undefined };
+	reasonSlot?: { value: Reason | undefined; lastSubject?: string };
 	/** This pass's memo of macro-argument cells (see `ArgumentExpression`):
 	 * a resolved argument evaluates once per pass however many times its
 	 * parameter occurs. Absent = no memo (evaluate each time). */
@@ -575,7 +575,7 @@ export function evaluate(expr: Expression, env: EvalEnv): Value | undefined {
 			// keywords); keywords bind by name (the shared binder).
 			const actuals = evaluateActuals(expr.args, expr.argNames, env);
 			if (!actuals) return undefined;
-			return applyFunction(
+			const result = applyFunction(
 				fn,
 				actuals,
 				env,
@@ -583,6 +583,16 @@ export function evaluate(expr: Expression, env: EvalEnv): Value | undefined {
 				calleeName(expr.callee),
 				getExpressionOrigin(expr) ?? env.moduleId,
 			);
+			// A predicate's subject is what it was applied to: the call's first
+			// argument as written, not the body's parameter.
+			if (env.reasonSlot?.value && expr.args[0]) {
+				const subject = writtenAs(expr.args[0], env);
+				if (subject !== undefined) {
+					env.reasonSlot.value = { ...env.reasonSlot.value, subject };
+					env.reasonSlot.lastSubject = subject;
+				}
+			}
+			return result;
 		}
 		case "list-literal": {
 			// Like a dictionary: an unresolved item is `undefined` inside an
@@ -1234,7 +1244,7 @@ const REGISTER_SHAPES: ReadonlySet<string> = new Set(["a"]);
  * combine. Formatted as "must be ..." at the report; anything without a
  * reason (a bare comparison) falls back to the contract's text.
  */
-export type Reason =
+export type Reason = (
 	| { kind: "is"; what: string }
 	/** `.expect`'s wording; `explain` = name the alternatives beside it. */
 	| { kind: "text"; text: string; explain?: true }
@@ -1243,7 +1253,13 @@ export type Reason =
 	| { kind: "and"; reasons: readonly Reason[] }
 	/** A sub-tree under a name (`.claim`, or `.expect` closing an `||`
 	 * chain): the message says the name, a note says what it means. */
-	| { kind: "named"; what: string; reason: Reason };
+	| { kind: "named"; what: string; reason: Reason }
+) & {
+	/** What the proposition is about, as written (`b` in `.is_int(b)`) -
+	 * kept through the connectives while every side agrees. A contract has
+	 * its parameter; a bare `.assert` uses this. */
+	subject?: string;
+};
 
 /** The message's wording: "must (not) be ...", named sub-trees by name. */
 export function formatReason(reason: Reason): string {
@@ -1319,8 +1335,13 @@ function orReason(
 		// other side, which becomes the note.
 		const other = text === right ? left : right;
 		return text.explain && other
-			? { kind: "named", what: text.text, reason: other }
-			: text;
+			? {
+					kind: "named",
+					what: text.text,
+					reason: other,
+					subject: other.subject,
+				}
+			: { ...text, subject: other?.subject ?? text.subject };
 	}
 	if (left && right) return combineReasons("or", left, right);
 	return left ?? right;
@@ -1356,13 +1377,47 @@ function combineReasons(
 ): Reason {
 	const flat = (r: Reason): readonly Reason[] =>
 		r.kind === kind ? r.reasons : [r];
-	return { kind, reasons: [...flat(left), ...flat(right)] };
+	return {
+		kind,
+		reasons: [...flat(left), ...flat(right)],
+		subject: sharedSubject(left, right),
+	};
 }
 
 /** A predicate's answer, claiming what it tested for (contract reasons). */
-function claim(env: EvalEnv, what: string, result: bigint): bigint {
-	if (env.reasonSlot) env.reasonSlot.value = { kind: "is", what };
+function claim(
+	env: EvalEnv,
+	what: string,
+	result: bigint,
+	subject?: string,
+): bigint {
+	if (env.reasonSlot) {
+		env.reasonSlot.value = { kind: "is", what, subject };
+		if (subject !== undefined) env.reasonSlot.lastSubject = subject;
+	}
 	return result;
+}
+
+/** An expression as written, for a reason's subject; undefined without
+ * source text (a value spliced in with none). */
+function writtenAs(expr: Expression, env: EvalEnv): string | undefined {
+	if (expr.type === "value-literal") return undefined;
+	const source = env.sourceOf?.(
+		getExpressionOrigin(expr) ?? env.moduleId ?? "",
+	);
+	if (source === undefined) return undefined;
+	const [start, end] = getExpressionLocation(expr);
+	return source.slice(start, end);
+}
+
+/** The subject two combined sides share, if they agree. */
+function sharedSubject(
+	a: Reason | undefined,
+	b: Reason | undefined,
+): string | undefined {
+	return a?.subject !== undefined && a.subject === b?.subject
+		? a.subject
+		: undefined;
 }
 
 const SHAPE_CLAIMS: Record<OperandShape, string> = {
@@ -2505,8 +2560,12 @@ function evaluateBuiltin(
 			});
 		}
 		if (env.reasonSlot) {
+			const subject = writtenAs(expr.args[0]!, env);
 			env.reasonSlot.value =
-				texts.length === 1 ? texts[0] : { kind: "or", reasons: texts };
+				texts.length === 1
+					? { ...texts[0]!, subject }
+					: { kind: "or", reasons: texts, subject };
+			if (subject !== undefined) env.reasonSlot.lastSubject = subject;
 		}
 		return found ? 1n : 0n;
 	}
@@ -2537,9 +2596,12 @@ function evaluateBuiltin(
 			return undefined;
 		}
 		if (env.reasonSlot) {
+			// The subject of what came before in the chain, when the chain
+			// itself lost it (`.is_int(n) && n % 2 == 0 || .expect("even")`).
+			const subject = env.reasonSlot.lastSubject;
 			env.reasonSlot.value = explain
-				? { kind: "text", text: what, explain: true }
-				: { kind: "text", text: what };
+				? { kind: "text", text: what, explain: true, subject }
+				: { kind: "text", text: what, subject };
 		}
 		return 0n;
 	}
@@ -2575,10 +2637,11 @@ function evaluateBuiltin(
 		// becomes the note.
 		if (env.reasonSlot) {
 			const inner = env.reasonSlot.value;
+			const subject = inner?.subject ?? writtenAs(expr.args[1]!, env);
 			env.reasonSlot.value =
 				explain && inner
-					? { kind: "named", what, reason: inner }
-					: { kind: "is", what };
+					? { kind: "named", what, reason: inner, subject }
+					: { kind: "is", what, subject };
 		}
 		return asserted;
 	}
@@ -2613,6 +2676,8 @@ function evaluateBuiltin(
 
 	const value = evaluate(expr.args[0]!, env);
 	if (value === undefined) return undefined; // defer with the argument
+	// The predicates' subject, for reasons: the argument as written.
+	const subject = env.reasonSlot ? writtenAs(expr.args[0]!, env) : undefined;
 
 	const tested = PREDICATE_SHAPES[name];
 	if (tested !== undefined) {
@@ -2620,6 +2685,7 @@ function evaluateBuiltin(
 			env,
 			SHAPE_CLAIMS[tested],
 			isOperand(value) && value.shape === tested ? 1n : 0n,
+			subject,
 		);
 	}
 
@@ -2627,13 +2693,28 @@ function evaluateBuiltin(
 		case "is_simple_operand":
 			// A plain value already is the simple operand; only shaped
 			// arguments arrive as operand values.
-			return claim(env, "a simple operand", isOperand(value) ? 0n : 1n);
+			return claim(
+				env,
+				"a simple operand",
+				isOperand(value) ? 0n : 1n,
+				subject,
+			);
 		case "is_int":
-			return claim(env, "an integer", typeof value === "bigint" ? 1n : 0n);
+			return claim(
+				env,
+				"an integer",
+				typeof value === "bigint" ? 1n : 0n,
+				subject,
+			);
 		case "is_string":
-			return claim(env, "a string", typeof value === "string" ? 1n : 0n);
+			return claim(
+				env,
+				"a string",
+				typeof value === "string" ? 1n : 0n,
+				subject,
+			);
 		case "is_addr":
-			return claim(env, "an address", isAddressValue(value) ? 1n : 0n);
+			return claim(env, "an address", isAddressValue(value) ? 1n : 0n, subject);
 		// "Would it encode as zero page / absolute?": the mark when there is
 		// one (`.zeropage(x)`, `addrsize:`), else the range - the encoder's
 		// own decision. An integer (an untyped literal, `.operand_value` of a
@@ -2644,12 +2725,14 @@ function evaluateBuiltin(
 				env,
 				"a zeropage address",
 				effectiveAddrsize(value) === 1 ? 1n : 0n,
+				subject,
 			);
 		case "is_absolute":
 			return claim(
 				env,
 				"an absolute address",
 				effectiveAddrsize(value) === 2 ? 1n : 0n,
+				subject,
 			);
 		// `.zeropage(x)`/`.absolute(x)`: sugar for `.addr(x, addrsize: N)`.
 		case "zeropage":
@@ -2713,6 +2796,7 @@ function evaluateBuiltin(
 						(value.type === "list" && value.entries.length === 0))
 					? 1n
 					: 0n,
+				subject,
 			);
 		case "is_list":
 			return claim(
@@ -2723,6 +2807,7 @@ function evaluateBuiltin(
 						(value.type === "dict" && value.entries.size === 0))
 					? 1n
 					: 0n,
+				subject,
 			);
 		// `.entries(aggregate)` - a list of `{ key, value }` dictionaries:
 		// string keys for a dict (literal/insertion order - note dict
@@ -2768,14 +2853,16 @@ function evaluateBuiltin(
 				env,
 				"a function",
 				typeof value === "object" && value.type === "function" ? 1n : 0n,
+				subject,
 			);
 		case "is_operand":
-			return claim(env, "an operand", isOperand(value) ? 1n : 0n);
+			return claim(env, "an operand", isOperand(value) ? 1n : 0n, subject);
 		case "is_null":
 			return claim(
 				env,
 				"`.null`",
 				typeof value === "object" && value.type === "null" ? 1n : 0n,
+				subject,
 			);
 		case "name_of":
 			if (typeof value === "object" && value.type === "unique")
@@ -2792,6 +2879,7 @@ function evaluateBuiltin(
 				env,
 				"a unique value",
 				typeof value === "object" && value.type === "unique" ? 1n : 0n,
+				subject,
 			);
 		// `.unique(name)`: a value equal only to itself - the same one for
 		// this occurrence every pass (its identity is the site), a new one
@@ -3897,7 +3985,11 @@ function prefix(expr: PrefixExpression, env: EvalEnv): Value | undefined {
 			return (v >> 8n) & 0xffn; // high byte
 		case "!":
 			if (slot) {
-				slot.value = slot.value && { kind: "not", reason: slot.value };
+				slot.value = slot.value && {
+					kind: "not",
+					reason: slot.value,
+					subject: slot.value.subject,
+				};
 			}
 			return v === 0n ? 1n : 0n;
 		case "~":

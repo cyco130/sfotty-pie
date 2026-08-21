@@ -4152,7 +4152,7 @@ function defineAssignmentInner(
 	const kind = assignment.operatorToken.type === ":=" ? "label" : "constant";
 	checkAttributes(assignment, report, definitionModule);
 	if (assignment.operatorToken.type === ":=" && value !== undefined) {
-		// `X := base, size: n` is sugar for `X = .address(base, size: n)`:
+		// `X := base, size: n` is sugar for `X = .addr(base, size: n)`:
 		// an integer constructs (size defaults to 1), an address re-labels
 		// with overrides. Anything else is a value and belongs to `=`.
 		if (
@@ -4167,7 +4167,7 @@ function defineAssignmentInner(
 			);
 			value = undefined;
 		} else {
-			// The tail is `.address`'s parameter list (`size` positional, the
+			// The tail is `.addr`'s parameter list (`size` positional, the
 			// rest keyword-only), bound by the shared binder; shape errors are
 			// `checkAttributes`' job, so a failed binding just leaves the
 			// attributes unset here.
@@ -4235,7 +4235,7 @@ function checkAttributes(
 	);
 }
 
-/** Bind a `:=` tail against `.address`'s parameters (all but `base`): a
+/** Bind a `:=` tail against `.addr`'s parameters (all but `base`): a
  * positional `size`, then keywords. Returns the given attributes by name. */
 function bindAddressTail(
 	attributes: readonly Attribute[],
@@ -4631,7 +4631,7 @@ function emitData(
 		env.report(
 			Codes.AddressAsData,
 			size === 2
-				? "An address is not `.word` data - `.addr`/`.rtsaddr` emit addresses, `.integer()` lowers"
+				? "An address is not `.word` data - `.addr`/`.rtsaddr` emit addresses, `.int()` lowers"
 				: "An address is not `.byte` data - `.zpaddr` emits zeropage addresses, `<`/`>` take bytes",
 			span,
 			file,

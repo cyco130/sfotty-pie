@@ -116,8 +116,8 @@
 	define_segments prefix
 
 	; Integers and addresses both work for the placement parameters.
-	load_addr := .integer(load)
-	zp_addr := .integer(zp_start)
+	load_addr := .int(load)
+	zp_addr := .int(zp_start)
 
 	; Which blocks this call has. Sizes are last pass's (unresolved on the
 	; first, so no header yet); the emits themselves are unconditional, which
@@ -126,7 +126,7 @@
 	has_content = end > body
 	zp_size = .sizeof(.segment(prefix + "ZPDATA")::run) + .sizeof(.segment(prefix + "ZPCODE")::run)
 	has_zp = zp_size > 0
-	zp_end := .integer(zp_start) + zp_size - 1
+	zp_end := .int(zp_start) + zp_size - 1
 	has_vectors = start != .null || init != .null
 
 	.if !has_content && !has_zp && !has_vectors

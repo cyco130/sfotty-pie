@@ -58,7 +58,7 @@
 
 	define_segments
 
-	zp_addr := .integer(zp_start)
+	zp_addr := .int(zp_start)
 
 	.push .segment()
 	.segment output

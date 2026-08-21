@@ -2160,7 +2160,7 @@ function cellOf(
 	}
 	// Promotion (an all-literal integer argument as a place) is designed but
 	// off: on by default it taxes every integer-taking macro with
-	// `.integer(v)` - the stdlib's output wrappers included. The position's
+	// `.int(v)` - the stdlib's output wrappers included. The position's
 	// promotion is computed so an opt-in per parameter can switch it on.
 	void shape;
 	return { type: "argument", expression, cell: s.cell, promote: false };

@@ -52,8 +52,8 @@
 .export .macro output_bin start = .null, load = $200, zp_start = 0, output = "OUTPUT"
 	define_segments
 
-	load_addr := .integer(load)
-	zp_addr := .integer(zp_start)
+	load_addr := .int(load)
+	zp_addr := .int(zp_start)
 
 	.push .segment()
 	.segment output

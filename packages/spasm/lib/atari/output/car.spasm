@@ -103,8 +103,8 @@
 	.define_segment "CART_ROM", writable: 0
 
 	rom_start = size = 16 ? $8000 : $A000
-	zp_addr := .integer(zp_start)
-	ram_addr := .integer(ram_start)
+	zp_addr := .int(zp_start)
+	ram_addr := .int(ram_start)
 	rom := rom_start
 
 	.push .segment()

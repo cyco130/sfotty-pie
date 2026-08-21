@@ -109,8 +109,8 @@
 	pages = size / 256
 	rest = size % 256
 	; Addresses either way (a literal `$2000` or a label both work).
-	src_a := .integer(src)
-	dst_a := .integer(dst)
+	src_a := .int(src)
+	dst_a := .int(dst)
 	.if size > 0
 		.if unroll
 			.if pages > 0
@@ -196,7 +196,7 @@
 .export .macro zero_block dst, size, unroll = 0, ptr = .null
 	pages = size / 256
 	rest = size % 256
-	dst_a := .integer(dst)
+	dst_a := .int(dst)
 	.if size > 0
 		lda #0
 		.if unroll

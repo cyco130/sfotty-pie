@@ -75,12 +75,12 @@ export interface ListValue {
 }
 
 /**
- * An address (`start:`, `X := $0600`, `.address($0600)`): a *place*, distinct
+ * An address (`start:`, `X := $0600`, `.addr($0600)`): a *place*, distinct
  * from the integers that merely measure. Unsigned within its space,
  * construction asserts the range and `+`/`-` wrap within it (hardware-true:
  * zeropage-indexed addressing wraps in page zero, the bus wraps at 64K).
  * `<`/`>` extract bytes as integers; other arithmetic must lower explicitly
- * with `.integer()`. The attribute set is deliberately open - `meta:`
+ * with `.int()`. The attribute set is deliberately open - `meta:`
  * (user-defined) is reserved to join the five below later; `.attributes(x)`
  * reads them all as a dictionary.
  */

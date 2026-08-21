@@ -271,7 +271,7 @@ export function encodeInstruction(
 		if (value.readable === 0 && access !== "write") {
 			context.report(
 				Codes.ReadFromWriteOnly,
-				`${display} reads a write-only place${access === "rmw" ? " (read-modify-write reads first)" : ""} - \`.address(x, readable: 1)\` overrides deliberately`,
+				`${display} reads a write-only place${access === "rmw" ? " (read-modify-write reads first)" : ""} - \`.addr(x, readable: 1)\` overrides deliberately`,
 				span,
 				file,
 			);
@@ -279,7 +279,7 @@ export function encodeInstruction(
 		if (value.writable === 0 && access !== "read") {
 			context.report(
 				Codes.WriteToReadOnly,
-				`${display} writes a read-only place - \`.address(x, writable: 1)\` overrides deliberately`,
+				`${display} writes a read-only place - \`.addr(x, writable: 1)\` overrides deliberately`,
 				span,
 				file,
 			);

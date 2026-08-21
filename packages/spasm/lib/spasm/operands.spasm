@@ -13,9 +13,9 @@
 
 ; The wrapped value of a memory operand: a place, or a bare non-negative
 ; integer used as one (a negative names no place - the assembler bans it too).
-addressish(v) = .is_integer(v) && v >= 0 || .is_address(v)
+addressish(v) = .is_int(v) && v >= 0 || .is_addr(v)
 
-byte_sized(v) = .is_integer(v) && v >= -128 && v <= 255
+byte_sized(v) = .is_int(v) && v >= -128 && v <= 255
 
 ; A pointer for the zero-page indirections: encodes as zero page (its mark
 ; when it has one, else its range - `.is_zeropage`'s own rules).

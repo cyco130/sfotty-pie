@@ -185,7 +185,7 @@ function keywordParams(name: string) {
 
 /**
  * Keyword-tail completions, from the signature registry: after `NAME :=
- * expr,` and inside an `.address(...)` call, `.address`'s keywords; after
+ * expr,` and inside an `.addr(...)` call, `.addr`'s keywords; after
  * `.define_segment "X",`, `.define_segment`'s; after `.import "x",`,
  * `.import`'s. Keys already given on the line are skipped. Returns
  * undefined when the cursor isn't in a tail.
@@ -196,12 +196,12 @@ function attributeCompletions(
 	if (!ATTRIBUTE_KEY.test(linePrefix)) return undefined;
 	let owner: string;
 	let tailStart: number;
-	const address = lastOpenCall(linePrefix, "address");
+	const address = lastOpenCall(linePrefix, "addr");
 	if (address !== -1) {
-		owner = "address";
+		owner = "addr";
 		tailStart = address;
 	} else if (LABEL_DEFINITION.test(linePrefix)) {
-		owner = "address";
+		owner = "addr";
 		tailStart = LABEL_DEFINITION.exec(linePrefix)![0].length;
 	} else if (DEFINE_SEGMENT.test(linePrefix)) {
 		owner = "define_segment";
@@ -213,7 +213,7 @@ function attributeCompletions(
 		return undefined;
 	}
 	// The comma before the cursor must be at the tail's bracket depth - a
-	// comma inside a nested `.address(...)` or `{ ... }` is not a tail comma.
+	// comma inside a nested `.addr(...)` or `{ ... }` is not a tail comma.
 	const tail = linePrefix.slice(tailStart);
 	if (bracketDepth(tail.slice(0, tail.lastIndexOf(","))) !== 0) {
 		return undefined;

@@ -171,9 +171,9 @@ describe("doc extraction", () => {
 		const src = [
 			";; Sum of two integers.",
 			"sum(",
-			"\tfoo: .is_integer(foo), ; First term",
+			"\tfoo: .is_int(foo), ; First term",
 			"\t; Second term",
-			"\tbar: .is_integer(bar) = 0,",
+			"\tbar: .is_int(bar) = 0,",
 			") = foo + bar",
 			".byte sum(1, 2)",
 			"",
@@ -185,10 +185,10 @@ describe("doc extraction", () => {
 		expect(spec.kind).toBe("function");
 		expect(spec.doc).toBe("Sum of two integers.");
 		expect(spec.params).toEqual([
-			{ name: "foo", contract: ".is_integer(foo)", doc: "First term" },
+			{ name: "foo", contract: ".is_int(foo)", doc: "First term" },
 			{
 				name: "bar",
-				contract: ".is_integer(bar)",
+				contract: ".is_int(bar)",
 				default: "0",
 				doc: "Second term",
 			},

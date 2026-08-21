@@ -57,7 +57,7 @@
 ;   apart - the src pointer bump rewrites part of dst's pointer (or vice
 ;   versa, depending on the carry), so the high byte goes somewhere else.
 ;
-; Bus positions are compared (`.integer`), so the tests are address-space
+; Bus positions are compared (`.int`), so the tests are address-space
 ; blind, like the addressing itself.
 
 same_index(a_, b_) = \
@@ -66,8 +66,8 @@ same_index(a_, b_) = \
 	(.is_y_indexed_operand(a_) && .is_y_indexed_operand(b_))
 base_of(op) = .is_simple_operand(op) ? op : .operand_value(op)
 clobbers(src, dst) = \
-	same_index(src, dst) && .integer(base_of(dst)) - .integer(base_of(src)) = 1
-ptr_of(op) = .integer(.operand_value(op))
+	same_index(src, dst) && .int(base_of(dst)) - .int(base_of(src)) = 1
+ptr_of(op) = .int(.operand_value(op))
 pointer_gap(src, dst) = (ptr_of(dst) - ptr_of(src)) & $FF
 pointers_collide(src, dst) = \
 	.is_x_indexed_indirect_operand(src) && .is_x_indexed_indirect_operand(dst) && \
@@ -86,11 +86,11 @@ pointers_collide(src, dst) = \
 ;   the two pointers share a byte, and bumping `ix` corrupts `other`.
 
 ea_indexed(base, index) = \
-	.integer(base) < $100 ? (.integer(base) + index) & $FF : (.integer(base) + index) & $FFFF
+	.int(base) < $100 ? (.int(base) + index) & $FF : (.int(base) + index) & $FFFF
 ea_xptr(ptr) = \
-	.peek((.integer(ptr) + .cpu::x) & $FF) + 256 * .peek((.integer(ptr) + .cpu::x + 1) & $FF)
+	.peek((.int(ptr) + .cpu::x) & $FF) + 256 * .peek((.int(ptr) + .cpu::x + 1) & $FF)
 ea(op) = \
-	.is_simple_operand(op) ? .integer(op) : \
+	.is_simple_operand(op) ? .int(op) : \
 	.is_x_indexed_operand(op) ? ea_indexed(.operand_value(op), .cpu::x) : \
 	.is_y_indexed_operand(op) ? ea_indexed(.operand_value(op), .cpu::y) : \
 	.is_indirect_y_indexed_operand(op) ? (.dpeek(.operand_value(op)) + .cpu::y) & $FFFF : \

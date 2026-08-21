@@ -73,7 +73,7 @@ const opt = (
 	doc?: string,
 ): ParamSpec => ({ name, type, default: def, ...(doc && { doc }) });
 
-/** The address attributes: `.address(base, ...)`, the `:=` tail. */
+/** The address attributes: `.addr(base, ...)`, the `:=` tail. */
 export const ADDRESS_ATTRIBUTE_PARAMS: readonly ParamSpec[] = [
 	// `size` is positional-capable: `BUF := $600, 128` is the common form.
 	opt(
@@ -129,7 +129,7 @@ const SPECS: SignatureSpec[] = [
 		name: "addr",
 		kind: "directive",
 		params: [p("items", "items", "addresses (a literal adopts)")],
-		doc: "Emit 16-bit addresses (typed: integers other than literals are errors).",
+		doc: "Emit 16-bit addresses (typed: integers other than literals are errors). In expression position `.addr(x)` is the address constructor.",
 	},
 	{
 		name: "zpaddr",
@@ -480,10 +480,10 @@ const SPECS: SignatureSpec[] = [
 		returns: "any",
 	},
 	{
-		name: "address",
+		name: "addr",
 		kind: "builtin",
 		params: [p("base", "integer | address"), ...ADDRESS_ATTRIBUTE_PARAMS],
-		doc: "Construct an address (or copy one with attributes overridden).",
+		doc: "Construct an address (or copy one with attributes overridden). As a statement, `.addr items` emits 16-bit addresses.",
 		returns: "address",
 	},
 	{
@@ -501,7 +501,7 @@ const SPECS: SignatureSpec[] = [
 		returns: "address",
 	},
 	{
-		name: "integer",
+		name: "int",
 		kind: "builtin",
 		params: [p("value", "integer | address")],
 		doc: "Lower an address to its integer base.",
@@ -522,7 +522,7 @@ const SPECS: SignatureSpec[] = [
 		returns: "dictionary",
 	},
 	{
-		name: "is_integer",
+		name: "is_int",
 		kind: "builtin",
 		params: [p("value", "any")],
 		doc: "1 if the value is an integer.",
@@ -536,7 +536,7 @@ const SPECS: SignatureSpec[] = [
 		returns: "integer",
 	},
 	{
-		name: "is_address",
+		name: "is_addr",
 		kind: "builtin",
 		params: [p("value", "any")],
 		doc: "1 if the value is an address.",
@@ -842,8 +842,24 @@ const SPECS: SignatureSpec[] = [
 ];
 
 /** The registry, by dotted name (without the dot). */
+/**
+ * By name. `.addr` is both the data directive (statement position) and the
+ * address constructor (expression position): the map holds the builtin -
+ * every lookup by name is a call site or a keyword binder - and the
+ * directive spec stays in `SPECS` for the statement-level listings.
+ */
 export const SIGNATURES: ReadonlyMap<string, SignatureSpec> = new Map(
-	SPECS.map((spec) => [spec.name, spec]),
+	[...SPECS]
+		.sort((a, b) =>
+			a.kind === b.kind
+				? 0
+				: a.kind === "builtin"
+					? 1
+					: b.kind === "builtin"
+						? -1
+						: 0,
+		)
+		.map((spec) => [spec.name, spec]),
 );
 
 /** Render a signature the way hover shows it: `.name a, b = 1, ..., c: 2`. */

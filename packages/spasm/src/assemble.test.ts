@@ -1467,9 +1467,9 @@ describe("address spaces", () => {
 			'.segment "OUTPUT"\n.emit "B1"\n.emit "B2"\n';
 		expect(asm(src + ".assert x1 != x2\n").messages).toEqual([]);
 		expect(asm(src + "D = x2 - x1\n").messages).toEqual([
-			"Cannot take the distance between addresses in different address spaces (2 and 1) - `.integer()` lowers deliberately",
+			"Cannot take the distance between addresses in different address spaces (2 and 1) - `.int()` lowers deliberately",
 		]);
-		expect(asm(src + "D = .integer(x2) - .integer(x1)\n").messages).toEqual([]);
+		expect(asm(src + "D = .int(x2) - .int(x1)\n").messages).toEqual([]);
 	});
 
 	test("branches and jumps are space-blind", () => {
@@ -3260,7 +3260,7 @@ describe("operand values", () => {
 		// call, in a constructor - so a macro never sees an ill-formed one.
 		test("an immediate takes an integer or an address of any size", () => {
 			const { bytes, messages } = asm(
-				"T := $1234\n.macro w v\n\t.word .integer(.operand_value(v))\n.endmacro\n" +
+				"T := $1234\n.macro w v\n\t.word .int(.operand_value(v))\n.endmacro\n" +
 					"w #T\nw #$ABCD\nw #-1\n",
 			);
 			expect(messages).toEqual([]);
@@ -3272,7 +3272,7 @@ describe("operand values", () => {
 			// Unwrapped, an immediate is an integer whatever named it.
 			expect(
 				asm(
-					"T := $1234\n.macro w v\n\t.byte .is_integer(.operand_value(v)), .is_address(.operand_value(v))\n.endmacro\nw #T\n",
+					"T := $1234\n.macro w v\n\t.byte .is_int(.operand_value(v)), .is_addr(.operand_value(v))\n.endmacro\nw #T\n",
 				).bytes,
 			).toEqual([1, 0]);
 			for (const bad of [
@@ -3346,7 +3346,7 @@ describe("operand values", () => {
 	test("forward references defer through constructors and predicates", () => {
 		const src = [
 			"OP = .immediate_operand(LATER)",
-			"CHECK = .is_integer(FWD)",
+			"CHECK = .is_int(FWD)",
 			"\tlda OP",
 			"LATER = 5",
 			"FWD = 9",
@@ -4615,7 +4615,7 @@ describe("comparison aliases", () => {
 describe(".fill", () => {
 	test("writes the byte value; the count and value evaluate at the spot", () => {
 		const r = asm(
-			".byte 1\n.fill 3, $ff\n.fill 4 - *, -1\n.fill 2, .integer(*) + $10\n.byte 2\n",
+			".byte 1\n.fill 3, $ff\n.fill 4 - *, -1\n.fill 2, .int(*) + $10\n.byte 2\n",
 		);
 		expect(r.messages).toEqual([]);
 		expect(r.bytes).toEqual([1, 0xff, 0xff, 0xff, 0x14, 0x14, 2]);
@@ -5657,7 +5657,7 @@ describe("address data statements", () => {
 
 	test(".byte/.word reject addresses with pointers to the emitters", () => {
 		expect(asm(".org $0600\nhere:\n.word here\n").messages).toEqual([
-			"An address is not `.word` data - `.addr`/`.rtsaddr` emit addresses, `.integer()` lowers",
+			"An address is not `.word` data - `.addr`/`.rtsaddr` emit addresses, `.int()` lowers",
 		]);
 		expect(asm(".org $0600\nhere:\n.byte here\n").messages).toEqual([
 			"An address is not `.byte` data - `.zpaddr` emits zeropage addresses, `<`/`>` take bytes",
@@ -5856,20 +5856,20 @@ describe("access flags: readable/writable", () => {
 			asm(HW + "sta HPOSP0\nlda M0PF\nsta CONSOL\nlda CONSOL\n").messages,
 		).toEqual([]);
 		expect(asm(HW + "lda HPOSP0\n").messages).toEqual([
-			"`lda` reads a write-only place - `.address(x, readable: 1)` overrides deliberately",
+			"`lda` reads a write-only place - `.addr(x, readable: 1)` overrides deliberately",
 		]);
 		expect(asm(HW + "sta M0PF\n").messages).toEqual([
-			"`sta` writes a read-only place - `.address(x, writable: 1)` overrides deliberately",
+			"`sta` writes a read-only place - `.addr(x, writable: 1)` overrides deliberately",
 		]);
 		expect(asm(HW + "cmp M0PF,x\nbit M0PF\n").messages).toEqual([]);
 	});
 
 	test("read-modify-write does both", () => {
 		expect(asm(HW + "inc WSYNC\n").messages).toEqual([
-			"`inc` reads a write-only place (read-modify-write reads first) - `.address(x, readable: 1)` overrides deliberately",
+			"`inc` reads a write-only place (read-modify-write reads first) - `.addr(x, readable: 1)` overrides deliberately",
 		]);
 		expect(asm(HW + "asl M0PF\n").messages).toEqual([
-			"`asl` writes a read-only place - `.address(x, writable: 1)` overrides deliberately",
+			"`asl` writes a read-only place - `.addr(x, writable: 1)` overrides deliberately",
 		]);
 	});
 
@@ -5890,10 +5890,10 @@ describe("access flags: readable/writable", () => {
 			'.define_segment "ROM", writable: 0\n.segment "ROM"\n.org $A000\nflag:\n.byte 0\n' +
 			'.segment "OUTPUT"\n';
 		expect(asm(rom + 'sta flag\n.emit "ROM"\n').messages).toEqual([
-			"`sta` writes a read-only place - `.address(x, writable: 1)` overrides deliberately",
+			"`sta` writes a read-only place - `.addr(x, writable: 1)` overrides deliberately",
 		]);
 		expect(
-			asm(rom + 'lda flag\nsta .address(flag, writable: 1)\n.emit "ROM"\n')
+			asm(rom + 'lda flag\nsta .addr(flag, writable: 1)\n.emit "ROM"\n')
 				.messages,
 		).toEqual([]);
 	});
@@ -5924,7 +5924,7 @@ describe(".segment(name)", () => {
 				'.segment "OUTPUT"\n.org $0600\n.byte 9\n.emit "ROM"\n' +
 				'S = .segment("ROM")\n' +
 				".assert S::addrspace = 3 && S::readable = 1 && S::writable = 0\n" +
-				".assert S::load = .address($0601, addrspace: 3) && .sizeof(S::load) = 3\n" +
+				".assert S::load = .addr($0601, addrspace: 3) && .sizeof(S::load) = 3\n" +
 				".assert .attributes(S::load)::writable = 0\n" +
 				".assert S::run = S::load\n" +
 				'.byte <.segment("OUTPUT")::load, .sizeof(.segment("OUTPUT")::load)\n',
@@ -6015,7 +6015,7 @@ describe(".error expression form", () => {
 
 	test(".warning(message) is the warning tier and evaluates to .null", () => {
 		const src =
-			'F(v) = .is_integer(v) ? v : .warning("F: odd", v)\n' +
+			'F(v) = .is_int(v) ? v : .warning("F: odd", v)\n' +
 			'.byte .is_null(F("nope"))\n.byte .is_null(F(3))\n';
 		const result = assemble(src, "t");
 		expect(errors(result)).toEqual([]);
@@ -6031,7 +6031,7 @@ describe(".error expression form", () => {
 
 	test("a parameter anchor points at the caller's argument", () => {
 		const src =
-			'F(v) = .is_integer(v) ? v : .error("F: integer expected", v)\n' +
+			'F(v) = .is_int(v) ? v : .error("F: integer expected", v)\n' +
 			'.byte F("nope")\n';
 		const result = assemble(src, "t");
 		expect(errors(result)).toEqual(["F: integer expected"]);
@@ -7262,12 +7262,12 @@ describe("parameter contracts", () => {
 
 	test("an expression contract sees all parameters; violations report per param", () => {
 		const src =
-			".macro two a_: .is_integer, b_: .is_integer\n\t.byte a_, b_\n.endmacro\n" +
+			".macro two a_: .is_int, b_: .is_int\n\t.byte a_, b_\n.endmacro\n" +
 			".macro cross dst, len: len <= .sizeof(dst)\n\t.byte len\n.endmacro\n";
 		// Both sibling violations of one call report.
 		expect(asm(src + 'two "x", "y"\n').messages).toEqual([
-			"`two` requires `.is_integer(a_)`",
-			"`two` requires `.is_integer(b_)`",
+			"`two` requires `.is_int(a_)`",
+			"`two` requires `.is_int(b_)`",
 		]);
 		// Cross-parameter: len checks against the other argument's size.
 		expect(
@@ -7286,24 +7286,24 @@ describe("parameter contracts", () => {
 		);
 		expect(bare.messages).toEqual(["A string is not allowed in `.word`"]);
 		const r = asm(
-			'.macro emitw v_: .is_integer\n\t.word v_\n\t.word v_\n.endmacro\nemitw "s"\n',
+			'.macro emitw v_: .is_int\n\t.word v_\n\t.word v_\n.endmacro\nemitw "s"\n',
 		);
-		expect(r.messages).toEqual(["`emitw` requires `.is_integer(v_)`"]);
+		expect(r.messages).toEqual(["`emitw` requires `.is_int(v_)`"]);
 		// A poisoned call suppresses nested calls' diagnostics too.
 		const nested = asm(
 			".macro inner v_\n\t.word v_\n.endmacro\n" +
-				".macro outer v_: .is_integer\n\tinner v_\n\tinner v_\n.endmacro\n" +
+				".macro outer v_: .is_int\n\tinner v_\n\tinner v_\n.endmacro\n" +
 				'outer "s"\n',
 		);
-		expect(nested.messages).toEqual(["`outer` requires `.is_integer(v_)`"]);
+		expect(nested.messages).toEqual(["`outer` requires `.is_int(v_)`"]);
 		// A passing call next to a failing one is untouched. (Poisoning
 		// suppresses diagnostics, not bytes: the failing call still lays
 		// out - errors mean no output anyway.)
 		const mixed = asm(
-			".macro emitb v_: .is_integer\n\t.word v_\n.endmacro\n" +
+			".macro emitb v_: .is_int\n\t.word v_\n.endmacro\n" +
 				'emitb 5\nemitb "s"\n',
 		);
-		expect(mixed.messages).toEqual(["`emitb` requires `.is_integer(v_)`"]);
+		expect(mixed.messages).toEqual(["`emitb` requires `.is_int(v_)`"]);
 		expect(mixed.bytes).toEqual([5, 0, 0, 0]);
 	});
 
@@ -7377,7 +7377,7 @@ describe("parameter contracts", () => {
 	test("an `.out` parameter cannot take a contract", () => {
 		expect(
 			asm(
-				".macro mk .out point: .is_integer\npoint = 1\n.endmacro\nmk p\n.byte p\n",
+				".macro mk .out point: .is_int\npoint = 1\n.endmacro\nmk p\n.byte p\n",
 			).messages,
 		).toEqual([
 			'`.out` parameter "point" cannot take a contract - the argument is a name the body defines, not a value',
@@ -7405,10 +7405,10 @@ describe("parameter contracts", () => {
 
 	test("keyword-only and spread parameters take contracts", () => {
 		const src =
-			".macro m .kwonly mode: .is_integer = .operand(0)\n\t.byte mode\n.endmacro\n";
+			".macro m .kwonly mode: .is_int = .operand(0)\n\t.byte mode\n.endmacro\n";
 		expect(asm(src + "m mode: 7\n").bytes).toEqual([7]);
 		expect(asm(src + 'm mode: "x"\n').messages).toEqual([
-			"`m` requires `.is_integer(mode)`",
+			"`m` requires `.is_int(mode)`",
 		]);
 		const spread =
 			".macro s ...rest: .length(rest) <= 2\n\t.byte .length(rest)\n.endmacro\n";
@@ -7421,20 +7421,20 @@ describe("parameter contracts", () => {
 
 describe("expression-macro parameter contracts", () => {
 	test("checked per application; the body never sees a violating value", () => {
-		const src = "double(v: .is_integer) = 2 * v\n";
+		const src = "double(v: .is_int) = 2 * v\n";
 		expect(asm(src + ".byte double(4)\n").bytes).toEqual([8]);
 		expect(asm(src + '.byte double("s")\n').messages).toEqual([
-			'"double" requires `.is_integer(v)`',
+			'"double" requires `.is_int(v)`',
 		]);
 		// Prevention: the body (with a division and an undefined name that
 		// would both report) never evaluates on a violating argument.
 		expect(
-			asm('crash(v: .is_integer) = 1 / v + nope\n.byte crash("s")\n').messages,
-		).toEqual(['"crash" requires `.is_integer(v)`']);
+			asm('crash(v: .is_int) = 1 / v + nope\n.byte crash("s")\n').messages,
+		).toEqual(['"crash" requires `.is_int(v)`']);
 	});
 
 	test("cross-param contracts and defaults; a defaulted violation points at the default", () => {
-		const src = "clamp(v: .is_integer, hi: v <= hi = 255) = v > hi ? hi : v\n";
+		const src = "clamp(v: .is_int, hi: v <= hi = 255) = v > hi ? hi : v\n";
 		expect(asm(src + ".byte clamp(3), clamp(300, 400) - 45\n").bytes).toEqual([
 			3, 255,
 		]);
@@ -7452,7 +7452,7 @@ describe("expression-macro parameter contracts", () => {
 	});
 
 	test("the violation points at the argument at the application site", () => {
-		const src = 'double(v: .is_integer) = 2 * v\n.byte double("s")\n';
+		const src = 'double(v: .is_int) = 2 * v\n.byte double("s")\n';
 		const r = assemble(src, "t");
 		const error = r.diagnostics.find((d) => d.code === "SP4023")!;
 		expect([error.start, error.end]).toEqual([
@@ -7617,9 +7617,9 @@ describe("dictionary merge with +", () => {
 describe(".contains", () => {
 	test("membership by = semantics; the list-as-set idiom with .var", () => {
 		const { bytes, messages } = asm(
-			'.assert .contains({ 1, "a", .address($600) }, "a")\n' +
+			'.assert .contains({ 1, "a", .addr($600) }, "a")\n' +
 				".assert .contains({ 1, 2 }, 2) && !.contains({ 1, 2 }, 3)\n" +
-				".assert .contains({ .address($600, size: 4) }, .address($600))\n" +
+				".assert .contains({ .addr($600, size: 4) }, .addr($600))\n" +
 				'.assert !.contains({}, 1) && !.contains({ 1 }, "1")\n' +
 				".var seen = {}\n" +
 				".macro once name\n\t.if !.contains(seen, name)\n\t\t.byte 1\n\t\t.set seen = seen + { name }\n\t.endif\n.endmacro\n" +

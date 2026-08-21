@@ -1160,7 +1160,7 @@ function isOperand(value: Value): value is OperandValue {
 /**
  * An immediate's value is a number, whatever named it: `#label` immediates
  * the address's *measure* (the word a `mwa` moves), so construction lowers
- * an address to its integer as `.integer()` would, and an `addrsize` mark
+ * an address to its integer as `.int()` would, and an `addrsize` mark
  * does not survive (`#.absolute($20)` is `#$20`). Width for immediates is a
  * property integers do not carry yet; when relocation brings symbolic
  * bases, it arrives on integers (derived from the base's segment), not by
@@ -1358,14 +1358,14 @@ function evaluateBuiltin(
 			env,
 		);
 	}
-	// Keyword arguments (`name: value`): `.slice` and `.address` handle
+	// Keyword arguments (`name: value`): `.slice` and `.addr` handle
 	// their own; every other builtin binds them by its registry signature -
 	// the one binding rule - into positional order (argument *expressions*
 	// are reordered, so laziness holds; a skipped optional in the middle
 	// takes its registry default when that is a literal).
 	if (
 		name !== "slice" &&
-		name !== "address" &&
+		name !== "addr" &&
 		(expr.argNames.some((argName) => argName !== undefined) ||
 			expr.args.some(isBlankArgument))
 	) {
@@ -1575,16 +1575,16 @@ function evaluateBuiltin(
 		return result;
 	}
 
-	// `.address(x, size:, addrsize:, addrspace:)` - the address constructor.
+	// `.addr(x, size:, addrsize:, addrspace:)` - the address constructor.
 	// On an integer it constructs fresh; on an address it copies-with-
 	// overrides. The attribute keyword table (`ADDRESS_ATTRIBUTES`) is
 	// deliberately open: `meta:` is reserved to join it.
-	if (name === "address") {
+	if (name === "addr") {
 		// The one binding rule: `base` positional, the attributes keyword-only
 		// (the registry's `ADDRESS_ATTRIBUTE_PARAMS`), unknown/duplicate/
 		// positional-after-keyword errors from the shared binder. Nothing is
 		// evaluated until bound (a missing attribute means "not given").
-		const spec = SIGNATURES.get("address")!;
+		const spec = SIGNATURES.get("addr")!;
 		const provided = bindArguments(
 			spec.params.map((p) => ({
 				name: p.name,
@@ -1596,7 +1596,7 @@ function evaluateBuiltin(
 				name: expr.argNames[i] ?? undefined,
 				span: getExpressionLocation(arg),
 			})),
-			"`.address`",
+			"`.addr`",
 			span,
 			(code, message, reportSpan) =>
 				env.report(code, message, reportSpan, origin),
@@ -1616,7 +1616,7 @@ function evaluateBuiltin(
 		if (attributes === undefined) return undefined;
 		const base = evaluate(positional[0]!, env);
 		if (base === undefined) return undefined;
-		return constructAddress(base, attributes, "`.address`", span, env);
+		return constructAddress(base, attributes, "`.addr`", span, env);
 	}
 
 	// The higher-order trio, exercising first-class functions: `.map(list,
@@ -2293,11 +2293,11 @@ function evaluateBuiltin(
 			// A plain value already is the simple operand; only shaped
 			// arguments arrive as operand values.
 			return isOperand(value) ? 0n : 1n;
-		case "is_integer":
+		case "is_int":
 			return typeof value === "bigint" ? 1n : 0n;
 		case "is_string":
 			return typeof value === "string" ? 1n : 0n;
-		case "is_address":
+		case "is_addr":
 			return isAddressValue(value) ? 1n : 0n;
 		// "Would it encode as zero page / absolute?": the mark when there is
 		// one (`.zeropage(x)`, `addrsize:`), else the range - the encoder's
@@ -2308,19 +2308,19 @@ function evaluateBuiltin(
 			return effectiveAddrsize(value) === 1 ? 1n : 0n;
 		case "is_absolute":
 			return effectiveAddrsize(value) === 2 ? 1n : 0n;
-		// `.zeropage(x)`/`.absolute(x)`: sugar for `.address(x, addrsize: N)`.
+		// `.zeropage(x)`/`.absolute(x)`: sugar for `.addr(x, addrsize: N)`.
 		case "zeropage":
 			return constructAddress(value, { addrsize: 1 }, "`.zeropage`", span, env);
 		case "absolute":
 			return constructAddress(value, { addrsize: 2 }, "`.absolute`", span, env);
-		// `.integer(addr)` deliberately lowers a place to its measure;
+		// `.int(addr)` deliberately lowers a place to its measure;
 		// idempotent on integers so generic code can normalize.
-		case "integer":
+		case "int":
 			if (typeof value === "bigint") return value;
 			if (isAddressValue(value)) return value.base;
 			env.report(
 				Codes.IntegerType,
-				`\`.integer\` takes an address or an integer, not ${aKind(value)}`,
+				`\`.int\` takes an address or an integer, not ${aKind(value)}`,
 				getExpressionLocation(expr.args[0]!),
 				origin,
 			);
@@ -2755,7 +2755,7 @@ function reportCrossSpace(
 ): void {
 	env.report(
 		Codes.AddressSpaceMismatch,
-		`Cannot ${verb} addresses in different address spaces (${l.addrspace} and ${r.addrspace}) - \`.integer()\` lowers deliberately`,
+		`Cannot ${verb} addresses in different address spaces (${l.addrspace} and ${r.addrspace}) - \`.int()\` lowers deliberately`,
 		getExpressionLocation(expr),
 		getExpressionOrigin(expr),
 	);
@@ -2918,7 +2918,7 @@ export interface SegmentInfo {
  * the code expects to execute (labels, `*`); `load` is where its bytes sit
  * in the file's image - the same address under `.emit`, different under
  * `.emit_load`/`.emplace_run`, `.null` for a run-only `.emplace`. Both are
- * `.address(base, size: rendered size)` carrying the segment's inheritable
+ * `.addr(base, size: rendered size)` carrying the segment's inheritable
  * attributes; a discarded segment has `.null` for both; an unplaced one has
  * them unresolved (the entries settle when render places it).
  */
@@ -2998,7 +2998,7 @@ function segmentValue(
 }
 
 /**
- * The address attribute keywords, shared by the `.address()` constructor,
+ * The address attribute keywords, shared by the `.addr()` constructor,
  * the `:=` attribute tail, and `.define_segment` (which takes `addrspace`
  * only). Table-driven so reserved keys (`meta:`) slot in.
  */
@@ -3487,7 +3487,7 @@ function prefix(expr: PrefixExpression, env: EvalEnv): Value | undefined {
 			default:
 				env.report(
 					Codes.AddressOperator,
-					`Unary \`${expr.operator.type}\` is not defined on addresses - use \`<\`/\`>\` to take bytes, or \`.integer()\` to lower deliberately`,
+					`Unary \`${expr.operator.type}\` is not defined on addresses - use \`<\`/\`>\` to take bytes, or \`.int()\` to lower deliberately`,
 					getExpressionLocation(expr),
 					getExpressionOrigin(expr),
 				);
@@ -3708,7 +3708,7 @@ function infix(expr: InfixExpression, env: EvalEnv): Value | undefined {
 		env.report(
 			isAddressValue(rv) ? Codes.AddressOperator : Codes.WrapRequiresAddress,
 			isAddressValue(rv)
-				? "Cannot subtract an address from an integer - `.integer()` lowers deliberately"
+				? "Cannot subtract an address from an integer - `.int()` lowers deliberately"
 				: `\`${op}\` wraps an address within its width - integers have no width (\`& $FF\` masks one)`,
 			infixErrorLocation(expr),
 			infixErrorOrigin(expr),
@@ -3748,7 +3748,7 @@ function infix(expr: InfixExpression, env: EvalEnv): Value | undefined {
 			}
 			env.report(
 				Codes.AddressOperator,
-				"Cannot subtract an address from an integer - `.integer()` lowers deliberately",
+				"Cannot subtract an address from an integer - `.int()` lowers deliberately",
 				infixErrorLocation(expr),
 				infixErrorOrigin(expr),
 			);
@@ -3776,7 +3776,7 @@ function infix(expr: InfixExpression, env: EvalEnv): Value | undefined {
 			}
 			env.report(
 				Codes.AddressComparison,
-				`Cannot compare an address with ${aKind(otherValue)} - literals compare directly, and \`.integer()\` lowers deliberately`,
+				`Cannot compare an address with ${aKind(otherValue)} - literals compare directly, and \`.int()\` lowers deliberately`,
 				infixErrorLocation(expr),
 				infixErrorOrigin(expr),
 			);
@@ -3784,7 +3784,7 @@ function infix(expr: InfixExpression, env: EvalEnv): Value | undefined {
 		}
 		env.report(
 			Codes.AddressOperator,
-			`\`${op}\` is not defined on addresses - use \`<\`/\`>\` to take bytes, or \`.integer()\` to lower deliberately`,
+			`\`${op}\` is not defined on addresses - use \`<\`/\`>\` to take bytes, or \`.int()\` to lower deliberately`,
 			getExpressionLocation(expr),
 			getExpressionOrigin(expr),
 		);

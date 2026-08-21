@@ -1398,15 +1398,15 @@ class Parser {
 			case "is_x_indexed_indirect_operand":
 			case "is_indirect_y_indexed_operand":
 			case "is_simple_operand":
-			case "is_integer":
+			case "is_int":
 			case "is_string":
-			case "is_address":
+			case "is_addr":
 			case "is_zeropage":
 			case "is_absolute":
-			case "address":
+			case "addr":
 			case "zeropage":
 			case "absolute":
-			case "integer":
+			case "int":
 			case "sizeof":
 			case "attributes":
 			case "error": // the expression form of the directive
@@ -2077,7 +2077,7 @@ class Parser {
 			operatorToken,
 			expression,
 			...(parens && { parens }),
-			// `:=`'s tail is `.address`'s parameter list: `size` positional
+			// `:=`'s tail is `.addr`'s parameter list: `size` positional
 			// (`BUF := $600, 128`), the rest keyword-only.
 			attributes: this.#attributeTail(operatorToken.type === ":="),
 			params,
@@ -3327,15 +3327,15 @@ export const BUILTIN_NAMES = [
 	"is_x_indexed_indirect_operand",
 	"is_indirect_y_indexed_operand",
 	"is_simple_operand",
-	"is_integer",
+	"is_int",
 	"is_string",
-	"is_address",
+	"is_addr",
 	"is_zeropage",
 	"is_absolute",
-	"address",
+	"addr",
 	"zeropage",
 	"absolute",
-	"integer",
+	"int",
 	"sizeof",
 	"attributes",
 	"is_dictionary",

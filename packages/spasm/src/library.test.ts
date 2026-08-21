@@ -470,9 +470,7 @@ test("default output: `format` picks a format the target knows; a wrapper-side e
 	expect(typed.source.slice(d.start, d.end)).toBe("start");
 	expect(d.formatted).toContain(".export start");
 	// A raw image's `start` must lie inside the image.
-	const outside = await build(
-		".code\n.export start = .address($9000)\n\tnop\n",
-	);
+	const outside = await build(".code\n.export start = .addr($9000)\n\tnop\n");
 	expect(outside.messages).toEqual(["output_bin: start is outside the image"]);
 });
 

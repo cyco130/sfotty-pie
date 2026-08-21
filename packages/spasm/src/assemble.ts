@@ -3485,7 +3485,11 @@ function collect(
  * and nonzero, or the condition-less `.else`. An unresolved condition skips
  * its arm, so everything falls through to `.else` until the values settle -
  * which is why the `.else` arm should hold the pessimistic (always-correct)
- * form. Strict mode reports the unresolved names on the converged pass.
+ * form. Without an `.else`, the pessimistic form is the arm itself (the
+ * alternative is zero bytes), so the first arm whose condition is still
+ * unresolved is taken: its bytes are there from the first pass and can only
+ * go away, the shrink direction the fixpoint wants. Strict mode reports the
+ * unresolved names on the converged pass.
  */
 function selectArm(
 	block: IfBlock,
@@ -3506,10 +3510,14 @@ function selectArm(
 		trail,
 		moduleId,
 	);
+	let firstUnresolved: IfArm | undefined;
 	for (const arm of block.arms) {
 		if (arm.condition === null) return arm; // `.else`
 		const value = evaluate(arm.condition, env);
-		if (value === undefined) continue;
+		if (value === undefined) {
+			firstUnresolved ??= arm;
+			continue;
+		}
 		if (typeof value !== "bigint") {
 			env.report(
 				Codes.IfConditionType,
@@ -3521,7 +3529,7 @@ function selectArm(
 		}
 		if (value !== 0n) return arm;
 	}
-	return undefined;
+	return firstUnresolved;
 }
 
 function bytesEqual(a: readonly number[], b: readonly number[]): boolean {

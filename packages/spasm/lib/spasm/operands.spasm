@@ -20,21 +20,16 @@ byte_sized(v) = v >= -128 && v <= 255
 ; A mode that comes in two widths: with the wide form present any place
 ; fits (the encoder picks), with only the narrow one it must encode zero
 ; page. Neither present means the instruction has no such mode at all.
-fits_width(mn, wide, narrow, v) = \
+fits_width(mn, wide, narrow, v) =
 	.has_key(mn, wide) || .has_key(mn, narrow) && .is_zeropage(v)
 
-.export operand_fits(mn, op) = \
-	.is_a_operand(op) ? .has_key(mn, "accumulator") \
-	: .is_immediate_operand(op) \
-		? .has_key(mn, "immediate") && byte_sized(.operand_value(op)) \
-	: .is_simple_operand(op) \
-		? .is_addr(op) && \
-			(.has_key(mn, "relative") || fits_width(mn, "absolute", "zeropage", op)) \
-	: .is_x_indexed_operand(op) \
-		? fits_width(mn, "absolute_x_indexed", "zeropage_x_indexed", .operand_value(op)) \
-	: .is_y_indexed_operand(op) \
-		? fits_width(mn, "absolute_y_indexed", "zeropage_y_indexed", .operand_value(op)) \
-	: .is_indirect_operand(op) ? .has_key(mn, "indirect") \
-	: .is_x_indexed_indirect_operand(op) ? .has_key(mn, "x_indexed_indirect") \
-	: .is_indirect_y_indexed_operand(op) ? .has_key(mn, "indirect_y_indexed") \
-	: 0
+.export operand_fits(mn, op) =
+	.is_a_operand(op) ? .has_key(mn, "accumulator") :
+	.is_immediate_operand(op) ? .has_key(mn, "immediate") && byte_sized(.operand_value(op)) :
+	.is_simple_operand(op) ? .is_addr(op) && (.has_key(mn, "relative") || fits_width(mn, "absolute", "zeropage", op)) :
+	.is_x_indexed_operand(op) ? fits_width(mn, "absolute_x_indexed", "zeropage_x_indexed", .operand_value(op)) :
+	.is_y_indexed_operand(op) ? fits_width(mn, "absolute_y_indexed", "zeropage_y_indexed", .operand_value(op)) :
+	.is_indirect_operand(op) ? .has_key(mn, "indirect") :
+	.is_x_indexed_indirect_operand(op) ? .has_key(mn, "x_indexed_indirect") :
+	.is_indirect_y_indexed_operand(op) ? .has_key(mn, "indirect_y_indexed") :
+	0

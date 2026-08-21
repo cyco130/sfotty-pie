@@ -804,7 +804,7 @@ const SPECS: SignatureSpec[] = [
 		name: "a_operand",
 		kind: "builtin",
 		params: [],
-		doc: "The accumulator operand (`asl a`).",
+		doc: "An accumulator operand (`asl a`).",
 		returns: "operand",
 	},
 	...(

@@ -1362,7 +1362,7 @@ function claim(env: EvalEnv, what: string, result: bigint): bigint {
 }
 
 const SHAPE_CLAIMS: Record<OperandShape, string> = {
-	a: "the accumulator operand",
+	a: "an accumulator operand",
 	immediate: "an immediate (`#`) operand",
 	x_indexed: "an 'indexed,x' operand",
 	y_indexed: "an 'indexed,y' operand",

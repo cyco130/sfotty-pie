@@ -424,6 +424,47 @@ export function evaluate(expr: Expression, env: EvalEnv): Value | undefined {
 		}
 		case "null-literal":
 			return NULL;
+		case "with-expression": {
+			// `Dict::(body)`: the body evaluates with the dictionary's entries
+			// as its whole name space - no outer scope, no hygiene.
+			const object = evaluate(expr.object, env);
+			if (object === undefined) return undefined;
+			if (typeof object !== "object" || object.type !== "dict") {
+				env.report(
+					Codes.WithRequiresDict,
+					`\`::(...)\` needs a dictionary or scope on its left, not ${aKind(object)}`,
+					getExpressionLocation(expr.object),
+					getExpressionOrigin(expr.object),
+				);
+				return undefined;
+			}
+			const display = writtenAs(expr.object, env) ?? "the dictionary";
+			const missing = new Set<string>();
+			const inner: EvalEnv = {
+				...env,
+				resolve: (name, _origin, span) => {
+					if (object.entries.has(name)) return object.entries.get(name);
+					// A path's qualified spellings (`a::b` tried as one key) are
+					// not members; the path indexes from its root itself.
+					if (name.includes(SEP)) return undefined;
+					if (!missing.has(name)) {
+						missing.add(name);
+						env.report(
+							Codes.NoSuchMember,
+							`\`${display}\` has no member "${name}" - inside \`::(...)\` every name is a member`,
+							span ?? getExpressionLocation(expr.body),
+							getExpressionOrigin(expr.body),
+						);
+					}
+					return undefined;
+				},
+				isDefined: (name) => object.entries.has(name),
+				isErrored: (name) => missing.has(name),
+				isSentinel: () => false,
+				argumentSites: undefined,
+			};
+			return evaluate(expr.body, inner);
+		}
 		case "builtin-reference":
 			// A builtin as a value: interned per name, so identity comparisons
 			// (convergence, `=`) hold across passes.

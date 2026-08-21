@@ -1623,6 +1623,21 @@ class Parser {
 			if (this.#token.type === "::") {
 				const colonColonToken = this.#token;
 				this.#consume();
+				// `Dict::(expr)` - the members as the body's names.
+				if ((this.#token.type as TokenType) === "(") {
+					const openingBracketToken = this.#consume() as Token<"(">;
+					const body = this.#expression(1);
+					const closingBracketToken = this.#expect(")");
+					head = {
+						type: "with-expression",
+						object: head,
+						colonColonToken,
+						openingBracketToken,
+						body,
+						closingBracketToken,
+					};
+					continue;
+				}
 				head = {
 					type: "member-expression",
 					object: head,
@@ -2504,6 +2519,11 @@ export function getExpressionLocation(
 			return getExpressionLocation(expression.expression);
 		case "null-literal":
 			return [expression.nullToken.start, expression.nullToken.end];
+		case "with-expression":
+			return [
+				getExpressionLocation(expression.object)[0],
+				expression.closingBracketToken.end,
+			];
 		case "builtin-reference":
 			return [expression.nameToken.start, expression.nameToken.end];
 		case "value-literal":
@@ -2675,6 +2695,8 @@ export function getExpressionAnchorToken(
 			return undefined;
 		case "null-literal":
 			return expression.nullToken;
+		case "with-expression":
+			return getExpressionAnchorToken(expression.object);
 		case "cpu-expression":
 			return expression.cpuToken;
 		case "outer-expression":
@@ -2766,6 +2788,10 @@ export function forEachIdentifier(
 			recur(expression.expression);
 			return;
 		case "null-literal":
+			return;
+		case "with-expression":
+			// The body's names are members, not identifiers of the scope.
+			recur(expression.object);
 			return;
 		default:
 			return; // literals
@@ -2909,6 +2935,22 @@ interface ParamModifiers {
 	out?: Token<"out">;
 	operand?: Token<"operand">;
 	var?: Token<"var">;
+}
+
+/**
+ * `Dict::(body)` - the body with every bare name resolving as a member of
+ * `Dict` (`Mode::(read | write)` is `Mode::read | Mode::write`). Pascal's
+ * `with`, minus the outer scope: a name that is not a member is an error,
+ * not a fallback to the surroundings. Macro parameters and hygiene stamps
+ * stop at the parentheses too - the body is members only.
+ */
+export interface WithExpression {
+	type: "with-expression";
+	object: Expression;
+	colonColonToken: Token<"::">;
+	openingBracketToken: Token<"(">;
+	body: Expression;
+	closingBracketToken: Token<")">;
 }
 
 /**
@@ -3718,6 +3760,7 @@ interface SavedState {
 
 export type Expression =
 	| ArgumentExpression
+	| WithExpression
 	| Token<"identifier">
 	| Token<"string">
 	| Token<"character">

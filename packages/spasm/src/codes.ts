@@ -223,6 +223,8 @@ export const Codes = {
 	ParamNeedsVar: "SP4026",
 	VarArgumentShape: "SP4027",
 	OutWithVar: "SP1010",
+	WithRequiresDict: "SP2103",
+	NoSuchMember: "SP2104",
 
 	// 5xxx - modules
 	ImportCycle: "SP5001",

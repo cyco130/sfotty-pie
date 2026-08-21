@@ -2514,6 +2514,17 @@ function substituteExpr(
 				...expr,
 				cpuToken: { ...expr.cpuToken, origin: expr.cpuToken.origin ?? origin },
 			};
+		case "with-expression":
+			// The object is an ordinary expression; the body's names are the
+			// object's members - no parameter substitution, no stamping.
+			return {
+				...expr,
+				object: substituteExpr(expr.object, subst, origin, report, shadowed),
+				colonColonToken: {
+					...expr.colonColonToken,
+					origin: expr.colonColonToken.origin ?? origin,
+				},
+			};
 		case "null-literal":
 			return {
 				...expr,
@@ -3108,6 +3119,10 @@ export function visitExpression(
 ): void {
 	visit(expr);
 	switch (expr.type) {
+		case "with-expression":
+			// Members only inside: the walkers (renames, stamps) stop at `(`.
+			visitExpression(expr.object, visit);
+			break;
 		case "grouped-expression":
 		case "prefix-expression":
 		case "weak-expression":

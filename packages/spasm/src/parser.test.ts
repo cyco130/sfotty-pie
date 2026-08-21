@@ -61,6 +61,8 @@ function expr(e: Expression): string {
 			return "<value>";
 		case "argument":
 			return `cell(${expr(e.expression)})`;
+		case "with-expression":
+			return `${expr(e.object)}::(${expr(e.body)})`;
 		default:
 			return e.text;
 	}

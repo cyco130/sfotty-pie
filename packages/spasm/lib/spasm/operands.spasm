@@ -10,12 +10,20 @@
 ; mode's existence, an immediate's byte size, and whether an indexed place
 ; that only has a zero-page form encodes as one. A simple operand is a bare
 ; value: it fits only as an address (a literal argument is one through an
-; `.operand` parameter; a symbolic integer is the forgotten `#`).
+; `.operand` parameter; a symbolic integer is the forgotten `#`). A place
+; must also allow the access the instruction makes - "read", "write", or
+; "rmw" (both) - by its `readable`/`writable` attributes; unknown (`.null`)
+; allows, as it does for the encoder. The indirect forms read the pointer.
 ; Zeropage-vs-absolute width and a branch's reach stay the encoder's business.
 
 .library
 
 byte_sized(v) = v >= -128 && v <= 255
+
+accessible(v, access) =
+	access = "write" ? .attributes(v)::writable != 0 :
+	access = "rmw" ? .attributes(v)::readable != 0 && .attributes(v)::writable != 0 :
+	.attributes(v)::readable != 0
 
 ; A mode that comes in two widths: with the wide form present any place
 ; fits (the encoder picks), with only the narrow one it must encode zero
@@ -23,13 +31,13 @@ byte_sized(v) = v >= -128 && v <= 255
 fits_width(mn, wide, narrow, v) =
 	.has_key(mn, wide) || .has_key(mn, narrow) && .is_zeropage(v)
 
-.export operand_fits(mn, op) =
+.export operand_fits(mn, op, access = "read") =
 	.is_a_operand(op) ? .has_key(mn, "accumulator") :
 	.is_immediate_operand(op) ? .has_key(mn, "immediate") && byte_sized(.operand_value(op)) :
-	.is_simple_operand(op) ? .is_addr(op) && (.has_key(mn, "relative") || fits_width(mn, "absolute", "zeropage", op)) :
-	.is_x_indexed_operand(op) ? fits_width(mn, "absolute_x_indexed", "zeropage_x_indexed", .operand_value(op)) :
-	.is_y_indexed_operand(op) ? fits_width(mn, "absolute_y_indexed", "zeropage_y_indexed", .operand_value(op)) :
-	.is_indirect_operand(op) ? .has_key(mn, "indirect") :
-	.is_x_indexed_indirect_operand(op) ? .has_key(mn, "x_indexed_indirect") :
-	.is_indirect_y_indexed_operand(op) ? .has_key(mn, "indirect_y_indexed") :
+	.is_simple_operand(op) ? .is_addr(op) && accessible(op, access) && (.has_key(mn, "relative") || fits_width(mn, "absolute", "zeropage", op)) :
+	.is_x_indexed_operand(op) ? accessible(.operand_value(op), access) && fits_width(mn, "absolute_x_indexed", "zeropage_x_indexed", .operand_value(op)) :
+	.is_y_indexed_operand(op) ? accessible(.operand_value(op), access) && fits_width(mn, "absolute_y_indexed", "zeropage_y_indexed", .operand_value(op)) :
+	.is_indirect_operand(op) ? .has_key(mn, "indirect") && accessible(.operand_value(op), "read") :
+	.is_x_indexed_indirect_operand(op) ? .has_key(mn, "x_indexed_indirect") && accessible(.operand_value(op), "read") :
+	.is_indirect_y_indexed_operand(op) ? .has_key(mn, "indirect_y_indexed") && accessible(.operand_value(op), "read") :
 	0

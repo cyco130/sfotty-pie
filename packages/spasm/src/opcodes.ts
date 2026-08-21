@@ -283,3 +283,20 @@ export const OPCODES: Record<string, Partial<Record<Mode, number>>> = {
 		imp: 0x98,
 	},
 };
+
+/** What an instruction does to the place its memory operand names: read
+ * (the default), write, or read-modify-write. The indirect forms read the
+ * *pointer* whatever the instruction does at the target. Shared by the
+ * encoder's access check and the generated `spasm/fits` predicates. */
+export type Access = "read" | "write" | "rmw";
+export const ACCESS: Record<string, Access> = {
+	STA: "write",
+	STX: "write",
+	STY: "write",
+	INC: "rmw",
+	DEC: "rmw",
+	ASL: "rmw",
+	LSR: "rmw",
+	ROL: "rmw",
+	ROR: "rmw",
+};

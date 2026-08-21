@@ -1,5 +1,5 @@
 import { Codes } from "./codes.ts";
-import { OPCODES, type Mode } from "./opcodes.ts";
+import { ACCESS, OPCODES, type Mode } from "./opcodes.ts";
 import {
 	getExpressionLocation,
 	getExpressionOrigin,
@@ -77,18 +77,6 @@ type Modes = Partial<Record<Mode, number>>;
  * operands are judged on the pointer they name (the pointee is unknown);
  * immediates and accumulator/implied forms touch no memory operand.
  */
-type Access = "read" | "write" | "rmw";
-const ACCESS: Record<string, Access> = {
-	STA: "write",
-	STX: "write",
-	STY: "write",
-	INC: "rmw",
-	DEC: "rmw",
-	ASL: "rmw",
-	LSR: "rmw",
-	ROL: "rmw",
-	ROR: "rmw",
-};
 
 /**
  * Encode one instruction to its bytes. `operandValue` is the pre-evaluated

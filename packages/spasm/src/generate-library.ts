@@ -6,7 +6,7 @@
 // checkout-time tests; this keeps them in sync with package.json and the
 // generated OPCODES table.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { OPCODES, type Mode } from "./opcodes.ts";
+import { ACCESS, OPCODES, type Mode } from "./opcodes.ts";
 
 const packageJson = JSON.parse(
 	readFileSync(new URL("../package.json", import.meta.url), "utf8"),
@@ -112,8 +112,10 @@ const fitsSource = `; Operand-fit predicates per mnemonic - generated from the O
 ; Written for parameter contracts: \`.macro load .operand src: fits::lda\` accepts
 ; exactly the operands \`lda\` has a mode for, with the value kinds and the
 ; sizes those modes leave no choice about (an immediate is one byte; the
-; zero-page indirections have no wide form). Zeropage-vs-absolute width and
-; a branch's reach stay the encoder's business.
+; zero-page indirections have no wide form), and a place the instruction
+; may access that way (\`fits::lda\` wants readable, \`fits::sta\` writable,
+; \`fits::inc\` both - unknown counts as allowed, as for the encoder).
+; Zeropage-vs-absolute width and a branch's reach stay the encoder's business.
 ;
 ; \`.import "spasm/fits" fits\` then \`fits::lda\`; a namespace module, so the
 ; names never land in your scope by accident.
@@ -124,7 +126,10 @@ const fitsSource = `; Operand-fit predicates per mnemonic - generated from the O
 .import "spasm/operands" { operand_fits }
 
 ${mnemonics
-	.map((name) => `.export ${name}(op) = operand_fits(table::${name}, op)`)
+	.map(
+		(name) =>
+			`.export ${name}(op) = operand_fits(table::${name}, op, "${ACCESS[name.toUpperCase()] ?? "read"}")`,
+	)
 	.join("\n")}
 `;
 writeFileSync(new URL("../lib/spasm/fits.spasm", import.meta.url), fitsSource);

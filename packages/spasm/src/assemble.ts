@@ -3578,7 +3578,11 @@ function reportUserDiagnostic(
 					message,
 					[definition.start, definition.end],
 					definition.file,
-					{ notes: [noteAt("Reported here", directiveSpan, file)], warning },
+					{
+						notes: [noteAt("Reported here", directiveSpan, file)],
+						warning,
+						trail,
+					},
 				);
 				return;
 			}
@@ -3600,6 +3604,9 @@ function reportUserDiagnostic(
 			notes: notes.length ? notes : undefined,
 			warning,
 			anchored: true,
+			// The expansion it fired in: a failed parameter contract on that
+			// call suppresses it like any other body diagnostic.
+			trail,
 		});
 		return;
 	}
@@ -3616,6 +3623,7 @@ function reportUserDiagnostic(
 		report(code, message, [hops[0]!.start, hops[0]!.end], hops[0]!.file, {
 			notes,
 			warning,
+			trail,
 		});
 	} else {
 		report(code, message, directiveSpan, file, { warning });

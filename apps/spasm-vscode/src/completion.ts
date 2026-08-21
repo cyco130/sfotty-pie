@@ -93,6 +93,18 @@ export function buildCompletions(
 
 	const macroParams = macroParamCompletions(linePrefix);
 	if (macroParams) return macroParams;
+	// Inside `Dict::( ... )` every bare name is a member of `Dict` - offer
+	// those, and only those; a `::` path written inside indexes from one of
+	// them. Dotted builtins are still builtins, so a `.` prefix falls through.
+	const within = enclosingWith(linePrefix);
+	if (within && !/\.\w*$/.test(linePrefix)) {
+		const inner = PATH_PREFIX.exec(linePrefix);
+		return pathCompletions(
+			inputs,
+			inner ? [...within, ...inner[1]!.split("::")] : within,
+			false,
+		);
+	}
 	const statement = STATEMENT_PREFIX.test(linePrefix);
 	const path = PATH_PREFIX.exec(linePrefix);
 	if (path) {
@@ -236,6 +248,22 @@ function bracketDepth(text: string): number {
 		else if (char === ")" || char === "}") depth--;
 	}
 	return depth;
+}
+
+// `Path::(` - the with-expression's opening, still open before the cursor.
+const WITH_OPEN = /(@?[A-Za-z_]\w*(?:::@?[A-Za-z_]\w*)*)::\(/g;
+
+/** The member path the cursor sits inside, for nested `Dict::(...)` forms
+ * joined outermost first (`D::(p::(` is `["D", "p"]`), or undefined. */
+function enclosingWith(linePrefix: string): string[] | undefined {
+	let segments: string[] | undefined;
+	for (const match of linePrefix.matchAll(WITH_OPEN)) {
+		const after = match.index + match[0].length;
+		if (bracketDepth(linePrefix.slice(after)) < 0) continue; // closed
+		const own = match[1]!.split("::");
+		segments = segments ? [...segments, ...own] : own;
+	}
+	return segments;
 }
 
 /** The index just past the `(` of the innermost still-open `.name(` call in

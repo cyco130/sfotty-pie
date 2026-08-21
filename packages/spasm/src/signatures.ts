@@ -596,7 +596,7 @@ const SPECS: SignatureSpec[] = [
 				"1: keep the alternatives beside it as a note saying what `what` means",
 			),
 		],
-		doc: 'Always 0 - and, in a contract, the reason it failed: `v % 2 == 0 || .expect("an even number")` reports "`v` must be an even number"; the wording stands alone. With `explain: 1` it names the alternatives before it instead - `... || .expect("addressable", explain: 1)` reports "must be addressable" plus a note, `"addressable" means ...`. Short for `.claim(what, 0)`.',
+		doc: 'Always 0 - and, in a contract, the reason it failed: `v % 2 == 0 || .expect("an even number")` reports "`v` must be an even number"; the wording stands alone. With `explain: 1` it names the alternatives before it instead - `... || .expect("addressable", explain: 1)` reports "must be addressable" plus a note, `\'addressable\' means ...`. Short for `.claim(what, 0)`.',
 		returns: "integer",
 	},
 	{
@@ -633,7 +633,7 @@ const SPECS: SignatureSpec[] = [
 				"1: keep the value's own reason as a note saying what `what` means",
 			),
 		],
-		doc: '`value`, claiming `what` for a contract\'s report either way: `is_byte(v) = .claim("a byte", .is_int(v) && v < 256)` fails with "must be a byte" and, negated, "must not be a byte". With `explain: 1` the value\'s own reason becomes a note: `"a byte" means an integer`.',
+		doc: '`value`, claiming `what` for a contract\'s report either way: `is_byte(v) = .claim("a byte", .is_int(v) && v < 256)` fails with "must be a byte" and, negated, "must not be a byte". With `explain: 1` the value\'s own reason becomes a note: `\'a byte\' means an integer`.',
 		returns: "any",
 	},
 	{

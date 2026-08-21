@@ -1254,7 +1254,7 @@ export function reasonNotes(reason: Reason): string[] {
 	const walk = (r: Reason): void => {
 		switch (r.kind) {
 			case "named":
-				notes.push(`"${r.what}" means ${reasonBody(r.reason)}`);
+				notes.push(`'${r.what}' means ${reasonBody(r.reason)}`);
 				walk(r.reason);
 				return;
 			case "not":
@@ -1364,11 +1364,11 @@ function claim(env: EvalEnv, what: string, result: bigint): bigint {
 const SHAPE_CLAIMS: Record<OperandShape, string> = {
 	a: "the accumulator operand",
 	immediate: "an immediate (`#`) operand",
-	x_indexed: "an indexed,x operand",
-	y_indexed: "an indexed,y operand",
+	x_indexed: "an 'indexed,x' operand",
+	y_indexed: "an 'indexed,y' operand",
 	indirect: "an indirect operand",
-	x_indexed_indirect: "an (indirect,x) operand",
-	indirect_y_indexed: "an (indirect),y operand",
+	x_indexed_indirect: "an '(indirect,x)' operand",
+	indirect_y_indexed: "an '(indirect),y' operand",
 };
 
 function isOperand(value: Value): value is OperandValue {

@@ -1332,8 +1332,12 @@ function orReason(
 		right?.kind === "text" ? right : left?.kind === "text" ? left : undefined;
 	if (text) {
 		// The authored wording stands alone; with `explain: 1` it names the
-		// other side, which becomes the note.
+		// other side, which becomes the note. Only on the *right* (`A ||
+		// .expect(...)`: "A, else this") does it speak for a side with no
+		// reason of its own - on the left it cannot stand for a bare
+		// condition after it, so the chain has no reason at all.
 		const other = text === right ? left : right;
+		if (text === left && !other) return undefined;
 		return text.explain && other
 			? {
 					kind: "named",

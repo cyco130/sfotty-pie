@@ -585,6 +585,13 @@ const SPECS: SignatureSpec[] = [
 		returns: "integer",
 	},
 	{
+		name: "expect",
+		kind: "builtin",
+		params: [p("what", "string", "what the contract wanted, as a noun phrase")],
+		doc: 'Always 0 - and, in a contract, the reason it failed: `v % 2 = 0 || .expect("an even number")` reports "`v` must be an even number".',
+		returns: "integer",
+	},
+	{
 		name: "is_operand",
 		kind: "builtin",
 		params: [p("value", "any")],

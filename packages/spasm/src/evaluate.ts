@@ -122,6 +122,12 @@ export interface EvalEnv {
 	/** The location counter at a macro expansion's call, by the expansion's
 	 * id - what a `*` written in that call's arguments means. */
 	anchorLocation?: (anchor: number) => bigint | undefined;
+	/**
+	 * Set while a contract evaluates: the proposition the expression just
+	 * evaluated asserts (see `Reason`), written by the predicates, `.expect`,
+	 * and the connectives - what a failed contract is reported with.
+	 */
+	reasonSlot?: { value: Reason | undefined };
 	/** This pass's memo of macro-argument cells (see `ArgumentExpression`):
 	 * a resolved argument evaluates once per pass however many times its
 	 * parameter occurs. Absent = no memo (evaluate each time). */
@@ -510,6 +516,9 @@ export function evaluate(expr: Expression, env: EvalEnv): Value | undefined {
 			}
 			const condition = asNumber(conditionValue, expr.condition, env);
 			if (condition === undefined) return undefined;
+			// A condition selects, it doesn't assert: the taken arm's own
+			// proposition is the contract reason, not the condition's claim.
+			if (env.reasonSlot) env.reasonSlot.value = undefined;
 			return evaluate(
 				condition !== 0n ? expr.thenExpression : expr.elseExpression,
 				env,
@@ -1084,6 +1093,9 @@ function applyFunction(
 		segmentInfo: env.segmentInfo,
 		currentDebugChannel: env.currentDebugChannel,
 		target: env.target,
+		// A body's last predicate is the application's claim (`is_byte(v)`
+		// in a contract reports what failed inside).
+		reasonSlot: env.reasonSlot,
 	};
 	fn.params.forEach((param, i) => {
 		const given = provided[i];
@@ -1127,14 +1139,17 @@ function applyFunction(
 	// sound here: an undefined result is just "unresolved this pass".)
 	for (const [i, contract] of (fn.contracts ?? []).entries()) {
 		if (!contract) continue;
-		const value = evaluate(contract.expression, inner);
+		const slot: { value: Reason | undefined } = { value: undefined };
+		const value = evaluate(contract.expression, { ...inner, reasonSlot: slot });
 		if (value === undefined) return undefined;
 		if (typeof value === "bigint" && value !== 0n) continue;
 		const message =
 			typeof value === "bigint"
-				? contract.text
-					? `${display} requires \`${contract.text}\``
-					: `${display} requires "${fn.params[i]}" to satisfy its contract`
+				? slot.value
+					? `${display}: \`${fn.params[i]}\` ${formatReason(slot.value)}`
+					: contract.text
+						? `${display} requires \`${contract.text}\``
+						: `${display} requires "${fn.params[i]}" to satisfy its contract`
 				: `${display}: the contract of "${fn.params[i]}" must yield an integer`;
 		const contractNote = {
 			message: "Contract defined here",
@@ -1170,6 +1185,7 @@ function applyFunction(
 		}
 		return undefined;
 	}
+	if (inner.reasonSlot) inner.reasonSlot.value = undefined;
 	return evaluate(fn.body, inner);
 }
 
@@ -1196,6 +1212,71 @@ const PREDICATE_SHAPES: Record<string, OperandShape> = {
 };
 
 const REGISTER_SHAPES: ReadonlySet<string> = new Set(["a"]);
+
+/**
+ * What a contract expression asserts, for the report when it fails: the
+ * predicates claim a kind ("a string"), `.expect` a phrase, `||`/`&&`/`!`
+ * combine. Formatted as "must be ..." at the report; anything without a
+ * reason (a bare comparison) falls back to the contract's text.
+ */
+export type Reason =
+	| { kind: "is"; what: string }
+	| { kind: "text"; text: string }
+	| { kind: "not"; reason: Reason }
+	| { kind: "or"; reasons: readonly Reason[] }
+	| { kind: "and"; reasons: readonly Reason[] };
+
+export function formatReason(reason: Reason): string {
+	const body = (r: Reason): string => {
+		switch (r.kind) {
+			case "is":
+				return r.what;
+			case "text":
+				return r.text;
+			case "not":
+				return `not ${group(r.reason)}`;
+			case "or":
+				return r.reasons.map(group).join(" or ");
+			case "and":
+				return r.reasons.map(group).join(" and ");
+		}
+	};
+	const group = (r: Reason): string =>
+		r.kind === "or" || r.kind === "and" ? `(${body(r)})` : body(r);
+	return reason.kind === "not"
+		? `must not be ${body(reason.reason)}`
+		: `must be ${body(reason)}`;
+}
+
+/** `A || B` where both failed: "A or B" - except that an explicit
+ * `.expect(...)` is the author's own wording and stands alone, and a side
+ * with no reason (a bare comparison) is left unsaid rather than blocking
+ * the other's. */
+function orReason(
+	left: Reason | undefined,
+	right: Reason | undefined,
+): Reason | undefined {
+	if (right?.kind === "text") return right;
+	if (left?.kind === "text") return left;
+	if (left && right) return { kind: "or", reasons: [left, right] };
+	return left ?? right;
+}
+
+/** A predicate's answer, claiming what it tested for (contract reasons). */
+function claim(env: EvalEnv, what: string, result: bigint): bigint {
+	if (env.reasonSlot) env.reasonSlot.value = { kind: "is", what };
+	return result;
+}
+
+const SHAPE_CLAIMS: Record<OperandShape, string> = {
+	a: "the accumulator operand",
+	immediate: "an immediate (`#`) operand",
+	x_indexed: "an `,x`-indexed operand",
+	y_indexed: "a `,y`-indexed operand",
+	indirect: "an indirect operand",
+	x_indexed_indirect: "an `(zp,x)` operand",
+	indirect_y_indexed: "an `(zp),y` operand",
+};
 
 function isOperand(value: Value): value is OperandValue {
 	return typeof value === "object" && value.type === "operand";
@@ -2329,29 +2410,41 @@ function evaluateBuiltin(
 
 	const tested = PREDICATE_SHAPES[name];
 	if (tested !== undefined) {
-		return isOperand(value) && value.shape === tested ? 1n : 0n;
+		return claim(
+			env,
+			SHAPE_CLAIMS[tested],
+			isOperand(value) && value.shape === tested ? 1n : 0n,
+		);
 	}
 
 	switch (name) {
 		case "is_simple_operand":
 			// A plain value already is the simple operand; only shaped
 			// arguments arrive as operand values.
-			return isOperand(value) ? 0n : 1n;
+			return claim(env, "a simple operand", isOperand(value) ? 0n : 1n);
 		case "is_int":
-			return typeof value === "bigint" ? 1n : 0n;
+			return claim(env, "an integer", typeof value === "bigint" ? 1n : 0n);
 		case "is_string":
-			return typeof value === "string" ? 1n : 0n;
+			return claim(env, "a string", typeof value === "string" ? 1n : 0n);
 		case "is_addr":
-			return isAddressValue(value) ? 1n : 0n;
+			return claim(env, "an address", isAddressValue(value) ? 1n : 0n);
 		// "Would it encode as zero page / absolute?": the mark when there is
 		// one (`.zeropage(x)`, `addrsize:`), else the range - the encoder's
 		// own decision. An integer (an untyped literal, `.operand_value` of a
 		// literal operand) answers by range too. `.attributes(x)::addrsize`
 		// still exposes the raw mark (`.null` = unmarked).
 		case "is_zeropage":
-			return effectiveAddrsize(value) === 1 ? 1n : 0n;
+			return claim(
+				env,
+				"a zeropage address",
+				effectiveAddrsize(value) === 1 ? 1n : 0n,
+			);
 		case "is_absolute":
-			return effectiveAddrsize(value) === 2 ? 1n : 0n;
+			return claim(
+				env,
+				"an absolute address",
+				effectiveAddrsize(value) === 2 ? 1n : 0n,
+			);
 		// `.zeropage(x)`/`.absolute(x)`: sugar for `.addr(x, addrsize: N)`.
 		case "zeropage":
 			return constructAddress(value, { addrsize: 1 }, "`.zeropage`", span, env);
@@ -2406,17 +2499,25 @@ function evaluateBuiltin(
 		// The transparent empty: `{}` satisfies both aggregate predicates
 		// vacuously, whichever representation it carries.
 		case "is_dictionary":
-			return typeof value === "object" &&
-				(value.type === "dict" ||
-					(value.type === "list" && value.entries.length === 0))
-				? 1n
-				: 0n;
+			return claim(
+				env,
+				"a dictionary",
+				typeof value === "object" &&
+					(value.type === "dict" ||
+						(value.type === "list" && value.entries.length === 0))
+					? 1n
+					: 0n,
+			);
 		case "is_list":
-			return typeof value === "object" &&
-				(value.type === "list" ||
-					(value.type === "dict" && value.entries.size === 0))
-				? 1n
-				: 0n;
+			return claim(
+				env,
+				"a list",
+				typeof value === "object" &&
+					(value.type === "list" ||
+						(value.type === "dict" && value.entries.size === 0))
+					? 1n
+					: 0n,
+			);
 		// `.entries(aggregate)` - a list of `{ key, value }` dictionaries:
 		// string keys for a dict (literal/insertion order - note dict
 		// *equality* is order-insensitive, but entries iterate as written),
@@ -2457,11 +2558,32 @@ function evaluateBuiltin(
 			return undefined;
 		}
 		case "is_function":
-			return typeof value === "object" && value.type === "function" ? 1n : 0n;
+			return claim(
+				env,
+				"a function",
+				typeof value === "object" && value.type === "function" ? 1n : 0n,
+			);
 		case "is_operand":
-			return isOperand(value) ? 1n : 0n;
+			return claim(env, "an operand", isOperand(value) ? 1n : 0n);
 		case "is_null":
-			return typeof value === "object" && value.type === "null" ? 1n : 0n;
+			return claim(
+				env,
+				"`.null`",
+				typeof value === "object" && value.type === "null" ? 1n : 0n,
+			);
+		// `.expect(what)`: always 0, and in a contract the reason it failed.
+		case "expect":
+			if (typeof value !== "string") {
+				env.report(
+					Codes.StrArgument,
+					`\`.expect\` takes a string - what the contract wanted - not ${aKind(value)}`,
+					getExpressionLocation(expr.args[0]!),
+					origin,
+				);
+				return undefined;
+			}
+			if (env.reasonSlot) env.reasonSlot.value = { kind: "text", text: value };
+			return 0n;
 		// `.addressing_mode_name(operand)`: the mode an operand would select,
 		// spelled the way diagnostics spell modes ("(indirect,X)", "zero
 		// page,Y", ...). Shape decides for most; a simple or indexed operand
@@ -3480,6 +3602,9 @@ function runtimeInfix(
 }
 
 function prefix(expr: PrefixExpression, env: EvalEnv): Value | undefined {
+	// `!` negates the operand's contract proposition too.
+	const slot = expr.operator.type === "!" ? env.reasonSlot : undefined;
+	if (slot) slot.value = undefined;
 	const value = evaluate(expr.expression, env);
 	if (value === undefined) return undefined;
 	if (isOperand(value)) {
@@ -3538,6 +3663,9 @@ function prefix(expr: PrefixExpression, env: EvalEnv): Value | undefined {
 		case ">":
 			return (v >> 8n) & 0xffn; // high byte
 		case "!":
+			if (slot) {
+				slot.value = slot.value && { kind: "not", reason: slot.value };
+			}
 			return v === 0n ? 1n : 0n;
 		case "~":
 			// Arbitrary-precision complement: ~$0C is -$0D, and the byte/word
@@ -3685,6 +3813,7 @@ function infix(expr: InfixExpression, env: EvalEnv): Value | undefined {
 	// Logical operators short-circuit, so they can resolve even when the right
 	// side can't (e.g. `0 && forward_ref`).
 	if (op === "&&" || op === "||") {
+		if (env.reasonSlot) env.reasonSlot.value = undefined;
 		const lv = evaluate(expr.left, env);
 		if (lv === undefined) return undefined;
 		if (isRuntimeValue(lv)) {
@@ -3694,13 +3823,30 @@ function infix(expr: InfixExpression, env: EvalEnv): Value | undefined {
 		}
 		const l = asNumber(lv, expr.left, env);
 		if (l === undefined) return undefined;
+		// Contract reasons: the side that decided carries the proposition
+		// (short-circuit: its reason stands); both sides evaluated combine.
+		const slot = env.reasonSlot;
+		const pl = slot?.value;
 		if (op === "&&" && l === 0n) return 0n;
 		if (op === "||" && l !== 0n) return 1n;
+		if (slot) slot.value = undefined;
 		const rv = evaluate(expr.right, env);
 		if (rv === undefined) return undefined;
 		if (isRuntimeValue(rv)) return runtimeInfix(op, lv, rv, expr, env);
 		const r = asNumber(rv, expr.right, env);
 		if (r === undefined) return undefined;
+		if (slot) {
+			const pr = slot.value;
+			const both = pl && pr ? [pl, pr] : undefined;
+			slot.value =
+				r === 0n
+					? op === "&&"
+						? pr // `A && B`, B failed: B's reason
+						: orReason(pl, pr) // `A || B`, both failed
+					: op === "&&"
+						? both && { kind: "and", reasons: both } // both held
+						: pr; // `A || B`, B held
+		}
 		return r === 0n ? 0n : 1n;
 	}
 

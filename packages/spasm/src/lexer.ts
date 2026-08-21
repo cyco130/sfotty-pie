@@ -115,6 +115,7 @@ export const DOT_KEYWORDS = [
 	"addressing_mode_name",
 	"null",
 	"is_null",
+	"expect",
 	"if",
 	"elseif",
 	"else",

@@ -13,7 +13,9 @@ import {
 	constructAddress,
 	evaluate,
 	evaluateAddressAttributes,
+	formatReason,
 	operandShape,
+	type Reason,
 	SEGMENT_ATTRIBUTES,
 	isBlankArgument,
 	type AddressAttributeKey,
@@ -2805,6 +2807,8 @@ function collect(
 						statement.expansionTrail,
 						moduleId,
 					);
+					const slot: { value: Reason | undefined } = { value: undefined };
+					env.reasonSlot = slot;
 					const value = evaluate(content.expression, env);
 					if (value === undefined) {
 						// Unresolved (or a reported error inside the contract):
@@ -2816,9 +2820,11 @@ function collect(
 					if (typeof value === "bigint" && value !== 0n) break; // pass
 					const message =
 						typeof value === "bigint"
-							? content.contractText
-								? `\`${content.macroName}\` requires \`${content.contractText}\``
-								: `\`${content.macroName}\` requires "${content.paramName}" to satisfy its contract`
+							? slot.value
+								? `\`${content.macroName}\`: \`${content.paramName}\` ${formatReason(slot.value)}`
+								: content.contractText
+									? `\`${content.macroName}\` requires \`${content.contractText}\``
+									: `\`${content.macroName}\` requires "${content.paramName}" to satisfy its contract`
 							: `\`${content.macroName}\`: the contract of "${content.paramName}" must yield an integer`;
 					// Anchored at the offending argument, one note at the
 					// contract - no expansion trail (the argument's own site

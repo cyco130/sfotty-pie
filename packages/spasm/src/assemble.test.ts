@@ -7257,7 +7257,7 @@ describe("parameter contracts", () => {
 			".macro print message: .is_string\n\t.byte message\n.endmacro\n";
 		expect(asm(src + 'print "hi"\n').messages).toEqual([]);
 		expect(asm(src + "print 42\n").messages).toEqual([
-			"`print` requires `.is_string(message)`",
+			"`print`: `message` must be a string",
 		]);
 	});
 
@@ -7267,8 +7267,8 @@ describe("parameter contracts", () => {
 			".macro cross dst, len: len <= .sizeof(dst)\n\t.byte len\n.endmacro\n";
 		// Both sibling violations of one call report.
 		expect(asm(src + 'two "x", "y"\n').messages).toEqual([
-			"`two` requires `.is_int(a_)`",
-			"`two` requires `.is_int(b_)`",
+			"`two`: `a_` must be an integer",
+			"`two`: `b_` must be an integer",
 		]);
 		// Cross-parameter: len checks against the other argument's size.
 		expect(
@@ -7289,14 +7289,14 @@ describe("parameter contracts", () => {
 		const r = asm(
 			'.macro emitw v_: .is_int\n\t.word v_\n\t.word v_\n.endmacro\nemitw "s"\n',
 		);
-		expect(r.messages).toEqual(["`emitw` requires `.is_int(v_)`"]);
+		expect(r.messages).toEqual(["`emitw`: `v_` must be an integer"]);
 		// A poisoned call suppresses nested calls' diagnostics too.
 		const nested = asm(
 			".macro inner v_\n\t.word v_\n.endmacro\n" +
 				".macro outer v_: .is_int\n\tinner v_\n\tinner v_\n.endmacro\n" +
 				'outer "s"\n',
 		);
-		expect(nested.messages).toEqual(["`outer` requires `.is_int(v_)`"]);
+		expect(nested.messages).toEqual(["`outer`: `v_` must be an integer"]);
 		// A passing call next to a failing one is untouched. (Poisoning
 		// suppresses diagnostics, not bytes: the failing call still lays
 		// out - errors mean no output anyway.)
@@ -7304,7 +7304,7 @@ describe("parameter contracts", () => {
 			".macro emitb v_: .is_int\n\t.word v_\n.endmacro\n" +
 				'emitb 5\nemitb "s"\n',
 		);
-		expect(mixed.messages).toEqual(["`emitb` requires `.is_int(v_)`"]);
+		expect(mixed.messages).toEqual(["`emitb`: `v_` must be an integer"]);
 		expect(mixed.bytes).toEqual([5, 0, 0, 0]);
 	});
 
@@ -7409,7 +7409,7 @@ describe("parameter contracts", () => {
 			".macro m .kwonly mode: .is_int = .operand(0)\n\t.byte mode\n.endmacro\n";
 		expect(asm(src + "m mode: 7\n").bytes).toEqual([7]);
 		expect(asm(src + 'm mode: "x"\n').messages).toEqual([
-			"`m` requires `.is_int(mode)`",
+			"`m`: `mode` must be an integer",
 		]);
 		const spread =
 			".macro s ...rest: .length(rest) <= 2\n\t.byte .length(rest)\n.endmacro\n";
@@ -7425,13 +7425,13 @@ describe("expression-macro parameter contracts", () => {
 		const src = "double(v: .is_int) = 2 * v\n";
 		expect(asm(src + ".byte double(4)\n").bytes).toEqual([8]);
 		expect(asm(src + '.byte double("s")\n').messages).toEqual([
-			'"double" requires `.is_int(v)`',
+			'"double": `v` must be an integer',
 		]);
 		// Prevention: the body (with a division and an undefined name that
 		// would both report) never evaluates on a violating argument.
 		expect(
 			asm('crash(v: .is_int) = 1 / v + nope\n.byte crash("s")\n').messages,
-		).toEqual(['"crash" requires `.is_int(v)`']);
+		).toEqual(['"crash": `v` must be an integer']);
 	});
 
 	test("cross-param contracts and defaults; a defaulted violation points at the default", () => {

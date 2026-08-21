@@ -1415,6 +1415,7 @@ class Parser {
 			case "is_function":
 			case "is_operand":
 			case "is_null":
+			case "expect":
 			case "is_list":
 			case "length":
 			case "encode":
@@ -3404,6 +3405,7 @@ export const BUILTIN_NAMES = [
 	"operand_value",
 	"addressing_mode_name",
 	"is_null",
+	"expect",
 	"is_list",
 	"length",
 	"encode",

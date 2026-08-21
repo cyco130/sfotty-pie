@@ -707,7 +707,10 @@ test("spasm/fits: one predicate per mnemonic, over the opcode table", async () =
 			"\tstx_ target,y\n\tshift #1\n\tbranch #1\n",
 		),
 	).toEqual([
-		"`stx_` requires `fits::stx(v)`",
+		// `stx` has `zp,y` only, so the width check's own predicate names
+		// what was wanted; the others fail on a mode's absence, which only
+		// the contract's text can say.
+		"`stx_`: `v` must be a zeropage address",
 		"`shift` requires `fits::asl(v)`",
 		"`branch` requires `fits::bne(t)`",
 	]);

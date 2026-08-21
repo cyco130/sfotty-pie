@@ -1259,8 +1259,20 @@ function orReason(
 ): Reason | undefined {
 	if (right?.kind === "text") return right;
 	if (left?.kind === "text") return left;
-	if (left && right) return { kind: "or", reasons: [left, right] };
+	if (left && right) return combineReasons("or", left, right);
 	return left ?? right;
+}
+
+/** `A or B` / `A and B`, flattening a same-kind side: a chain of `||`
+ * combines left to right, and "(a or b) or c" is just "a or b or c". */
+function combineReasons(
+	kind: "or" | "and",
+	left: Reason,
+	right: Reason,
+): Reason {
+	const flat = (r: Reason): readonly Reason[] =>
+		r.kind === kind ? r.reasons : [r];
+	return { kind, reasons: [...flat(left), ...flat(right)] };
 }
 
 /** A predicate's answer, claiming what it tested for (contract reasons). */
@@ -1275,8 +1287,8 @@ const SHAPE_CLAIMS: Record<OperandShape, string> = {
 	x_indexed: "an `,x`-indexed operand",
 	y_indexed: "a `,y`-indexed operand",
 	indirect: "an indirect operand",
-	x_indexed_indirect: "an `(zp,x)` operand",
-	indirect_y_indexed: "an `(zp),y` operand",
+	x_indexed_indirect: "a `(zp,x)` operand",
+	indirect_y_indexed: "a `(zp),y` operand",
 };
 
 function isOperand(value: Value): value is OperandValue {
@@ -3908,14 +3920,15 @@ function infix(expr: InfixExpression, env: EvalEnv): Value | undefined {
 		if (r === undefined) return undefined;
 		if (slot) {
 			const pr = slot.value;
-			const both = pl && pr ? [pl, pr] : undefined;
 			slot.value =
 				r === 0n
 					? op === "&&"
 						? pr // `A && B`, B failed: B's reason
 						: orReason(pl, pr) // `A || B`, both failed
 					: op === "&&"
-						? both && { kind: "and", reasons: both } // both held
+						? pl && pr
+							? combineReasons("and", pl, pr) // both held
+							: undefined
 						: pr; // `A || B`, B held
 		}
 		return r === 0n ? 0n : 1n;

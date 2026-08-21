@@ -15,6 +15,7 @@ import {
 	evaluateAddressAttributes,
 	formatReason,
 	operandShape,
+	reasonNotes,
 	type Reason,
 	SEGMENT_ATTRIBUTES,
 	isBlankArgument,
@@ -2849,6 +2850,10 @@ function collect(
 											),
 										]
 									: []),
+								// What a named reason means, one note each.
+								...(slot.value ? reasonNotes(slot.value) : []).map((text) =>
+									noteAt(text, content.contractSpan, content.contractFile),
+								),
 								{
 									message: "Contract defined here",
 									start: content.contractSpan[0],

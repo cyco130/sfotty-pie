@@ -1152,13 +1152,22 @@ function applyFunction(
 						? `${display} requires \`${contract.text}\``
 						: `${display} requires "${fn.params[i]}" to satisfy its contract`
 				: `${display}: the contract of "${fn.params[i]}" must yield an integer`;
+		const contractAt = getExpressionLocation(contract.expression);
 		const contractNote = {
 			message: "Contract defined here",
-			start: getExpressionLocation(contract.expression)[0],
-			end: getExpressionLocation(contract.expression)[1],
+			start: contractAt[0],
+			end: contractAt[1],
 			file: fn.moduleId,
 			origin: true as const,
 		};
+		const meaningNotes = (slot.value ? reasonNotes(slot.value) : []).map(
+			(message) => ({
+				message,
+				start: contractAt[0],
+				end: contractAt[1],
+				file: fn.moduleId,
+			}),
+		);
 		const argSite = provided[i]?.site;
 		// No application trail: the argument's own site (or, for a taken
 		// default, the default plus the one locating note) says it all.
@@ -1166,7 +1175,7 @@ function applyFunction(
 			env.report(Codes.ContractViolated, message, argSite.span, argSite.file, {
 				anchored: true,
 				bare: true,
-				notes: [contractNote],
+				notes: [...meaningNotes, contractNote],
 			});
 		} else {
 			const at = provided[i] ? span : getExpressionLocation(fn.defaults[i]!);
@@ -1180,6 +1189,7 @@ function applyFunction(
 						end: span[1],
 						file: applicationFile,
 					},
+					...meaningNotes,
 					contractNote,
 				],
 			});
@@ -1222,18 +1232,55 @@ const REGISTER_SHAPES: ReadonlySet<string> = new Set(["a"]);
  */
 export type Reason =
 	| { kind: "is"; what: string }
-	| { kind: "text"; text: string }
+	/** `.expect`'s wording; `explain` = name the alternatives beside it. */
+	| { kind: "text"; text: string; explain?: true }
 	| { kind: "not"; reason: Reason }
 	| { kind: "or"; reasons: readonly Reason[] }
-	| { kind: "and"; reasons: readonly Reason[] };
+	| { kind: "and"; reasons: readonly Reason[] }
+	/** A sub-tree under a name (`.claim`, or `.expect` closing an `||`
+	 * chain): the message says the name, a note says what it means. */
+	| { kind: "named"; what: string; reason: Reason };
 
+/** The message's wording: "must (not) be ...", named sub-trees by name. */
 export function formatReason(reason: Reason): string {
+	return reason.kind === "not"
+		? `must not be ${reasonBody(reason.reason)}`
+		: `must be ${reasonBody(reason)}`;
+}
+
+/** One note per named sub-tree, outermost first: what the name means. */
+export function reasonNotes(reason: Reason): string[] {
+	const notes: string[] = [];
+	const walk = (r: Reason): void => {
+		switch (r.kind) {
+			case "named":
+				notes.push(`"${r.what}" means ${reasonBody(r.reason)}`);
+				walk(r.reason);
+				return;
+			case "not":
+				walk(r.reason);
+				return;
+			case "or":
+			case "and":
+				r.reasons.forEach(walk);
+				return;
+			default:
+				return;
+		}
+	};
+	walk(reason);
+	return notes;
+}
+
+function reasonBody(reason: Reason): string {
 	const body = (r: Reason): string => {
 		switch (r.kind) {
 			case "is":
 				return r.what;
 			case "text":
 				return r.text;
+			case "named":
+				return r.what;
 			case "not":
 				return `not ${group(r.reason)}`;
 			case "or":
@@ -1249,23 +1296,51 @@ export function formatReason(reason: Reason): string {
 			: `${items.slice(0, -1).join(", ")}, ${word} ${items.at(-1)}`;
 	const group = (r: Reason): string =>
 		r.kind === "or" || r.kind === "and" ? `(${body(r)})` : body(r);
-	return reason.kind === "not"
-		? `must not be ${body(reason.reason)}`
-		: `must be ${body(reason)}`;
+	return body(reason);
 }
 
 /** `A || B` where both failed: "A or B" - except that an explicit
- * `.expect(...)` is the author's own wording and stands alone, and a side
- * with no reason (a bare comparison) is left unsaid rather than blocking
- * the other's. */
+ * `.expect(...)` is the author's own wording: it *names* the alternatives
+ * beside it (the message says the name, a note spells them out), and a
+ * side with no reason (a bare comparison) is left unsaid rather than
+ * blocking the other's. */
 function orReason(
 	left: Reason | undefined,
 	right: Reason | undefined,
 ): Reason | undefined {
-	if (right?.kind === "text") return right;
-	if (left?.kind === "text") return left;
+	const text =
+		right?.kind === "text" ? right : left?.kind === "text" ? left : undefined;
+	if (text) {
+		// The authored wording stands alone; with `explain: 1` it names the
+		// other side, which becomes the note.
+		const other = text === right ? left : right;
+		return text.explain && other
+			? { kind: "named", what: text.text, reason: other }
+			: text;
+	}
 	if (left && right) return combineReasons("or", left, right);
 	return left ?? right;
+}
+
+/** The `explain:` flag of `.expect`/`.claim` (absent = 0): a boolean, or
+ * `undefined` when unresolved or not an integer (reported). */
+function explainFlag(
+	expr: Expression | undefined,
+	env: EvalEnv,
+): boolean | undefined {
+	if (expr === undefined) return false;
+	const value = evaluate(expr, env);
+	if (value === undefined) return undefined;
+	if (typeof value !== "bigint") {
+		env.report(
+			Codes.ExpectedNumber,
+			`\`explain:\` takes an integer, not ${aKind(value)}`,
+			getExpressionLocation(expr),
+			getExpressionOrigin(expr),
+		);
+		return undefined;
+	}
+	return value !== 0n;
 }
 
 /** `A or B` / `A and B`, flattening a same-kind side: a chain of `||`
@@ -2395,10 +2470,43 @@ function evaluateBuiltin(
 	}
 
 	const constructed = CONSTRUCTOR_SHAPES[name];
+	// `.expect(what[, explain: 1])`: always 0, and in a contract the reason
+	// it failed - its own wording, or (`explain`) a name for the
+	// alternatives beside it.
+	if (name === "expect") {
+		if (expr.args.length !== 1 && expr.args.length !== 2) {
+			env.report(
+				Codes.BuiltinArity,
+				`\`.expect\` takes 1 argument, got ${expr.args.length}`,
+				span,
+				origin,
+			);
+			return undefined;
+		}
+		const explain = explainFlag(expr.args[1], env);
+		if (explain === undefined) return undefined;
+		const what = evaluate(expr.args[0]!, env);
+		if (what === undefined) return undefined;
+		if (typeof what !== "string") {
+			env.report(
+				Codes.StrArgument,
+				`\`.expect\` takes a string - what the contract wanted - not ${aKind(what)}`,
+				getExpressionLocation(expr.args[0]!),
+				origin,
+			);
+			return undefined;
+		}
+		if (env.reasonSlot) {
+			env.reasonSlot.value = explain
+				? { kind: "text", text: what, explain: true }
+				: { kind: "text", text: what };
+		}
+		return 0n;
+	}
 	// `.claim(what, value)`: the value, asserting `what` for a contract's
 	// report whichever way it goes (`.expect(what)` is `.claim(what, 0)`).
 	if (name === "claim") {
-		if (expr.args.length !== 2) {
+		if (expr.args.length !== 2 && expr.args.length !== 3) {
 			env.report(
 				Codes.BuiltinArity,
 				`\`.claim\` takes 2 arguments, got ${expr.args.length}`,
@@ -2407,6 +2515,8 @@ function evaluateBuiltin(
 			);
 			return undefined;
 		}
+		const explain = explainFlag(expr.args[2], env);
+		if (explain === undefined) return undefined;
 		const what = evaluate(expr.args[0]!, env);
 		if (what === undefined) return undefined;
 		if (typeof what !== "string") {
@@ -2418,10 +2528,18 @@ function evaluateBuiltin(
 			);
 			return undefined;
 		}
+		if (env.reasonSlot) env.reasonSlot.value = undefined;
 		const asserted = evaluate(expr.args[1]!, env);
-		// A claim combines like a builtin's ("a byte or an address"); only
-		// `.expect` is the authored wording that stands alone.
-		if (env.reasonSlot) env.reasonSlot.value = { kind: "is", what };
+		// A claim combines like a builtin's ("a byte or an address"); with
+		// `explain: 1` it names what it wraps - the value's own reason
+		// becomes the note.
+		if (env.reasonSlot) {
+			const inner = env.reasonSlot.value;
+			env.reasonSlot.value =
+				explain && inner
+					? { kind: "named", what, reason: inner }
+					: { kind: "is", what };
+		}
 		return asserted;
 	}
 
@@ -2655,19 +2773,6 @@ function evaluateBuiltin(
 			};
 			return unique;
 		}
-		// `.expect(what)`: always 0, and in a contract the reason it failed.
-		case "expect":
-			if (typeof value !== "string") {
-				env.report(
-					Codes.StrArgument,
-					`\`.expect\` takes a string - what the contract wanted - not ${aKind(value)}`,
-					getExpressionLocation(expr.args[0]!),
-					origin,
-				);
-				return undefined;
-			}
-			if (env.reasonSlot) env.reasonSlot.value = { kind: "text", text: value };
-			return 0n;
 		// `.addressing_mode_name(operand)`: the mode an operand would select,
 		// spelled the way diagnostics spell modes ("(indirect,X)", "zero
 		// page,Y", ...). Shape decides for most; a simple or indexed operand

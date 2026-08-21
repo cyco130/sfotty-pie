@@ -680,7 +680,9 @@ test("spasm/fits: one predicate per mnemonic, over the opcode table", async () =
 			load,
 			"\tload #target\n\tload (target)\n\tload a\n\tload #256\n",
 		),
-	).toEqual(Array(4).fill("`load` requires `fits::lda(src)`"));
+	).toEqual(
+		Array(4).fill("`load`: `src` must be an operand usable with 'lda'"),
+	);
 	// A wide indirection pointer never reaches the contract: the shape
 	// rejects it at the call. (The rejected argument is unresolved inside
 	// the contract, which then also reports its parameter as undefined -
@@ -707,11 +709,9 @@ test("spasm/fits: one predicate per mnemonic, over the opcode table", async () =
 			"\tstx_ target,y\n\tshift #1\n\tbranch #1\n",
 		),
 	).toEqual([
-		// `stx` has `zp,y` only, so the width check's own predicate names
-		// what was wanted; the others fail on a mode's absence, which only
-		// the contract's text can say.
-		"`stx_`: `v` must be a zeropage address",
-		"`shift` requires `fits::asl(v)`",
-		"`branch` requires `fits::bne(t)`",
+		// One wording per mnemonic - the modes are the manual's business.
+		"`stx_`: `v` must be an operand usable with 'stx'",
+		"`shift`: `v` must be an operand usable with 'asl'",
+		"`branch`: `t` must be an operand usable with 'bne'",
 	]);
 });

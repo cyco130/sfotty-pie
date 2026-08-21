@@ -116,6 +116,8 @@ const fitsSource = `; Operand-fit predicates per mnemonic - generated from the O
 ; may access that way (\`fits::lda\` wants readable, \`fits::sta\` writable,
 ; \`fits::inc\` both - unknown counts as allowed, as for the encoder).
 ; Zeropage-vs-absolute width and a branch's reach stay the encoder's business.
+; A failing contract reports "must be an operand usable with 'lda'" - the
+; mnemonic's modes are the manual's business, not the message's.
 ;
 ; \`.import "spasm/fits" fits\` then \`fits::lda\`; a namespace module, so the
 ; names never land in your scope by accident.
@@ -128,7 +130,7 @@ const fitsSource = `; Operand-fit predicates per mnemonic - generated from the O
 ${mnemonics
 	.map(
 		(name) =>
-			`.export ${name}(op) = operand_fits(table::${name}, op, "${ACCESS[name.toUpperCase()] ?? "read"}")`,
+			`.export ${name}(op) = operand_fits(table::${name}, op, "${ACCESS[name.toUpperCase()] ?? "read"}") || .expect("an operand usable with '${name}'")`,
 	)
 	.join("\n")}
 `;

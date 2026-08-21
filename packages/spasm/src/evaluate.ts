@@ -1237,11 +1237,16 @@ export function formatReason(reason: Reason): string {
 			case "not":
 				return `not ${group(r.reason)}`;
 			case "or":
-				return r.reasons.map(group).join(" or ");
+				return list(r.reasons.map(group), "or");
 			case "and":
-				return r.reasons.map(group).join(" and ");
+				return list(r.reasons.map(group), "and");
 		}
 	};
+	// English list grammar: "a", "a or b", "a, b, or c".
+	const list = (items: readonly string[], word: string): string =>
+		items.length <= 2
+			? items.join(` ${word} `)
+			: `${items.slice(0, -1).join(", ")}, ${word} ${items.at(-1)}`;
 	const group = (r: Reason): string =>
 		r.kind === "or" || r.kind === "and" ? `(${body(r)})` : body(r);
 	return reason.kind === "not"

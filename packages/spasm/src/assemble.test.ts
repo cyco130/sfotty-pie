@@ -3339,7 +3339,7 @@ describe("operand values", () => {
 
 	test("operand values reject arithmetic", () => {
 		expect(asm("BAD = .immediate_operand(3) + 1\n\tnop\n").messages).toContain(
-			"Expected an integer, got an operand",
+			"`+` is not defined on an immediate operand - `.operand_value()` takes the value out",
 		);
 	});
 

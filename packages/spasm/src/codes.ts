@@ -184,6 +184,8 @@ export const Codes = {
 	AddressOffsetRange: "SP2098",
 	AddressOverflow: "SP2099",
 	WrapRequiresAddress: "SP2100",
+	OperandOperator: "SP2101",
+	OperandShapeMismatch: "SP2102",
 	RunWithoutLoad: "SP3052",
 
 	// 6xxx - lints (warnings)

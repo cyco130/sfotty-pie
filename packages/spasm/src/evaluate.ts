@@ -3482,6 +3482,15 @@ function runtimeInfix(
 function prefix(expr: PrefixExpression, env: EvalEnv): Value | undefined {
 	const value = evaluate(expr.expression, env);
 	if (value === undefined) return undefined;
+	if (isOperand(value)) {
+		env.report(
+			Codes.OperandOperator,
+			`Unary \`${expr.operator.type}\` is not defined on operands - \`.operand_value()\` takes the value out`,
+			getExpressionLocation(expr),
+			getExpressionOrigin(expr),
+		);
+		return undefined;
+	}
 	if (isRuntimeValue(value)) {
 		switch (expr.operator.type) {
 			case "+":
@@ -3547,6 +3556,127 @@ function infixErrorLocation(expr: InfixExpression): readonly [number, number] {
 }
 function infixErrorOrigin(expr: InfixExpression): string | undefined {
 	return mixedSources(expr) ? expr.operator.origin : getExpressionOrigin(expr);
+}
+
+/**
+ * Operators with an operand value on a side. An *indexed* operand
+ * (`base,x`/`base,y`) has one arithmetic: its base's. `I + n`/`I - n` (and
+ * the wrapping forms) move the base by the address-offset rules and keep
+ * the shape - `sta dst + 1` in a word-move body works for a simple and an
+ * indexed `dst` alike, overflow errors included. Two operands of the *same*
+ * shape subtract to their bases' distance and order by their bases (same
+ * space); shapes that differ, or an operand against a plain address, are
+ * errors - `.operand_value()` takes the places out for anything else. Two
+ * places never add. Every other operator, and every other shape (the
+ * immediate, the indirect pointers, the accumulator), is an error: there is
+ * nothing an operator could mean there that `.operand_value()` doesn't say
+ * more clearly. (`=`/`!=` never get here - they are structural.)
+ */
+function operandInfix(
+	op: InfixExpression["operator"]["type"],
+	lv: Value,
+	rv: Value,
+	expr: InfixExpression,
+	env: EvalEnv,
+): Value | undefined {
+	const fail = (code: string, message: string): undefined => {
+		env.report(code, message, infixErrorLocation(expr), infixErrorOrigin(expr));
+		return undefined;
+	};
+	const indexed = (v: Value): v is OperandValue & { value: AddressValue } =>
+		isOperand(v) &&
+		(v.shape === "x_indexed" || v.shape === "y_indexed") &&
+		isAddressValue(v.value);
+	const arithmetic = op === "+" || op === "-" || op === "+&" || op === "-&";
+	const ordering = op === "<" || op === ">" || op === "<=" || op === ">=";
+	if (!arithmetic && !ordering) {
+		return fail(
+			Codes.OperandOperator,
+			`\`${op}\` is not defined on operands - \`.operand_value()\` takes the value out`,
+		);
+	}
+	const li = indexed(lv);
+	const ri = indexed(rv);
+	if ((isOperand(lv) && !li) || (isOperand(rv) && !ri)) {
+		const odd = isOperand(lv) && !li ? lv : (rv as OperandValue);
+		return fail(
+			Codes.OperandOperator,
+			`\`${op}\` is not defined on ${odd.shape === "immediate" ? "an immediate" : odd.shape === "a" ? "the accumulator" : "an indirect"} operand - \`.operand_value()\` takes the value out`,
+		);
+	}
+	// Indexed with an integer: the base moves, the shape stays; an order
+	// against an integer means nothing (as for addresses).
+	if ((li && typeof rv === "bigint") || (ri && typeof lv === "bigint")) {
+		if (ordering) {
+			return fail(
+				Codes.AddressOperator,
+				"Cannot order a place against an integer - `.int()` lowers deliberately",
+			);
+		}
+	}
+	if (li && typeof rv === "bigint") {
+		const moved = addressOffset(
+			lv.value,
+			rv,
+			op === "-" || op === "-&",
+			op === "+&" || op === "-&",
+			expr,
+			env,
+		);
+		return moved && { type: "operand", shape: lv.shape, value: moved };
+	}
+	if (ri && typeof lv === "bigint" && (op === "+" || op === "+&")) {
+		const moved = addressOffset(rv.value, lv, false, op === "+&", expr, env);
+		return moved && { type: "operand", shape: rv.shape, value: moved };
+	}
+	if (ri && typeof lv === "bigint") {
+		return fail(
+			Codes.AddressOperator,
+			"Cannot subtract a place from an integer - `.int()` lowers deliberately",
+		);
+	}
+	// Two places: same shape only, and never added.
+	if (li && ri) {
+		if (op === "+" || op === "+&") {
+			return fail(
+				Codes.AddressAddAddress,
+				"Cannot add two places - only distances (`-`, `-&`) combine them",
+			);
+		}
+		if (lv.shape !== rv.shape) {
+			return fail(
+				Codes.OperandShapeMismatch,
+				`Cannot ${ordering ? "order" : "subtract"} operands of different shapes - \`.operand_value()\` takes the places out`,
+			);
+		}
+		if (!sameSpace(lv.value, rv.value)) {
+			reportCrossSpace(
+				ordering ? "order" : "take the distance between",
+				lv.value,
+				rv.value,
+				expr,
+				env,
+			);
+			return undefined;
+		}
+		if (ordering) return compareOrder(op, lv.value.base, rv.value.base);
+		if (op === "-") return lv.value.base - rv.value.base;
+		const width = Math.max(lv.value.addrsize ?? 2, rv.value.addrsize ?? 2);
+		const space = 1n << (8n * BigInt(width));
+		return (((lv.value.base - rv.value.base) % space) + space) % space;
+	}
+	// An indexed operand against a plain address (or a string, a list...).
+	const other = li ? rv : lv;
+	if (isAddressValue(other)) {
+		return fail(
+			Codes.OperandShapeMismatch,
+			`Cannot ${op === "+" || op === "+&" ? "add" : ordering ? "order" : "subtract"} an indexed operand ${op === "+" || op === "+&" ? "and" : ordering ? "against" : "and"} a plain address - \`.operand_value()\` takes the place out`,
+		);
+	}
+	return fail(
+		Codes.OperandOperator,
+		`\`${op}\` takes an integer${ordering ? "" : " or an operand of the same shape"} here, not ${aKind(other)}`,
+	);
 }
 
 function infix(expr: InfixExpression, env: EvalEnv): Value | undefined {
@@ -3627,6 +3757,9 @@ function infix(expr: InfixExpression, env: EvalEnv): Value | undefined {
 		if (isRuntimeValue(lv) || isRuntimeValue(rv)) {
 			return runtimeInfix(op, lv, rv, expr, env);
 		}
+		if (isOperand(lv) || isOperand(rv)) {
+			return operandInfix(op, lv, rv, expr, env);
+		}
 		if (typeof lv === "string" || typeof rv === "string") {
 			if (typeof lv !== "string" || typeof rv !== "string") {
 				env.report(
@@ -3702,6 +3835,9 @@ function infix(expr: InfixExpression, env: EvalEnv): Value | undefined {
 		const lv = evaluate(expr.left, env);
 		const rv = evaluate(expr.right, env);
 		if (lv === undefined || rv === undefined) return undefined;
+		if (isOperand(lv) || isOperand(rv)) {
+			return operandInfix(op, lv, rv, expr, env);
+		}
 		if (isAddressValue(lv) && isAddressValue(rv)) {
 			if (op === "+&") {
 				env.report(
@@ -3745,6 +3881,9 @@ function infix(expr: InfixExpression, env: EvalEnv): Value | undefined {
 
 	if (isRuntimeValue(lv) || isRuntimeValue(rv)) {
 		return runtimeInfix(op, lv, rv, expr, env);
+	}
+	if (isOperand(lv) || isOperand(rv)) {
+		return operandInfix(op, lv, rv, expr, env);
 	}
 
 	if (isAddressValue(lv) || isAddressValue(rv)) {

@@ -119,6 +119,7 @@ export const DOT_KEYWORDS = [
 	"claim",
 	"unique",
 	"is_unique",
+	"name_of",
 	"if",
 	"elseif",
 	"else",

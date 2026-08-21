@@ -599,6 +599,13 @@ const SPECS: SignatureSpec[] = [
 		returns: "unique",
 	},
 	{
+		name: "name_of",
+		kind: "builtin",
+		params: [p("value", "unique")],
+		doc: "The name a `.unique` value was made with, as a string - the bridge to a dictionary keyed by the same names: `CONSTANTS[.name_of(mode)]`. A projection, not an inverse: distinct uniques may share a name.",
+		returns: "string",
+	},
+	{
 		name: "is_unique",
 		kind: "builtin",
 		params: [p("value", "any")],

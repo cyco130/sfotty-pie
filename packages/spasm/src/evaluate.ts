@@ -2602,6 +2602,16 @@ function evaluateBuiltin(
 				"`.null`",
 				typeof value === "object" && value.type === "null" ? 1n : 0n,
 			);
+		case "name_of":
+			if (typeof value === "object" && value.type === "unique")
+				return value.name;
+			env.report(
+				Codes.StrArgument,
+				`\`.name_of\` takes a unique value, not ${aKind(value)}`,
+				getExpressionLocation(expr.args[0]!),
+				origin,
+			);
+			return undefined;
 		case "is_unique":
 			return claim(
 				env,

@@ -592,6 +592,20 @@ const SPECS: SignatureSpec[] = [
 		returns: "integer",
 	},
 	{
+		name: "unique",
+		kind: "builtin",
+		params: [p("name", "string", "for diagnostics; not part of the identity")],
+		doc: 'A value equal only to itself: `REGX = .unique("x")`. Each `.unique` occurrence is its own value (the same one every pass); typo-safe enums, register names, dictionary brands. Not data, not an operand, no arithmetic.',
+		returns: "unique",
+	},
+	{
+		name: "is_unique",
+		kind: "builtin",
+		params: [p("value", "any")],
+		doc: "1 if the value is a `.unique` value.",
+		returns: "integer",
+	},
+	{
 		name: "claim",
 		kind: "builtin",
 		params: [

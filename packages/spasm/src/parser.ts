@@ -1417,6 +1417,8 @@ class Parser {
 			case "is_null":
 			case "expect":
 			case "claim":
+			case "unique":
+			case "is_unique":
 			case "is_list":
 			case "length":
 			case "encode":
@@ -3408,6 +3410,8 @@ export const BUILTIN_NAMES = [
 	"is_null",
 	"expect",
 	"claim",
+	"unique",
+	"is_unique",
 	"is_list",
 	"length",
 	"encode",
@@ -3486,6 +3490,9 @@ export interface ValueLiteral {
 }
 
 export interface BuiltinCall {
+	/** For `.unique` inside a macro body: the expansion the call was cloned
+	 * into, so each expansion's occurrence is its own value. */
+	expansion?: number;
 	type: "builtin-call";
 	/** A value builtin, or `.error`/`.warning` - the directives' expression
 	 * forms. */

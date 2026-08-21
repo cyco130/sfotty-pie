@@ -33,6 +33,7 @@ import {
 	type OperandShape,
 	type OperandValue,
 	type RuntimeValue,
+	type UniqueValue,
 	type Value,
 } from "./value.ts";
 
@@ -2601,6 +2602,32 @@ function evaluateBuiltin(
 				"`.null`",
 				typeof value === "object" && value.type === "null" ? 1n : 0n,
 			);
+		case "is_unique":
+			return claim(
+				env,
+				"a unique value",
+				typeof value === "object" && value.type === "unique" ? 1n : 0n,
+			);
+		// `.unique(name)`: a value equal only to itself - the same one for
+		// this occurrence every pass (its identity is the site), a new one
+		// per macro expansion the occurrence was cloned into.
+		case "unique": {
+			if (typeof value !== "string") {
+				env.report(
+					Codes.StrArgument,
+					`\`.unique\` takes a name (a string, for diagnostics), not ${aKind(value)}`,
+					getExpressionLocation(expr.args[0]!),
+					origin,
+				);
+				return undefined;
+			}
+			const unique: UniqueValue = {
+				type: "unique",
+				id: `${origin ?? env.moduleId ?? ""}:${expr.nameToken.start}${expr.expansion !== undefined ? `@${expr.expansion}` : ""}`,
+				name: value,
+			};
+			return unique;
+		}
 		// `.expect(what)`: always 0, and in a contract the reason it failed.
 		case "expect":
 			if (typeof value !== "string") {
@@ -3482,9 +3509,11 @@ function kindOfValue(
 	| "operand"
 	| "address"
 	| "runtime"
+	| "unique"
 	| "null" {
 	if (typeof value === "bigint") return "integer";
 	if (typeof value === "object" && value.type === "runtime") return "runtime";
+	if (typeof value === "object" && value.type === "unique") return "unique";
 	if (typeof value === "string") return "string";
 	if (value.type === "function") return "function";
 	if (value.type === "dict") return "dictionary";
@@ -3502,6 +3531,8 @@ export function aKind(value: Value): string {
 	if (isEmpty(value)) return "an empty `{}`";
 	if (kind === "operand") return "an operand";
 	if (kind === "runtime") return "a run-time expression";
+	if (kind === "unique")
+		return `the unique value \`${(value as UniqueValue).name}\``;
 	if (kind === "address") return "an address";
 	if (kind === "integer") return "an integer";
 	if (kind === "null") return "null";

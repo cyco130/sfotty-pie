@@ -179,6 +179,21 @@ export interface RuntimeValue {
 	tree: DebugOp;
 }
 
+/**
+ * A unique value (`.unique("x")`): equal only to itself. Its identity is its
+ * *site* - the `.unique` occurrence (module and span, plus the expansion it
+ * was cloned into, inside a macro body) - so every pass yields the same
+ * value for the same occurrence, which the fixpoint needs, and two
+ * occurrences are two values. `name` is for diagnostics only. Usable as a
+ * value anywhere (stored, passed, compared); not as data, an operand, or in
+ * arithmetic. Typo-safe enums, register names, dictionary brands.
+ */
+export interface UniqueValue {
+	type: "unique";
+	id: string;
+	name: string;
+}
+
 export type Value =
 	| bigint
 	| string
@@ -188,6 +203,7 @@ export type Value =
 	| OperandValue
 	| AddressValue
 	| RuntimeValue
+	| UniqueValue
 	| NullValue;
 
 /**
@@ -213,6 +229,7 @@ export function isEqual(a: Value | undefined, b: Value | undefined): boolean {
 	if (a.type === "runtime" && b.type === "runtime") {
 		return JSON.stringify(a.tree) === JSON.stringify(b.tree);
 	}
+	if (a.type === "unique" && b.type === "unique") return a.id === b.id;
 	// Full structural equality - the fixpoint's question is "would the next
 	// pass see the same thing?", attributes included. The `=` *operator*
 	// compares (space, base) only (same place); that lives in the evaluator.

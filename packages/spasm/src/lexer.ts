@@ -117,6 +117,8 @@ export const DOT_KEYWORDS = [
 	"is_null",
 	"expect",
 	"claim",
+	"unique",
+	"is_unique",
 	"if",
 	"elseif",
 	"else",

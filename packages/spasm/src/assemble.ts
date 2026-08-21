@@ -4683,10 +4683,15 @@ function emitData(
 									Codes.RuntimeOnlyTerm,
 									"A run-time expression is not data - only `.dbgtrace`/`.dbgassert` evaluate it",
 								] as const)
-							: ([
-									Codes.FunctionAsData,
-									"A function is not data - apply it with `(...)`",
-								] as const);
+							: value.type === "unique"
+								? ([
+										Codes.FunctionAsData,
+										`A unique value is not data (\`.unique("${value.name}")\` is an identity, not a number)`,
+									] as const)
+								: ([
+										Codes.FunctionAsData,
+										"A function is not data - apply it with `(...)`",
+									] as const);
 		env.report(code, message, span);
 		for (let i = 0; i < size; i++) output.push(0);
 		return;

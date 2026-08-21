@@ -304,6 +304,7 @@ export function formatValue(value: Value | undefined): string | undefined {
 				return `(${inner}),y`;
 		}
 	}
+	if (value.type === "unique") return `.unique("${value.name}")`;
 	if (value.type === "runtime") {
 		return `${JSON.stringify(value.tree)} - run-time expression`;
 	}

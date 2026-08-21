@@ -1467,6 +1467,9 @@ export function sugaredContract(
 	};
 }
 
+/** The expansion whose body is being substituted (see `BuiltinCall.expansion`). */
+let currentExpansion: number | undefined;
+
 function expandCall(
 	macro: Macro,
 	definingId: string,
@@ -1523,8 +1526,14 @@ function expandCall(
 
 	// Clone the template so substitution (which mutates) is per-expansion.
 	const body = structuredClone(macro.body);
-	for (const statement of body) {
-		substituteStatement(statement, subst, definingId, report);
+	const outerExpansion = currentExpansion;
+	currentExpansion = anchor;
+	try {
+		for (const statement of body) {
+			substituteStatement(statement, subst, definingId, report);
+		}
+	} finally {
+		currentExpansion = outerExpansion;
 	}
 	// Arguments by value: one synthetic touch per argument at the head of
 	// the expansion evaluates its cell where the call stands (see the
@@ -2384,6 +2393,10 @@ function substituteExpr(
 		case "builtin-call":
 			return {
 				...expr,
+				// A body's `.unique` is per expansion, like a body local.
+				...(expr.nameToken.type === "unique" &&
+					expr.expansion === undefined &&
+					currentExpansion !== undefined && { expansion: currentExpansion }),
 				nameToken: {
 					...expr.nameToken,
 					origin: expr.nameToken.origin ?? origin,

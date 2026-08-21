@@ -406,7 +406,11 @@ function encodeOperand(
 						? "an operand value"
 						: value.type === "null"
 							? "null"
-							: "a function";
+							: value.type === "unique"
+								? `the unique value \`${value.name}\``
+								: value.type === "runtime"
+									? "a run-time expression"
+									: "a function";
 		context.report(
 			Codes.OperandType,
 			`Operand must be an integer, not ${kind}`,

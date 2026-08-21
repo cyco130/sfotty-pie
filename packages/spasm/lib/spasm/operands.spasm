@@ -2,49 +2,39 @@
 ; mnemonic is the opcode table's dictionary for it (`spasm/opcodes`), whose
 ; keys are exactly the addressing modes that instruction has - so the shape
 ; of the operand picks a key, and the wrapped value has to suit that mode.
-; `spasm/fits` wraps this per mnemonic: `arg: fits::lda`.
+; `spasm/fits` wraps this per mnemonic: `.operand arg: fits::lda`.
 ;
-; What is checked: the shape, the value's kind, and the sizes a mode leaves
-; no choice about - an immediate is one byte, and the zero-page indirections
-; have no wide form to fall back on. Zeropage-vs-absolute width, and a
-; branch's reach, stay the encoder's business.
+; The shapes already vouch for their contents (an operand is checked where
+; it is made): a memory shape wraps an address, a zero-page indirection a
+; zero-page one, an immediate an integer. What is left to check here is the
+; mode's existence, an immediate's byte size, and whether an indexed place
+; that only has a zero-page form encodes as one. A simple operand is a bare
+; value: it fits only as an address (a literal argument is one through an
+; `.operand` parameter; a symbolic integer is the forgotten `#`).
+; Zeropage-vs-absolute width and a branch's reach stay the encoder's business.
 
 .library
 
-; The wrapped value of a memory operand: a place, or a bare non-negative
-; integer used as one (a negative names no place - the assembler bans it too).
-addressish(v) = .is_int(v) && v >= 0 || .is_addr(v)
+byte_sized(v) = v >= -128 && v <= 255
 
-byte_sized(v) = .is_int(v) && v >= -128 && v <= 255
-
-; A pointer for the zero-page indirections: encodes as zero page (its mark
-; when it has one, else its range - `.is_zeropage`'s own rules).
-zp_pointer(v) = addressish(v) && .is_zeropage(v)
-
-; A mode that comes in two widths: with the wide form present any address
-; fits (the encoder picks), with only the narrow one it must be zero page.
-; Neither present means the instruction has no such mode at all.
+; A mode that comes in two widths: with the wide form present any place
+; fits (the encoder picks), with only the narrow one it must encode zero
+; page. Neither present means the instruction has no such mode at all.
 fits_width(mn, wide, narrow, v) = \
-	.has_key(mn, wide) ? addressish(v) \
-	: .has_key(mn, narrow) ? zp_pointer(v) \
-	: 0
+	.has_key(mn, wide) || .has_key(mn, narrow) && .is_zeropage(v)
 
 .export operand_fits(mn, op) = \
 	.is_a_operand(op) ? .has_key(mn, "accumulator") \
 	: .is_immediate_operand(op) \
 		? .has_key(mn, "immediate") && byte_sized(.operand_value(op)) \
 	: .is_simple_operand(op) \
-		? (.has_key(mn, "relative") \
-			? addressish(.operand_value(op)) \
-			: fits_width(mn, "absolute", "zeropage", .operand_value(op))) \
+		? .is_addr(op) && \
+			(.has_key(mn, "relative") || fits_width(mn, "absolute", "zeropage", op)) \
 	: .is_x_indexed_operand(op) \
 		? fits_width(mn, "absolute_x_indexed", "zeropage_x_indexed", .operand_value(op)) \
 	: .is_y_indexed_operand(op) \
 		? fits_width(mn, "absolute_y_indexed", "zeropage_y_indexed", .operand_value(op)) \
-	: .is_indirect_operand(op) \
-		? .has_key(mn, "indirect") && addressish(.operand_value(op)) \
-	: .is_x_indexed_indirect_operand(op) \
-		? .has_key(mn, "x_indexed_indirect") && zp_pointer(.operand_value(op)) \
-	: .is_indirect_y_indexed_operand(op) \
-		? .has_key(mn, "indirect_y_indexed") && zp_pointer(.operand_value(op)) \
+	: .is_indirect_operand(op) ? .has_key(mn, "indirect") \
+	: .is_x_indexed_indirect_operand(op) ? .has_key(mn, "x_indexed_indirect") \
+	: .is_indirect_y_indexed_operand(op) ? .has_key(mn, "indirect_y_indexed") \
 	: 0

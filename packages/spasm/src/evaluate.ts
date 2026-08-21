@@ -1289,11 +1289,11 @@ function claim(env: EvalEnv, what: string, result: bigint): bigint {
 const SHAPE_CLAIMS: Record<OperandShape, string> = {
 	a: "the accumulator operand",
 	immediate: "an immediate (`#`) operand",
-	x_indexed: "an `,x`-indexed operand",
-	y_indexed: "a `,y`-indexed operand",
+	x_indexed: "an indexed,x operand",
+	y_indexed: "an indexed,y operand",
 	indirect: "an indirect operand",
-	x_indexed_indirect: "a `(zp,x)` operand",
-	indirect_y_indexed: "a `(zp),y` operand",
+	x_indexed_indirect: "an (indirect,x) operand",
+	indirect_y_indexed: "an (indirect),y operand",
 };
 
 function isOperand(value: Value): value is OperandValue {

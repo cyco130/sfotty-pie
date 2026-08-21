@@ -133,6 +133,9 @@ export interface EvalEnv {
 	 * a resolved argument evaluates once per pass however many times its
 	 * parameter occurs. Absent = no memo (evaluate each time). */
 	argumentCells?: Map<string, Value>;
+	/** A module's source text, for diagnostics that quote an expression as
+	 * written (`.is_one_of`'s alternatives). */
+	sourceOf?: (moduleId: string) => string | undefined;
 	/** Whether the name resolves to an `.if` arm's sentinel - defined by
 	 * another arm of the chain than the one taken. */
 	isSentinel?: (name: string, origin?: string) => boolean;
@@ -1051,6 +1054,7 @@ function applyFunction(
 		locationCounter: env.locationCounter,
 		anchorLocation: env.anchorLocation,
 		argumentCells: env.argumentCells,
+		sourceOf: env.sourceOf,
 		locationAttributes: env.locationAttributes,
 		// Body diagnostics narrate the application, innermost first - the
 		// body's span alone doesn't say which use of the macro tripped it.
@@ -2470,6 +2474,42 @@ function evaluateBuiltin(
 	}
 
 	const constructed = CONSTRUCTOR_SHAPES[name];
+	// `.is_one_of(value, ...alternatives)`: `==` against each; as a contract
+	// it claims the alternatives as written ("must be `1`, `2`, or `3`").
+	if (name === "is_one_of") {
+		if (expr.args.length < 2) {
+			env.report(
+				Codes.BuiltinArity,
+				`\`.is_one_of\` takes a value and at least one alternative, got ${expr.args.length} argument(s)`,
+				span,
+				origin,
+			);
+			return undefined;
+		}
+		const subject = evaluate(expr.args[0]!, env);
+		if (subject === undefined) return undefined;
+		let found = false;
+		const texts: Reason[] = [];
+		for (const alternative of expr.args.slice(1)) {
+			const candidate = evaluate(alternative, env);
+			if (candidate === undefined) return undefined;
+			if (
+				!found &&
+				equalByOperator(subject, candidate, expr.args[0]!, alternative)
+			) {
+				found = true;
+			}
+			texts.push({
+				kind: "text",
+				text: alternativeText(alternative, candidate, env),
+			});
+		}
+		if (env.reasonSlot) {
+			env.reasonSlot.value =
+				texts.length === 1 ? texts[0] : { kind: "or", reasons: texts };
+		}
+		return found ? 1n : 0n;
+	}
 	// `.expect(what[, explain: 1])`: always 0, and in a contract the reason
 	// it failed - its own wording, or (`explain`) a name for the
 	// alternatives beside it.
@@ -4000,6 +4040,61 @@ function operandInfix(
 	);
 }
 
+/**
+ * `=`'s equality. Two addresses are the same place if their (space, base)
+ * agree - the same window offset in different banks is a different place,
+ * an unknown (`.null`) space is compatible with any; size/addrsize are
+ * metadata, and `.if * = start` must not care how `start` was sized. (The
+ * fixpoint's `isEqual` stays fully structural.) An all-literal side is
+ * untyped and adopts, so `.assert CIOV = $E456` asks the question it looks
+ * like it asks; a *symbolic* integer stays a different kind and compares
+ * unequal, like any other cross-kind equality.
+ */
+function equalByOperator(
+	lv: Value,
+	rv: Value,
+	leftExpr: Expression,
+	rightExpr: Expression,
+): boolean {
+	if (isAddressValue(lv) && isAddressValue(rv)) {
+		return lv.base === rv.base && sameSpace(lv, rv);
+	}
+	if (isAddressValue(lv) && typeof rv === "bigint" && allLiterals(rightExpr)) {
+		return lv.base === rv;
+	}
+	if (isAddressValue(rv) && typeof lv === "bigint" && allLiterals(leftExpr)) {
+		return rv.base === lv;
+	}
+	return isEqual(lv, rv);
+}
+
+/** An `.is_one_of` alternative as the report quotes it: a string literal
+ * as its value in double quotes, anything else as written, in backticks
+ * (a spread-in value, which has no text, by its value). */
+function alternativeText(expr: Expression, value: Value, env: EvalEnv): string {
+	if (expr.type === "string" && typeof value === "string") {
+		return JSON.stringify(value);
+	}
+	if (expr.type !== "value-literal") {
+		const source = env.sourceOf?.(
+			getExpressionOrigin(expr) ?? env.moduleId ?? "",
+		);
+		if (source !== undefined) {
+			const [start, end] = getExpressionLocation(expr);
+			return `\`${source.slice(start, end)}\``;
+		}
+	}
+	if (typeof value === "string") return JSON.stringify(value);
+	if (typeof value === "bigint") return `\`${value}\``;
+	if (isAddressValue(value)) {
+		return `\`$${value.base.toString(16).toUpperCase()}\``;
+	}
+	if (typeof value === "object" && value.type === "unique") {
+		return `\`.unique("${value.name}")\``;
+	}
+	return aKind(value);
+}
+
 function infix(expr: InfixExpression, env: EvalEnv): Value | undefined {
 	const op = expr.operator.type;
 
@@ -4057,34 +4152,9 @@ function infix(expr: InfixExpression, env: EvalEnv): Value | undefined {
 		if (isRuntimeValue(lv) || isRuntimeValue(rv)) {
 			return runtimeInfix(op, lv, rv, expr, env);
 		}
-		// Two addresses are the same place if their (space, base) agree - the
-		// same window offset in different banks is a different place, an
-		// unknown (`.null`) space is compatible with any; size/addrsize are
-		// metadata, and `.if * = start` must not care how `start` was sized.
-		// (The fixpoint's `isEqual` stays fully structural.) An all-literal
-		// side is untyped and adopts, so `.assert CIOV = $E456` asks the
-		// question it looks like it asks; a *symbolic* integer stays a
-		// different kind and compares unequal, like any other cross-kind
-		// equality.
-		if (isAddressValue(lv) && isAddressValue(rv)) {
-			const same = lv.base === rv.base && sameSpace(lv, rv);
-			return (op === "=") === same ? 1n : 0n;
-		}
-		if (
-			isAddressValue(lv) &&
-			typeof rv === "bigint" &&
-			allLiterals(expr.right)
-		) {
-			return (op === "=") === (lv.base === rv) ? 1n : 0n;
-		}
-		if (
-			isAddressValue(rv) &&
-			typeof lv === "bigint" &&
-			allLiterals(expr.left)
-		) {
-			return (op === "=") === (rv.base === lv) ? 1n : 0n;
-		}
-		return (op === "=") === isEqual(lv, rv) ? 1n : 0n;
+		return (op === "=") === equalByOperator(lv, rv, expr.left, expr.right)
+			? 1n
+			: 0n;
 	}
 
 	// `+` also concatenates - strings with strings, lists with lists (the

@@ -1420,6 +1420,7 @@ class Parser {
 			case "unique":
 			case "is_unique":
 			case "name_of":
+			case "is_one_of":
 			case "is_list":
 			case "length":
 			case "encode":
@@ -3414,6 +3415,7 @@ export const BUILTIN_NAMES = [
 	"unique",
 	"is_unique",
 	"name_of",
+	"is_one_of",
 	"is_list",
 	"length",
 	"encode",

@@ -607,6 +607,19 @@ const SPECS: SignatureSpec[] = [
 		returns: "unique",
 	},
 	{
+		name: "is_one_of",
+		kind: "builtin",
+		params: [
+			p("value", "any"),
+			{
+				...p("alternatives", "any", "compared with `==`, one by one"),
+				spread: true,
+			},
+		],
+		doc: '1 if `value` equals one of the alternatives (`==`: structural, addresses by place, a literal adopts). As a contract it reports the alternatives as written: `mode: .is_one_of(mode, "D:", "S:")` fails with \'must be "D:" or "S:"\', `.is_one_of(v, Mode::read, 1)` with \'must be `Mode::read` or `1`\'.',
+		returns: "integer",
+	},
+	{
 		name: "name_of",
 		kind: "builtin",
 		params: [p("value", "unique")],

@@ -1855,6 +1855,8 @@ function collect(
 	const anchors = new Map<number, bigint>();
 	// This pass's macro-argument memo (see `ArgumentExpression`).
 	const argumentCells = new Map<string, Value>();
+	// Source texts by module, for diagnostics quoting an expression as written.
+	const sourceTexts = new Map(modules.map((m) => [m.id, m.sourceFile.source]));
 	// The attributes `*` carries in a segment: this pass's declarations once
 	// reached, else the previous pass's, else the defaults (applied by `*`).
 	// By name, creating nothing: a read (`*`'s attributes) must not conjure
@@ -2129,6 +2131,7 @@ function collect(
 			finalVariables: previousVariables,
 			anchorLocation: (anchor) => anchors.get(anchor),
 			argumentCells,
+			sourceOf: (id) => sourceTexts.get(id),
 			currentDebugChannel: () => debugChannel,
 			popValue: () => {
 				const entry = valueStack.pop();
@@ -3761,6 +3764,8 @@ interface StackHooks {
 	anchorLocation?: (anchor: number) => bigint | undefined;
 	/** See `EvalEnv.argumentCells`. */
 	argumentCells?: Map<string, Value>;
+	/** See `EvalEnv.sourceOf`. */
+	sourceOf?: (moduleId: string) => string | undefined;
 }
 
 function moduleEnv(
@@ -3845,6 +3850,7 @@ function moduleEnv(
 		locationCounter: location,
 		anchorLocation: hooks?.anchorLocation,
 		argumentCells: hooks?.argumentCells,
+		sourceOf: hooks?.sourceOf,
 		locationAttributes: hooks?.currentAttributes?.(),
 		report: (code, message, span, file, options) =>
 			report(code, message, span, file ?? moduleId, options),

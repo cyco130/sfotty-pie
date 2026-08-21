@@ -1482,7 +1482,7 @@ function sharedSubject(
 
 const SHAPE_CLAIMS: Record<OperandShape, string> = {
 	a: "an accumulator operand",
-	immediate: "an immediate (`#`) operand",
+	immediate: "an '#immediate' operand",
 	x_indexed: "an 'indexed,x' operand",
 	y_indexed: "an 'indexed,y' operand",
 	indirect: "an indirect operand",

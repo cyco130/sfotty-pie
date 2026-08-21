@@ -2877,7 +2877,7 @@ describe("macro-expansion diagnostics", () => {
 	});
 
 	test("a body-written shape around a spliced value keeps the value span", async () => {
-		const wrapLib = ".export .macro wrap .addr v\n\tadc (v)\n.endmacro\n";
+		const wrapLib = ".export .macro wrap .operand v\n\tadc (v)\n.endmacro\n";
 		const main = '.import "lib"\n\twrap $1234\n';
 		const host = memHost({ main, lib: wrapLib });
 		const result = await assemble("main", host);
@@ -3473,7 +3473,7 @@ describe("default arguments", () => {
 	test("macro defaults fill in, resolve in the defining module, and accept shapes", async () => {
 		const lib = [
 			"LIB_BASE := $20",
-			".export .macro load .addr val = LIB_BASE, mode = #1",
+			".export .macro load .operand val = LIB_BASE, mode = #1",
 			"\tlda val",
 			"\tldx mode",
 			".endmacro",
@@ -4531,7 +4531,7 @@ describe("spreads", () => {
 			".macro inner a_, ...more, tag = 0\n\t.byte a_ + tag, .length(more)\n\t.for op : more\n\t\t.byte op\n\t.endfor\n.endmacro\n" +
 				".macro outer ...all\n\tinner ...all\n\tinner ...all, tag: 10\n\tinner ...{ 9 }, ...{ tag: 1 }\n.endmacro\n" +
 				"outer 1, 2, 3\n" +
-				".macro shapes .addr ...ops\n\t.byte .length(ops), .is_immediate_operand(ops[0])\n\tlda ops[0]\n\tsta ops[1]\n.endmacro\n" +
+				".macro shapes .operand ...ops\n\t.byte .length(ops), .is_immediate_operand(ops[0])\n\tlda ops[0]\n\tsta ops[1]\n.endmacro\n" +
 				"shapes #5, $600\n",
 		);
 		expect(r.messages).toEqual([]);
@@ -4587,8 +4587,9 @@ describe(".operand", () => {
 
 	test("substitutes inside macro bodies; needs an operand", () => {
 		expect(
-			asm(".macro shove .addr v\n\tsta .operand(v,y)\n.endmacro\nshove $6000\n")
-				.bytes,
+			asm(
+				".macro shove .operand v\n\tsta .operand(v,y)\n.endmacro\nshove $6000\n",
+			).bytes,
 		).toEqual([0x99, 0x00, 0x60]);
 		expect(asm("v = .operand()\n").messages[0]).toContain(
 			"operand in `.operand(...)` expected",
@@ -6083,7 +6084,7 @@ describe("expansion narration for splice-dependent body errors", () => {
 	test("an encode error at a body expression that carries an argument narrates the call, per call", () => {
 		const src =
 			"lo(v) = .is_immediate_operand(v) ? .immediate_operand(<.operand_value(v)) : v\n" +
-			".macro mwa .addr src, .addr dst\n\tlda lo(src)\n\tsta dst\n.endmacro\n" +
+			".macro mwa .operand src, .operand dst\n\tlda lo(src)\n\tsta dst\n.endmacro\n" +
 			"mwa (1234), $6000\n" +
 			"mwa (5678), $6002\n";
 		const result = assemble(src, "t");
@@ -7750,7 +7751,7 @@ describe("automatic line continuation", () => {
 		const { bytes, messages } = asm(
 			".macro put (\n" +
 				"\t\tvalue: .is_immediate_operand(value),\n" +
-				"\t\t.addr dest = $80,\n" +
+				"\t\t.operand dest = $80,\n" +
 				"\t\t.kwonly twice = 0,\n" +
 				"\t)\n" +
 				"\tlda value\n" +

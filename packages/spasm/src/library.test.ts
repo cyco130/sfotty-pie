@@ -465,9 +465,7 @@ test("default output: `format` picks a format the target knows; a wrapper-side e
 	);
 	// A diagnostic anchored at a wrapper argument lands on the entry's export.
 	const typed = await build('.code\n.export start = "x"\n', "atari");
-	expect(typed.messages).toEqual([
-		"An `.addr` parameter takes an address or a literal, not a string",
-	]);
+	expect(typed.messages).toEqual(["`.addr` takes addresses, not a string"]);
 	const d = typed.diagnostics.find((x) => x.type === "error")!;
 	expect(typed.source.slice(d.start, d.end)).toBe("start");
 	expect(d.formatted).toContain(".export start");
@@ -666,7 +664,7 @@ test("spasm/fits: one predicate per mnemonic, over the opcode table", async () =
 			.filter((d) => d.type === "error")
 			.map((d) => d.message);
 	};
-	const load = ".macro load .addr src: fits::lda\n\tlda src\n.endmacro\n";
+	const load = ".macro load .operand src: fits::lda\n\tlda src\n.endmacro\n";
 	// Every mode `lda` has, with value kinds and the sizes its modes fix.
 	expect(
 		await build(
@@ -695,17 +693,17 @@ test("spasm/fits: one predicate per mnemonic, over the opcode table", async () =
 	// branches take an address but no immediate.
 	expect(
 		await build(
-			".macro stx_ .addr v: fits::stx\n\tstx v\n.endmacro\n" +
-				".macro shift .addr v: fits::asl\n\tasl v\n.endmacro\n" +
-				".macro jump .addr t: fits::jmp\n\tjmp t\n.endmacro\n",
+			".macro stx_ .operand v: fits::stx\n\tstx v\n.endmacro\n" +
+				".macro shift .operand v: fits::asl\n\tasl v\n.endmacro\n" +
+				".macro jump .operand t: fits::jmp\n\tjmp t\n.endmacro\n",
 			"\tstx_ zp,y\n\tshift a\n\tshift target\n\tjump (target)\n\tjump target\n",
 		),
 	).toEqual([]);
 	expect(
 		await build(
-			".macro stx_ .addr v: fits::stx\n\tstx v\n.endmacro\n" +
-				".macro shift .addr v: fits::asl\n\tasl v\n.endmacro\n" +
-				".macro branch .addr t: fits::bne\n\tbne t\n.endmacro\n",
+			".macro stx_ .operand v: fits::stx\n\tstx v\n.endmacro\n" +
+				".macro shift .operand v: fits::asl\n\tasl v\n.endmacro\n" +
+				".macro branch .operand t: fits::bne\n\tbne t\n.endmacro\n",
 			"\tstx_ target,y\n\tshift #1\n\tbranch #1\n",
 		),
 	).toEqual([

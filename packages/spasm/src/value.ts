@@ -32,9 +32,9 @@ export interface UserFunctionValue {
 	keywordOnly: readonly boolean[];
 	/** Per-param: the spread parameter (`...name`). */
 	spread: readonly boolean[];
-	/** Per-param: `.addr` - a memory-operand position: an address, or an
-	 * all-literal integer argument, which is promoted to one. */
-	addr: readonly boolean[];
+	/** Per-param: `.operand` - an operand position: a bare all-literal
+	 * integer argument is promoted to an address. */
+	operand: readonly boolean[];
 	body: Expression;
 	/** Per-param contracts (see the manual, "Parameter contracts"): the
 	 * expression (bare-name sugar applied), checked per application before

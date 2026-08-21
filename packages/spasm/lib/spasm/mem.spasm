@@ -1,6 +1,6 @@
 .library
 
-.macro sta_hi .addr dst, y_incremented = 0
+.macro sta_hi .operand dst, y_incremented = 0
 	.if .is_simple_operand(dst)
 		sta dst + 1
 	.elseif .is_x_indexed_operand(dst)
@@ -37,7 +37,7 @@
 	.endif
 .endmacro
 
-.export .macro inline_memset .addr dst, value, count = .null
+.export .macro inline_memset .operand dst, value, count = .null
 	dst_is_sane = \
 		.is_simple_operand(dst) || \
 		.is_x_indexed_operand(dst) || \
@@ -97,7 +97,7 @@
 ; re-initialize whatever they modify, so a routine that runs them again on
 ; a warm start (an Atari cartridge's init does) is fine.
 
-.macro block_ptr .addr ptr, .addr address
+.macro block_ptr .operand ptr, .operand address
 	lda #<address
 	sta ptr
 	lda #>address
@@ -105,7 +105,7 @@
 .endmacro
 
 ; Copy `size` bytes from `src` to `dst`.
-.export .macro copy_block .addr src, .addr dst, size, unroll = 0, .addr ptr = .null
+.export .macro copy_block .operand src, .operand dst, size, unroll = 0, .operand ptr = .null
 	pages = size / 256
 	rest = size % 256
 	; Addresses either way (a literal `$2000` or a label both work).
@@ -193,7 +193,7 @@
 .endmacro
 
 ; Zero `size` bytes at `dst`.
-.export .macro zero_block .addr dst, size, unroll = 0, .addr ptr = .null
+.export .macro zero_block .operand dst, size, unroll = 0, .operand ptr = .null
 	pages = size / 256
 	rest = size % 256
 	dst_a := .int(dst)

@@ -383,8 +383,7 @@ export function evaluate(expr: Expression, env: EvalEnv): Value | undefined {
 			if (memo !== undefined) return memo;
 			const raw = evaluate(expr.expression, env);
 			if (raw === undefined) return undefined;
-			const promoted = promoteArgument(raw, expr, env);
-			if (promoted === undefined) return undefined; // reported
+			const promoted = promoteArgument(raw, expr);
 			env.argumentCells?.set(expr.cell, promoted);
 			return promoted;
 		}
@@ -714,8 +713,8 @@ interface ArgumentPayload {
 	/** Evaluating the argument reported an error: the parameter binds as
 	 * errored, and the body reading it stays silent. */
 	errored?: true;
-	/** The argument was written as all-literal text (an `.addr` parameter
-	 * promotes such an integer to a place). */
+	/** The argument was written as all-literal text (an `.operand`
+	 * parameter promotes such an integer to a place). */
 	literal?: true;
 	/** `_`: takes the slot, gives nothing - the parameter's default. */
 	blank?: true;
@@ -1093,20 +1092,17 @@ function applyFunction(
 			given !== undefined ? given.value : evaluate(fn.defaults[i]!, inner),
 		);
 	});
-	// `.addr` parameters: a place, or an all-literal integer promoted to one
-	// (the argument as written, or the default); anything else reports at
-	// the argument. Before the contracts, which then see the place.
+	// `.operand` parameters: a bare all-literal integer (the argument as
+	// written, or the default) is a place, as an instruction would read it.
+	// Before the contracts, which see the place.
 	for (const [i, param] of fn.params.entries()) {
-		if (!fn.addr[i]) continue;
+		if (!fn.operand[i]) continue;
 		const value = bindings.get(param);
-		if (value === undefined) continue;
 		const given = provided[i];
 		const literal =
 			given !== undefined
 				? given.literal === true
 				: allLiterals(fn.defaults[i]!);
-		if (isAddressValue(value)) continue;
-		if (typeof value === "object" && value.type === "null") continue;
 		if (
 			typeof value === "bigint" &&
 			literal &&
@@ -1122,18 +1118,7 @@ function applyFunction(
 				readable: 1,
 				writable: 1,
 			});
-			continue;
 		}
-		const at = given?.site ?? { span, file: applicationFile };
-		env.report(
-			Codes.AddrParameterType,
-			typeof value === "bigint"
-				? `${display}: \`.addr\` parameter "${param}" takes an address or a literal, not a symbolic integer - \`.addr()\` makes a place of it deliberately`
-				: `${display}: \`.addr\` parameter "${param}" takes an address or a literal, not ${aKind(value)}`,
-			at.span,
-			at.file,
-		);
-		return undefined;
 	}
 	// Parameter contracts, checked before the body evaluates - a violation
 	// reports at the offending argument (or the default the application
@@ -3278,7 +3263,7 @@ export function allLiterals(expr: Expression): boolean {
 		default:
 			// A macro argument (`argument`) is not literal text: its value is
 			// what it is - promoted to a place where the position said so
-			// (a memory shape, an `.addr` parameter), an integer otherwise.
+			// (a memory shape, an `.operand` parameter), an integer otherwise.
 			return false;
 	}
 }
@@ -3312,49 +3297,22 @@ function literalPlace(value: Value, expr: Expression): Value {
 function promoteArgument(
 	value: Value,
 	node: Extract<Expression, { type: "argument" }>,
-	env: EvalEnv,
-): Value | undefined {
-	// An `.addr` parameter's check: what arrives must be a place, or a
-	// literal that becomes one; anything else is reported at the argument.
-	const place = (v: Value, expr: Expression): Value | undefined => {
-		const placed = literalPlace(v, expr);
-		// A shaped item judged itself; `.null` is "not given".
-		if (
-			!node.check ||
-			isAddressValue(placed) ||
-			isOperand(placed) ||
-			(typeof placed === "object" && placed.type === "null")
-		) {
-			return placed;
-		}
-		env.report(
-			Codes.AddrParameterType,
-			typeof v === "bigint"
-				? "An `.addr` parameter takes an address or a literal, not a symbolic integer - `.addr()` makes a place of it deliberately"
-				: `An \`.addr\` parameter takes an address or a literal, not ${aKind(v)}`,
-			getExpressionLocation(expr),
-			getExpressionOrigin(expr),
-		);
-		return undefined;
-	};
-	if (node.promote === "value") return place(value, node.expression);
+): Value {
+	if (node.promote === "value") return literalPlace(value, node.expression);
 	if (node.promote === "items") {
 		const items =
 			node.expression.type === "list-literal" ? node.expression.items : [];
 		const entries = listEntries(value);
 		if (entries === undefined) return value;
-		const placed: (Value | undefined)[] = [];
-		for (const [i, entry] of entries.entries()) {
-			const expr = items[i]?.[0];
-			if (entry === undefined || expr === undefined) {
-				placed.push(entry);
-				continue;
-			}
-			const item = place(entry, expr);
-			if (item === undefined) return undefined;
-			placed.push(item);
-		}
-		return { type: "list", entries: placed };
+		return {
+			type: "list",
+			entries: entries.map((entry, i) => {
+				const expr = items[i]?.[0];
+				return entry !== undefined && expr !== undefined
+					? literalPlace(entry, expr)
+					: entry;
+			}),
+		};
 	}
 	return value;
 }

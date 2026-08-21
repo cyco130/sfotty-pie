@@ -21,8 +21,8 @@ export const Codes = {
 	ContractEquals: "SP1006",
 	ImportDefault: "SP1007",
 	DuplicateParamModifier: "SP1008",
-	OutWithAddr: "SP1009",
-	AddrParameterType: "SP4025",
+	OutWithOperand: "SP1009",
+	AddrParameterType: "SP4025", // burned: `.operand` promotes, contracts check
 
 	// 2xxx - symbols, values, and evaluation
 	UndefinedSymbol: "SP2001",

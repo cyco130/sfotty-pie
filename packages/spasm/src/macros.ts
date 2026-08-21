@@ -46,8 +46,8 @@ type Substitution =
 			cell?: string;
 			/** A spread parameter: its list promotes per item. */
 			spread?: true;
-			/** An `.addr` parameter: a memory-operand position. */
-			addr?: true;
+			/** An `.operand` parameter: a bare literal reads as a place. */
+			promotes?: true;
 	  }
 	| { kind: "rename"; name: string; local?: true };
 
@@ -1503,7 +1503,7 @@ function expandCall(
 			operand: arg,
 			cell: `${anchor}/${i}`,
 			...(param.spread && { spread: true as const }),
-			...(param.addrToken && { addr: true as const }),
+			...(param.operandToken && { promotes: true as const }),
 		});
 	});
 	for (const name of localNames(macro)) {
@@ -2159,30 +2159,20 @@ function cellOf(
 	}
 	// Promotion - an all-literal integer argument becomes a place - where
 	// the position says so: a memory shape (`1234,y` - the caller wrote an
-	// operand) always; a simple argument only for an `.addr` parameter (the
-	// callee declared the position - on by default it would tax every
-	// integer-taking macro with `.int(v)`); an immediate never. An `.addr`
-	// parameter is also *checked*: not an address and not a literal is an
-	// error at the argument.
+	// operand) always; a simple argument only for an `.operand` parameter
+	// (the callee declared the position - on by default it would tax every
+	// integer-taking macro with `.int(v)`); an immediate never. Nothing is
+	// checked here: what a parameter accepts is its contract's business.
 	const promote: "value" | "items" | false = s.spread
-		? s.addr
+		? s.promotes
 			? "items"
 			: false
 		: shape === "immediate-operand"
 			? false
-			: shape === "simple-operand" && !s.addr
+			: shape === "simple-operand" && !s.promotes
 				? false
 				: "value";
-	// The check is for what the shape does not already judge: a simple
-	// argument, or a spread's simple items.
-	const check = s.addr && (shape === "simple-operand" || s.spread === true);
-	return {
-		type: "argument",
-		expression,
-		cell: s.cell,
-		promote,
-		...(check && { check: true as const }),
-	};
+	return { type: "argument", expression, cell: s.cell, promote };
 }
 
 function substituteOperand(

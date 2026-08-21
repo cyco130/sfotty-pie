@@ -51,7 +51,7 @@
 ; (with no output call, `.export start:` is enough - the default output
 ; applies this macro; a program calls `output_sp65 start` itself to say more.)
 
-.export .macro output_sp65 .addr start = .null, .addr zp_start = 0, output = "OUTPUT"
+.export .macro output_sp65 .operand start = .null, .operand zp_start = 0, output = "OUTPUT"
 	.if start = .null
 		.error "output_sp65: `start` is required - the program's entry point (`.export start:`)"
 	.endif

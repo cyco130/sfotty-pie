@@ -1795,19 +1795,19 @@ class Parser {
 			this.#token.type === "identifier" ||
 			this.#token.type === "out" ||
 			this.#token.type === "kwonly" ||
-			this.#token.type === "addr" ||
+			this.#token.type === "operand" ||
 			this.#token.type === "..."
 		) {
 			const leadingToken = this.#token;
 			// Modifiers, in any order, each at most once: `.kwonly` (this
 			// parameter and everything after it are keyword-only), `.out`
-			// (the argument is a name the body defines), `.addr` (a
-			// memory-operand position). `.out` and `.addr` exclude each
-			// other - a name is not a value.
+			// (the argument is a name the body defines), `.operand` (an
+			// operand position). `.out` and `.operand` exclude each other -
+			// a name is not a value.
 			const modifiers = this.#paramModifiers();
 			if (modifiers.kwonly) keywordOnly = true;
 			const outToken = modifiers.out ?? null;
-			const addrToken = modifiers.addr;
+			const operandToken = modifiers.operand;
 			// `...name` - the spread parameter, collecting the positional
 			// overflow as a list; everything after it is keyword-only.
 			if ((this.#token.type as TokenType) === "...") {
@@ -1840,7 +1840,7 @@ class Parser {
 				params.push({
 					leadingToken,
 					outToken: null,
-					...(addrToken && { addrToken }),
+					...(operandToken && { operandToken }),
 					nameToken: spreadName,
 					contract: spreadContract,
 					spread: true,
@@ -1876,7 +1876,7 @@ class Parser {
 			params.push({
 				leadingToken,
 				outToken,
-				...(addrToken && { addrToken }),
+				...(operandToken && { operandToken }),
 				nameToken: nameTokenParam,
 				contract,
 				defaultOperand,
@@ -1890,7 +1890,7 @@ class Parser {
 	}
 
 	/** A parameter's modifiers (`.kwonly`, `.out`, `.addr`), any order, no
-	 * repeats, `.out`/`.addr` exclusive. */
+	 * repeats, `.out`/`.operand` exclusive. */
 	#paramModifiers(): ParamModifiers {
 		const seen: ParamModifiers = {};
 		for (;;) {
@@ -1898,7 +1898,7 @@ class Parser {
 			if (
 				token.type !== "kwonly" &&
 				token.type !== "out" &&
-				token.type !== "addr"
+				token.type !== "operand"
 			) {
 				break;
 			}
@@ -1911,14 +1911,14 @@ class Parser {
 			(seen as Record<string, Token>)[token.type] = token;
 			this.#consume();
 		}
-		if (seen.out && seen.addr) {
+		if (seen.out && seen.operand) {
 			const error = new ParseError(
-				seen.addr.start > seen.out.start ? seen.addr : seen.out,
+				seen.operand.start > seen.out.start ? seen.operand : seen.out,
 				["a parameter name"],
 			);
-			error.code = Codes.OutWithAddr;
+			error.code = Codes.OutWithOperand;
 			error.message =
-				"`.out` and `.addr` cannot combine - an `.out` argument is a name, not a value";
+				"`.out` and `.operand` cannot combine - an `.out` argument is a name, not a value";
 			throw error;
 		}
 		return seen;
@@ -2006,7 +2006,7 @@ class Parser {
 		while (
 			this.#token.type === "identifier" ||
 			this.#token.type === "kwonly" ||
-			this.#token.type === "addr" ||
+			this.#token.type === "operand" ||
 			this.#token.type === "..."
 		) {
 			const leadingToken = this.#token;
@@ -2044,7 +2044,7 @@ class Parser {
 				params.push({
 					leadingToken,
 					nameToken: spreadName,
-					...(modifiers.addr && { addrToken: modifiers.addr }),
+					...(modifiers.operand && { operandToken: modifiers.operand }),
 					contract: spreadContract,
 					...(spreadContract && {
 						contractText: this.#sourceFile.source.slice(
@@ -2091,7 +2091,7 @@ class Parser {
 			params.push({
 				leadingToken,
 				nameToken,
-				...(modifiers.addr && { addrToken: modifiers.addr }),
+				...(modifiers.operand && { operandToken: modifiers.operand }),
 				contract,
 				...(contract && {
 					contractText: this.#sourceFile.source.slice(
@@ -2885,7 +2885,7 @@ export interface ContractCheck {
 interface ParamModifiers {
 	kwonly?: Token<"kwonly">;
 	out?: Token<"out">;
-	addr?: Token<"addr">;
+	operand?: Token<"operand">;
 }
 
 /**
@@ -2895,7 +2895,7 @@ interface ParamModifiers {
  * that parameter in the expansion, evaluated once per pass. The value is
  * then *promoted* the way an instruction operand would be where the
  * position says so - a memory shape (`1234,y`) always, a simple argument
- * for an `.addr` parameter: an all-literal integer becomes an address
+ * for an `.operand` parameter: an all-literal integer becomes an address
  * (`lda 1234` and `m 1234` agree); an immediate's stays a number; elsewhere
  * a literal is an integer. Contracts see the promoted value. A spread
  * parameter's list promotes per item (`promote: "items"`).
@@ -2906,9 +2906,6 @@ export interface ArgumentExpression {
 	/** Memo key, unique per (expansion, parameter). */
 	cell: string;
 	promote: "value" | "items" | false;
-	/** An `.addr` parameter: the touch checks the argument is an address or
-	 * an all-literal integer, and reports otherwise. */
-	check?: true;
 }
 
 /** One hop of a macro-expansion trail: the call to `macro` at this span. */
@@ -3165,8 +3162,8 @@ export interface FunctionParam {
 	 * name) - where its leading trivia (doc comments) hangs. */
 	leadingToken: Token;
 	nameToken: Token<"identifier">;
-	/** `.addr name` - see MacroParam.addrToken. */
-	addrToken?: Token<"addr">;
+	/** `.operand name` - see MacroParam.operandToken. */
+	operandToken?: Token<"operand">;
 	/** `name: expr` - the parameter's contract (see MacroParam.contract). */
 	contract?: Expression;
 	/** The contract as written, for diagnostics (sliced at parse - the
@@ -3642,10 +3639,10 @@ export interface MacroParam {
 	 * the name) - where its leading trivia (doc comments) hangs. */
 	leadingToken: Token;
 	outToken: Token<"out"> | null;
-	/** `.addr name`: a memory-operand position - the argument must be an
-	 * address or an all-literal integer, which is promoted to one before
-	 * the contract sees it. */
-	addrToken?: Token<"addr">;
+	/** `.operand name`: an operand position - a bare all-literal integer
+	 * argument is read as an address, the way an instruction reads its
+	 * operand; everything else is taken as written. */
+	operandToken?: Token<"operand">;
 	nameToken: Token<"identifier">;
 	/** `name: expr` - the parameter's contract, an expression with the
 	 * macro's parameters in scope, checked per call (see ContractCheck).

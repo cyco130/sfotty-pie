@@ -4042,7 +4042,7 @@ function defineAssignmentInner(
 				defaults: assignment.params.map((p) => p.defaultExpression),
 				keywordOnly: assignment.params.map((p) => p.keywordOnly === true),
 				spread: assignment.params.map((p) => p.spread === true),
-				addr: assignment.params.map((p) => p.addrToken !== undefined),
+				operand: assignment.params.map((p) => p.operandToken !== undefined),
 				body: assignment.expression,
 				...(assignment.params.some((p) => p.contract) && {
 					contracts: assignment.params.map((p) =>

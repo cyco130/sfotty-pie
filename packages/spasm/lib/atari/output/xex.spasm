@@ -99,8 +99,8 @@
 ; output_xex start
 ; ```
 
-.export .macro output_xex .addr start = .null, .addr init = .null, .addr load = $2000, \
-		.addr zp_start = $82, prefix = "", output = "OUTPUT", no_rts = 0
+.export .macro output_xex .operand start = .null, .operand init = .null, .operand load = $2000, \
+		.operand zp_start = $82, prefix = "", output = "OUTPUT", no_rts = 0
 	; The first block of an output carries the `$FFFF` header - and the
 	; `rts` when no RUNAD is ever given.
 	first_block = !.contains(header_written, output)
@@ -201,7 +201,7 @@
 ; - A single block that runs from `RUNAD` to `INITAD`+1 is emitted if both are
 ;   set.
 
-.export .macro output_xex_vectors .addr start = .null, .addr init = .null
+.export .macro output_xex_vectors .operand start = .null, .operand init = .null
 	.if start != .null || init != .null
 		.addr start != .null ? RUNAD : INITAD
 		.addr init != .null ? INITAD + 1 : RUNAD + 1

@@ -122,6 +122,10 @@ export interface EvalEnv {
 	/** The location counter at a macro expansion's call, by the expansion's
 	 * id - what a `*` written in that call's arguments means. */
 	anchorLocation?: (anchor: number) => bigint | undefined;
+	/** This pass's memo of macro-argument cells (see `ArgumentExpression`):
+	 * a resolved argument evaluates once per pass however many times its
+	 * parameter occurs. Absent = no memo (evaluate each time). */
+	argumentCells?: Map<string, { raw: Value; promoted: Value }>;
 	/** Whether the name resolves to an `.if` arm's sentinel - defined by
 	 * another arm of the chain than the one taken. */
 	isSentinel?: (name: string, origin?: string) => boolean;
@@ -369,6 +373,19 @@ export function evaluate(expr: Expression, env: EvalEnv): Value | undefined {
 				return undefined;
 			}
 			return env.currentDebugChannel();
+		}
+		case "argument": {
+			// A macro argument, by value: once per pass, then promoted for
+			// the position it was passed to. Unresolved is not memoized (it
+			// may resolve later in the pass, and a strict context must get
+			// to report it).
+			const memo = env.argumentCells?.get(expr.cell);
+			if (memo) return expr.raw ? memo.raw : memo.promoted;
+			const raw = evaluate(expr.expression, env);
+			if (raw === undefined) return undefined;
+			const promoted = promoteArgument(raw, expr);
+			env.argumentCells?.set(expr.cell, { raw, promoted });
+			return expr.raw ? raw : promoted;
 		}
 		case "operand-literal": {
 			// Synthesized by macro substitution for a shaped argument in
@@ -1007,6 +1024,7 @@ function applyFunction(
 		moduleId: fn.moduleId,
 		locationCounter: env.locationCounter,
 		anchorLocation: env.anchorLocation,
+		argumentCells: env.argumentCells,
 		locationAttributes: env.locationAttributes,
 		// Body diagnostics narrate the application, innermost first - the
 		// body's span alone doesn't say which use of the macro tripped it.
@@ -3198,6 +3216,9 @@ export function allLiterals(expr: Expression): boolean {
 			return (
 				allLiterals(expr.thenExpression) && allLiterals(expr.elseExpression)
 			);
+		case "argument":
+			// A macro argument is as literal as what the caller wrote.
+			return allLiterals(expr.expression);
 		case "builtin-call":
 			// `.operand_value(x)` unwraps what a caller wrote *as an operand*
 			// - the address-vs-integer question was answered where that
@@ -3212,7 +3233,12 @@ export function allLiterals(expr: Expression): boolean {
 			// of the operands the caller wrote, spliced in - a literal item
 			// there is as untyped as it was at the call.
 			let object = expr.object;
-			while (object.type === "grouped-expression") object = object.expression;
+			while (
+				object.type === "grouped-expression" ||
+				object.type === "argument"
+			) {
+				object = object.expression;
+			}
 			let index = expr.index;
 			while (index.type === "grouped-expression") index = index.expression;
 			if (object.type !== "list-literal" || index.type !== "decimal") {
@@ -3224,6 +3250,48 @@ export function allLiterals(expr: Expression): boolean {
 		default:
 			return false;
 	}
+}
+
+/**
+ * The promotion a macro argument gets for the position it was passed to
+ * (see `ArgumentExpression`): an all-literal integer passed as a memory
+ * operand is a place, as `lda 1234` would make it - an unmarked address
+ * in the conventional space; a spread parameter's list promotes each item
+ * the same way; anything else is itself.
+ */
+function promoteArgument(
+	value: Value,
+	node: Extract<Expression, { type: "argument" }>,
+): Value {
+	const place = (v: Value, expr: Expression): Value =>
+		typeof v === "bigint" && v >= 0n && v <= 0xffffn && allLiterals(expr)
+			? {
+					type: "address",
+					base: v,
+					size: null,
+					addrsize: null,
+					addrspace: 0n,
+					readable: 1,
+					writable: 1,
+				}
+			: v;
+	if (node.promote === "value") return place(value, node.expression);
+	if (node.promote === "items") {
+		const items =
+			node.expression.type === "list-literal" ? node.expression.items : [];
+		const entries = listEntries(value);
+		if (entries === undefined) return value;
+		return {
+			type: "list",
+			entries: entries.map((entry, i) => {
+				const expr = items[i]?.[0];
+				return entry !== undefined && expr !== undefined
+					? place(entry, expr)
+					: entry;
+			}),
+		};
+	}
+	return value;
 }
 
 /** Coerce an evaluated operand to a number, reporting if it isn't one. */

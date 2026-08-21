@@ -2426,6 +2426,8 @@ export function getExpressionLocation(
 			return [expression.nameToken.start, expression.closingBracketToken.end];
 		case "operand-literal":
 			return getOperandLocation(expression.operand);
+		case "argument":
+			return getExpressionLocation(expression.expression);
 		case "null-literal":
 			return [expression.nullToken.start, expression.nullToken.end];
 		case "builtin-reference":
@@ -2620,6 +2622,8 @@ export function getExpressionAnchorToken(
 			}
 			return getExpressionAnchorToken(operand.expression);
 		}
+		case "argument":
+			return getExpressionAnchorToken(expression.expression);
 		default:
 			impossible(expression);
 	}
@@ -2683,6 +2687,9 @@ export function forEachIdentifier(
 			if (expression.operand.type !== "accumulator-operand") {
 				recur(expression.operand.expression);
 			}
+			return;
+		case "argument":
+			recur(expression.expression);
 			return;
 		case "null-literal":
 			return;
@@ -2791,6 +2798,18 @@ export interface Statement {
  * where the call stood. A falsy result reports at the call and poisons the
  * expansion - diagnostics from its statements are suppressed for the pass.
  */
+/**
+ * Synthesized at the head of a macro expansion, one per argument: evaluates
+ * the argument's cell where the call stands, so the argument is by value -
+ * read once per pass at the call (`.pop` pops there; `*` is the call's),
+ * and judged there too (a shape's rules apply even to an argument the body
+ * never reads).
+ */
+export interface ArgumentTouch {
+	type: "argument-touch";
+	expression: Expression;
+}
+
 export interface ContractCheck {
 	type: "contract-check";
 	/** The contract, arguments substituted (bare-name sugar applied). */
@@ -2811,6 +2830,26 @@ export interface ContractCheck {
 	defaulted?: true;
 }
 
+/**
+ * A macro argument at one of its parameter's occurrences - the *cell* that
+ * makes substitution by-value: the caller's expression (cloned, splice-
+ * recorded, identifiers fixed) behind a memo shared by every occurrence of
+ * that parameter in the expansion, evaluated once per pass. The value is
+ * then *promoted* the way an instruction operand would be: an all-literal
+ * integer in an operand position is an address (`lda 1234` and `m 1234`
+ * agree), an immediate's stays a number; a contract reads the value as
+ * written (`raw`), before promotion. A spread parameter's list promotes
+ * per item (`promote: "items"`).
+ */
+export interface ArgumentExpression {
+	type: "argument";
+	expression: Expression;
+	/** Memo key, unique per (expansion, parameter). */
+	cell: string;
+	promote: "value" | "items" | false;
+	raw?: true;
+}
+
 /** One hop of a macro-expansion trail: the call to `macro` at this span. */
 export interface ExpansionSite {
 	macro: string;
@@ -2824,6 +2863,7 @@ export interface ExpansionSite {
 }
 
 export type StatementContent =
+	| ArgumentTouch
 	| Instruction
 	| Org
 	| Byte
@@ -3577,6 +3617,7 @@ interface SavedState {
 }
 
 export type Expression =
+	| ArgumentExpression
 	| Token<"identifier">
 	| Token<"string">
 	| Token<"character">

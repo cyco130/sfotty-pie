@@ -1841,6 +1841,8 @@ function collect(
 	// Per expansion id, the location counter at its first statement (see
 	// `ExpansionSite.anchor`).
 	const anchors = new Map<number, bigint>();
+	// This pass's macro-argument memo (see `ArgumentExpression`).
+	const argumentCells = new Map<string, { raw: Value; promoted: Value }>();
 	// The attributes `*` carries in a segment: this pass's declarations once
 	// reached, else the previous pass's, else the defaults (applied by `*`).
 	// By name, creating nothing: a read (`*`'s attributes) must not conjure
@@ -2114,6 +2116,7 @@ function collect(
 			isLiveKey: (key) => liveness.isLive(key),
 			finalVariables: previousVariables,
 			anchorLocation: (anchor) => anchors.get(anchor),
+			argumentCells,
 			currentDebugChannel: () => debugChannel,
 			popValue: () => {
 				const entry = valueStack.pop();
@@ -2742,6 +2745,28 @@ function collect(
 					defining.key = outerDefining;
 					variables.set(key, value);
 					scopes.assign(key, value);
+					break;
+				}
+				case "argument-touch": {
+					// An argument read where the call stands (see `ArgumentTouch`):
+					// the value is the cell's business, a diagnostic narrates
+					// the expansion like the body's own would.
+					const env = narratedEnv(
+						scopedEnv(
+							moduleEnv(
+								moduleId,
+								scopes,
+								locationOf(currentName),
+								report,
+								target,
+								hooks,
+							),
+							scope,
+						),
+						statement.expansionTrail,
+						moduleId,
+					);
+					evaluate(content.expression, env);
 					break;
 				}
 				case "contract-check": {
@@ -3706,6 +3731,8 @@ interface StackHooks {
 	finalVariables?: ReadonlyMap<string, Value | undefined>;
 	/** See `EvalEnv.anchorLocation`. */
 	anchorLocation?: (anchor: number) => bigint | undefined;
+	/** See `EvalEnv.argumentCells`. */
+	argumentCells?: Map<string, { raw: Value; promoted: Value }>;
 }
 
 function moduleEnv(
@@ -3789,6 +3816,7 @@ function moduleEnv(
 		},
 		locationCounter: location,
 		anchorLocation: hooks?.anchorLocation,
+		argumentCells: hooks?.argumentCells,
 		locationAttributes: hooks?.currentAttributes?.(),
 		report: (code, message, span, file, options) =>
 			report(code, message, span, file ?? moduleId, options),

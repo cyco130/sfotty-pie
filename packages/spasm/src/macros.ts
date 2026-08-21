@@ -38,7 +38,15 @@ type Reporter = (
 
 // A param substitutes to an argument operand; a body-local label renames.
 type Substitution =
-	| { kind: "operand"; operand: Operand }
+	| {
+			kind: "operand";
+			operand: Operand;
+			/** The argument's cell (see `ArgumentExpression`); absent while
+			 * defaults are being filled, where earlier arguments splice raw. */
+			cell?: string;
+			/** A spread parameter: its list promotes per item. */
+			spread?: true;
+	  }
 	| { kind: "rename"; name: string; local?: true };
 
 /**
@@ -643,6 +651,7 @@ export function expandModules(
 						found.scoped.memberSubst,
 						args,
 						() => ++counter,
+						anchor,
 						report,
 						sourceById.get(found.definingId),
 						scopeId,
@@ -756,6 +765,7 @@ export function expandModules(
 							found.scoped.memberSubst,
 							args,
 							() => ++counter,
+							anchor,
 							report,
 							sourceById.get(found.definingId),
 							scopeId,
@@ -926,7 +936,9 @@ function matchArguments(
 			continue;
 		}
 		let inner = spread.expression;
-		while (inner.type === "grouped-expression") inner = inner.expression;
+		while (inner.type === "grouped-expression" || inner.type === "argument") {
+			inner = inner.expression;
+		}
 		if (inner.type === "list-literal") {
 			for (const [item] of inner.items) {
 				actuals.push({
@@ -1018,10 +1030,7 @@ function matchArguments(
 			}
 			continue;
 		}
-		if (
-			param.outToken &&
-			(arg.type !== "simple-operand" || arg.expression.type !== "identifier")
-		) {
+		if (param.outToken && nameOfOperand(arg) === undefined) {
 			report(
 				Codes.OutArgumentShape,
 				`Argument for \`.out\` parameter "${param.nameToken.text}" must be a plain identifier`,
@@ -1032,6 +1041,15 @@ function matchArguments(
 		}
 	}
 	return provided;
+}
+
+/** The plain identifier an operand is, if it is one - through an outer
+ * expansion's argument cell (a name forwarded by a wrapper macro). */
+function nameOfOperand(operand: Operand): Token<"identifier"> | undefined {
+	if (operand.type !== "simple-operand") return undefined;
+	let expression = operand.expression;
+	if (expression.type === "argument") expression = expression.expression;
+	return expression.type === "identifier" ? expression : undefined;
 }
 
 /** `_` as an argument: take the default / discard the `.out` name. */
@@ -1453,6 +1471,8 @@ function expandCall(
 	memberSubst: ReadonlyMap<string, string>,
 	args: Operand[],
 	gensym: () => number,
+	/** The expansion's id - the arguments' cells are keyed under it. */
+	anchor: number,
 	report: Reporter,
 	/** The defining module's source, for the contract text in diagnostics. */
 	source?: string,
@@ -1476,7 +1496,12 @@ function expandCall(
 			});
 			return;
 		}
-		subst.set(param.nameToken.text, { kind: "operand", operand: arg });
+		subst.set(param.nameToken.text, {
+			kind: "operand",
+			operand: arg,
+			cell: `${anchor}/${i}`,
+			...(param.spread && { spread: true as const }),
+		});
 	});
 	for (const name of localNames(macro)) {
 		if (!subst.has(name)) {
@@ -1498,10 +1523,27 @@ function expandCall(
 	for (const statement of body) {
 		substituteStatement(statement, subst, definingId, report);
 	}
+	// Arguments by value: one synthetic touch per argument at the head of
+	// the expansion evaluates its cell where the call stands (see the
+	// collector); the body's occurrences then read the memo. A blank `_`
+	// and an `.out` name have nothing to evaluate.
+	const checks: Statement[] = [];
+	for (const [i, param] of macro.params.entries()) {
+		const arg = args[i]!;
+		if (param.outToken || isBlankOperand(arg)) continue;
+		const occurrence = structuredClone(param.nameToken);
+		const expression = substituteExpr(occurrence, subst, definingId, report);
+		if (expression === occurrence) continue; // not an operand (unreachable)
+		checks.push({
+			type: "statement",
+			labels: [],
+			content: { type: "argument-touch", expression },
+			newline: null,
+		});
+	}
 	// Parameter contracts: one synthetic check statement per contract, at
 	// the head of the expansion - evaluated per pass where the call stands
 	// (see the collector). Arguments splice in like body text.
-	const checks: Statement[] = [];
 	for (const [i, param] of macro.params.entries()) {
 		if (!param.contract || param.outToken) continue;
 		const contractSpan = getExpressionLocation(param.contract);
@@ -1511,6 +1553,10 @@ function expandCall(
 			definingId,
 			report,
 		);
+		// The predicate judges the argument as written, before promotion.
+		visitExpression(expression, (sub) => {
+			if (sub.type === "argument") sub.raw = true;
+		});
 		// A violation points at the argument as written - or at the default
 		// the call took, in the macro's header.
 		const arg = args[i]!;
@@ -1754,11 +1800,9 @@ function substituteName(
 		};
 	}
 	if (s?.kind === "operand") {
-		if (
-			s.operand.type === "simple-operand" &&
-			s.operand.expression.type === "identifier"
-		) {
-			const clone = structuredClone(s.operand.expression);
+		const name = nameOfOperand(s.operand);
+		if (name) {
+			const clone = structuredClone(name);
 			recordSplice(clone, identifier, origin);
 			return clone;
 		}
@@ -1879,7 +1923,14 @@ function substituteContent(
 			// the writing module stamped, like any free name. A param in
 			// target position would splice an argument expression - not a
 			// name - so it's rejected.
-			const target = substituteExpr(content.identifier, subst, origin, report);
+			let target = substituteExpr(content.identifier, subst, origin, report);
+			// A forwarded name arrives in its cell; the name is what counts.
+			if (
+				target.type === "argument" &&
+				target.expression.type === "identifier"
+			) {
+				target = target.expression;
+			}
 			if (target.type === "identifier") {
 				content.identifier = target;
 			} else {
@@ -2090,6 +2141,31 @@ function substituteContent(
 // argument operand, shape included. A param inside a composite operand
 // (`#src`, `src,x`, `(src),y`) is in expression position - `substituteExpr`
 // type-checks it there.
+/**
+ * Wrap a spliced argument expression in its cell (see `ArgumentExpression`).
+ * `shape` is the position the argument lands in: a memory operand (simple
+ * or indexed/indirect) promotes an all-literal integer to an address, an
+ * immediate keeps a number. No cell while defaults are being filled (the
+ * earlier arguments splice raw there), and the blank `_` stays the literal
+ * `_` so an inner call still sees a blank.
+ */
+function cellOf(
+	expression: Expression,
+	shape: Operand["type"],
+	s: Extract<Substitution, { kind: "operand" }>,
+): Expression {
+	if (s.cell === undefined) return expression;
+	if (expression.type === "identifier" && expression.text === "_") {
+		return expression;
+	}
+	// Promotion (an all-literal integer argument as a place) is designed but
+	// off: on by default it taxes every integer-taking macro with
+	// `.integer(v)` - the stdlib's output wrappers included. The position's
+	// promotion is computed so an opt-in per parameter can switch it on.
+	void shape;
+	return { type: "argument", expression, cell: s.cell, promote: false };
+}
+
 function substituteOperand(
 	operand: Operand,
 	subst: Map<string, Substitution>,
@@ -2109,6 +2185,7 @@ function substituteOperand(
 			if (clone.type !== "accumulator-operand") {
 				recordSplice(clone.expression, operand.expression, origin);
 				fixIdentifiers(clone.expression);
+				clone.expression = cellOf(clone.expression, clone.type, s);
 			}
 			return clone;
 		}
@@ -2148,16 +2225,17 @@ function substituteExpr(
 					const clone = structuredClone(s.operand.expression);
 					recordSplice(clone, expr, origin);
 					fixIdentifiers(clone);
-					return clone;
+					return cellOf(clone, "simple-operand", s);
 				}
 				// A shaped argument becomes an operand *value* - introspectable
 				// with the operand builtins, coercible back in operand position.
-				const literal: Expression = {
-					type: "operand-literal",
-					operand: structuredClone(s.operand),
-				};
+				const operand = structuredClone(s.operand);
+				const literal: Expression = { type: "operand-literal", operand };
 				recordSplice(literal, expr, origin);
 				fixIdentifiers(literal);
+				if (operand.type !== "accumulator-operand") {
+					operand.expression = cellOf(operand.expression, operand.type, s);
+				}
 				return literal;
 			}
 			// Stamped like the defining occurrence in `substituteName`, so
@@ -2305,6 +2383,9 @@ function substituteExpr(
 					substituteExpr(argument, subst, origin, report, shadowed),
 				),
 			};
+		case "argument":
+			// An outer expansion's argument, already substituted and fixed.
+			return expr;
 		case "operand-literal":
 			// Written as `.operand ...` in a body: its operand substitutes like
 			// an instruction's. Synthesized from an already-substituted
@@ -2525,6 +2606,9 @@ function validateBody(
 				if (expr.operand.type !== "accumulator-operand") {
 					check(expr.operand.expression);
 				}
+				break;
+			case "argument":
+				check(expr.expression);
 				break;
 			default:
 				break;
@@ -2973,6 +3057,9 @@ export function visitExpression(
 			if (expr.operand.type !== "accumulator-operand") {
 				visitExpression(expr.operand.expression, visit);
 			}
+			break;
+		case "argument":
+			visitExpression(expr.expression, visit);
 			break;
 		case "dict-literal":
 			for (const entry of expr.entries) visitExpression(entry.value, visit);

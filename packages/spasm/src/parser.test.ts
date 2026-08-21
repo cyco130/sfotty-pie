@@ -59,6 +59,8 @@ function expr(e: Expression): string {
 			return `...${expr(e.expression)}`;
 		case "value-literal":
 			return "<value>";
+		case "argument":
+			return `cell(${expr(e.expression)})`;
 		default:
 			return e.text;
 	}
@@ -91,6 +93,8 @@ function content(c: StatementContent): string {
 	switch (c.type) {
 		case "contract-check": // synthesized at expansion, never parsed
 			return "<contract-check>";
+		case "argument-touch": // synthesized at expansion, never parsed
+			return "<argument-touch>";
 		case "destructure":
 			return `{ ${c.names
 				.map(

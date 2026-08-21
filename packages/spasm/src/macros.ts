@@ -49,7 +49,9 @@ type Substitution =
 			/** An `.operand` parameter: a bare literal reads as a place. */
 			promotes?: true;
 	  }
-	| { kind: "rename"; name: string; local?: true };
+	| { kind: "rename"; name: string; local?: true }
+	/** A discarded `.var` (`_`): reads are `.null`, `.set`s vanish. */
+	| { kind: "discarded-var" };
 
 /**
  * Navigation data for the macro namespace, collected during expansion (the
@@ -1008,7 +1010,12 @@ function matchArguments(
 	for (let i = 0; i < macro.params.length; i++) {
 		const param = macro.params[i]!;
 		let arg = provided[i];
-		if (arg !== undefined && isBlankOperand(arg) && !param.outToken) {
+		if (
+			arg !== undefined &&
+			isBlankOperand(arg) &&
+			!param.outToken &&
+			!param.varToken
+		) {
 			if (!param.defaultOperand) {
 				report(
 					Codes.MissingArg,
@@ -1154,10 +1161,14 @@ function checkDefaults(macro: Macro, report: Reporter, file: string): void {
 					file,
 				);
 			}
-		} else if (param.defaultOperand && isBlankOperand(param.defaultOperand)) {
+		} else if (
+			param.defaultOperand &&
+			isBlankOperand(param.defaultOperand) &&
+			!param.varToken
+		) {
 			report(
 				Codes.OutParamDefault,
-				`\`_\` is only a default for \`.out\` parameters ("${param.nameToken.text}" is not one)`,
+				`\`_\` is only a default for \`.out\` and \`.var\` parameters ("${param.nameToken.text}" is neither)`,
 				tokenSpan(param.nameToken),
 				file,
 			);
@@ -1533,7 +1544,14 @@ function expandCall(
 		// as written, so `.set` writes the caller's variable and every read
 		// sees its current value.
 		if (param.varToken) {
-			subst.set(param.nameToken.text, { kind: "operand", operand: arg });
+			// Discarded (`_` given, or the `= _` default): no variable - the
+			// body's `.set`s of it are dropped and its reads are `.null`.
+			subst.set(
+				param.nameToken.text,
+				isBlankOperand(arg)
+					? { kind: "discarded-var" }
+					: { kind: "operand", operand: arg },
+			);
 			return;
 		}
 		subst.set(param.nameToken.text, {
@@ -1816,6 +1834,15 @@ function substituteStatement(
 	for (const label of statement.labels) {
 		label.identifier = substituteName(label.identifier, subst, origin, report);
 	}
+	// `.set` of a discarded `.var` parameter: nothing to set - the statement
+	// goes (its labels stay).
+	if (
+		statement.content?.type === "set" &&
+		subst.get(statement.content.identifier.text)?.kind === "discarded-var"
+	) {
+		statement.content = null;
+		return;
+	}
 	if (statement.content) {
 		substituteContent(statement.content, subst, origin, report);
 	}
@@ -1842,8 +1869,8 @@ function substituteName(
 			...(s.local && { local: true as const }),
 		};
 	}
-	if (s?.kind === "operand") {
-		const name = nameOfOperand(s.operand);
+	if (s?.kind === "operand" || s?.kind === "discarded-var") {
+		const name = s.kind === "operand" ? nameOfOperand(s.operand) : undefined;
 		if (name) {
 			const clone = structuredClone(name);
 			recordSplice(clone, identifier, origin);
@@ -2271,6 +2298,12 @@ function substituteExpr(
 			// binds at application time.
 			if (shadowed?.has(expr.text)) return expr;
 			const s = subst.get(expr.text);
+			if (s?.kind === "discarded-var") {
+				return {
+					type: "null-literal",
+					nullToken: { ...expr, type: "null", text: ".null" },
+				};
+			}
 			if (s?.kind === "operand") {
 				// Operand is a super-type of simple values: only a simple operand
 				// (a plain expression) has a value usable inside an expression.

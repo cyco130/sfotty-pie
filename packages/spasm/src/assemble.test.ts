@@ -3526,7 +3526,9 @@ describe("default arguments", () => {
 		);
 		expect(
 			asm(".macro bad z = _\n\tnop\n.endmacro\n\tnop\n").messages,
-		).toContain('`_` is only a default for `.out` parameters ("z" is not one)');
+		).toContain(
+			'`_` is only a default for `.out` and `.var` parameters ("z" is neither)',
+		);
 		expect(
 			asm(".macro two p, q = 1\n\tnop\n.endmacro\ntwo\n").messages,
 		).toContain('Macro "two" is missing the argument "p"');

@@ -588,8 +588,18 @@ const SPECS: SignatureSpec[] = [
 		name: "expect",
 		kind: "builtin",
 		params: [p("what", "string", "what the contract wanted, as a noun phrase")],
-		doc: 'Always 0 - and, in a contract, the reason it failed: `v % 2 = 0 || .expect("an even number")` reports "`v` must be an even number".',
+		doc: 'Always 0 - and, in a contract, the reason it failed: `v % 2 == 0 || .expect("an even number")` reports "`v` must be an even number". Short for `.claim(what, 0)`.',
 		returns: "integer",
+	},
+	{
+		name: "claim",
+		kind: "builtin",
+		params: [
+			p("what", "string", "what the value asserts, as a noun phrase"),
+			p("value", "any", "returned unchanged"),
+		],
+		doc: '`value`, claiming `what` for a contract\'s report either way: `is_byte(v) = .claim("a byte", .is_int(v) && v < 256)` fails with "must be a byte" and, negated, "must not be a byte".',
+		returns: "any",
 	},
 	{
 		name: "is_operand",

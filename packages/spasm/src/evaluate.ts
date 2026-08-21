@@ -2377,6 +2377,36 @@ function evaluateBuiltin(
 	}
 
 	const constructed = CONSTRUCTOR_SHAPES[name];
+	// `.claim(what, value)`: the value, asserting `what` for a contract's
+	// report whichever way it goes (`.expect(what)` is `.claim(what, 0)`).
+	if (name === "claim") {
+		if (expr.args.length !== 2) {
+			env.report(
+				Codes.BuiltinArity,
+				`\`.claim\` takes 2 arguments, got ${expr.args.length}`,
+				span,
+				origin,
+			);
+			return undefined;
+		}
+		const what = evaluate(expr.args[0]!, env);
+		if (what === undefined) return undefined;
+		if (typeof what !== "string") {
+			env.report(
+				Codes.StrArgument,
+				`\`.claim\` takes a string first - what the value asserts - not ${aKind(what)}`,
+				getExpressionLocation(expr.args[0]!),
+				origin,
+			);
+			return undefined;
+		}
+		const asserted = evaluate(expr.args[1]!, env);
+		// A claim combines like a builtin's ("a byte or an address"); only
+		// `.expect` is the authored wording that stands alone.
+		if (env.reasonSlot) env.reasonSlot.value = { kind: "is", what };
+		return asserted;
+	}
+
 	const arity =
 		constructed !== undefined && REGISTER_SHAPES.has(constructed) ? 0 : 1;
 	if (expr.args.length !== arity) {

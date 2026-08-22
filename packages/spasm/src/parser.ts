@@ -3370,7 +3370,7 @@ export interface RtAssert {
 }
 
 /**
- * `.rtchannel expr` - set the ambient debug channel for subsequent `.dbg*`
+ * `.rtchannel expr` - set the ambient debug channel for subsequent `.rt*`
  * directives (per module, reset to the unnamed channel at module start; ""
  * returns to it). A `!` name prefix pins the channel's records always-on.
  */
@@ -4164,7 +4164,7 @@ export interface ConditionalExpression {
 
 /**
  * `.rt::name` - a live CPU register (`a/x/y/s/p/pc`) or flag
- * (`n/z/c/v/d/i`). A runtime term: legal only inside `.dbg*` directives,
+ * (`n/z/c/v/d/i`). A runtime term: legal only inside `.rt*` directives,
  * where it survives folding into the debug info; anywhere else the evaluator
  * rejects it. The member name is validated at fold time.
  */

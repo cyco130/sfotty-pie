@@ -412,8 +412,8 @@ function expressionCompletions(
 	out.set(".error", { label: ".error", kind: KIND.keyword });
 	out.set(".warning", { label: ".warning", kind: KIND.keyword });
 	out.set(".null", { label: ".null", kind: KIND.keyword });
-	// The debug runtime terms (`.peek`/`.dpeek`/`.dump` arrive via
-	// BUILTIN_NAMES above) and the ambient-channel reader.
+	// The run-time namespace (its members complete after `.rt::`) and the
+	// ambient-channel reader.
 	out.set(".rt", { label: ".rt", kind: KIND.keyword });
 	out.set(".rtchannel", { label: ".rtchannel", kind: KIND.keyword });
 	out.set(".rtmark", { label: ".rtmark", kind: KIND.keyword });

@@ -15,7 +15,7 @@ import type { Mmu } from "./mmu.ts";
 // The spasm debug-info sidecar on an Atari: the runtime (parsing, records,
 // expression evaluation, channel specs) lives in the sfotty core; this
 // adapts the MMU - PEEK reads and execute observers - and supplies ATASCII
-// glyphs for `.dump` text columns.
+// glyphs for `.rt::bytes` text columns.
 export {
 	formatDebugValue,
 	parseDebugInfo,
@@ -99,7 +99,7 @@ export const ATASCII_GLYPHS =
 
 /**
  * Format `count` bytes read via `read` as 16-byte hexdump rows with an
- * ATASCII glyph column, spift-hexdump style. Serves the sidecar `.dump` item
+ * ATASCII glyph column, spift-hexdump style. Serves the sidecar `.rt::bytes` item
  * and the dev console's `a8.dump`.
  */
 export function hexdumpLines(

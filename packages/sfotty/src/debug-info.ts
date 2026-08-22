@@ -68,7 +68,7 @@ export interface DebugTarget {
 	 * or stalls), before it executes.
 	 */
 	observeExecute(address: number, callback: () => void): ObserverHandle;
-	/** Glyph per byte value $00-$7F for `.dump` text columns (default:
+	/** Glyph per byte value $00-$7F for `.rt::bytes` text columns (default:
 	 * printable ASCII, `.` elsewhere). */
 	glyphs?: string;
 	/** CPU cycles executed since reset (`.rt::cycles`); absent = the host
@@ -430,7 +430,7 @@ function fireRecord(
 		log(lines.join("\n"), "assert");
 		return;
 	}
-	// The first item line rides the header; a `.dump`'s rows keep their own
+	// The first item line rides the header; a bytes item's rows keep their own
 	// lines.
 	const [first, ...rest] = formatItems(record.items, target);
 	log(
@@ -744,7 +744,7 @@ function formatRuntimeString(item: DebugOp, target: DebugTarget): string {
 }
 
 /**
- * Bytes as text for a `.dump_text` item: through the target's glyph table
+ * Bytes as text for a `.rt::text` item: through the target's glyph table
  * when it has one (an Atari's ATASCII - controls are graphics glyphs there,
  * high-bit bytes render as their base glyph), else printable ASCII verbatim
  * with C-style escapes for the rest (`\n`, `\t`, `\"`, `\\`, `\xNN`).
@@ -784,7 +784,7 @@ export const ASCII_GLYPHS =
  * Format `count` bytes read via `read` as 16-byte hexdump rows - address,
  * hex with a mid-row gap, and a glyph column (`glyphs` per byte value $00-$7F,
  * the high half rendered as its base glyph), spift-hexdump style. Serves the
- * sidecar `.dump` item and dev consoles.
+ * sidecar `.rt::bytes` item and dev consoles.
  */
 export function hexdumpLines(
 	read: (address: number) => number,

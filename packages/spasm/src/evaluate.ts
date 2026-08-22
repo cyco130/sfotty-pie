@@ -480,7 +480,7 @@ export function evaluate(expr: Expression, env: EvalEnv): Value | undefined {
 		case "value-literal":
 			return expr.value;
 		// Runtime terms: the emulator's business, meaningless at assembly
-		// time. The `.dbg*` directives never route their expressions through
+		// time. The `.rt*` directives never route their expressions through
 		// here (they fold, see debug-info.ts), so reaching one is a staging
 		// error - a runtime term outside a debug directive.
 		// Lowered away by the scope passes wherever a `.scope` encloses it;
@@ -2290,7 +2290,7 @@ function evaluateBuiltin(
 	// negative integer gets a leading `-`. `.hex(value, min_length?)`: base
 	// 16, `min_length` defaulting to the even length at or above the digits
 	// (`.hex(1)` = "01", `.hex($123)` = "0123"); an explicit 0 drops the
-	// padding. Assembly-time stringification - `.dump_text` is the run-time
+	// padding. Assembly-time stringification - `.rt::text` is the run-time
 	// memory reader, unrelated.
 	if (name === "str" || name === "hex") {
 		const maxArgs = name === "str" ? 3 : 2;
@@ -4190,7 +4190,7 @@ function runtimeText(tree: DebugOp): RuntimeValue {
 	return { type: "runtime", tree, text: true };
 }
 
-/** Report a run-time string used as a number (arithmetic, `.peek`,
+/** Report a run-time string used as a number (arithmetic, `.rt::byte`,
  * an assert condition); only an item position takes one. */
 function reportRuntimeText(expr: Expression, env: EvalEnv): undefined {
 	env.report(

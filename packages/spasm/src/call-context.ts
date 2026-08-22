@@ -9,11 +9,14 @@
 // positional arguments are complete, and whether the cursor's argument is
 // named.
 import { DOT_KEYWORDS, Lexer, type Token } from "./lexer.ts";
+import { SIGNATURES } from "./signatures.ts";
 import { parse } from "./parser.ts";
 import { SourceFile } from "./source-file.ts";
 
 export interface CallContext {
-	kind: "macro" | "function" | "builtin";
+	/** `directive`: a statement-level directive with keyword parameters
+	 * (`.test "x", static: 1`), its registry spec under `callee`. */
+	kind: "macro" | "function" | "builtin" | "directive";
 	/** The callee as written: `open`, `cio::open`, `sum`, `.str`. */
 	callee: string;
 	/** The callee's last name token, for resolving it through the analysis. */
@@ -122,8 +125,24 @@ export function callContextAt(
 		headEnd = j - 1;
 		i = j;
 	} else {
-		// A directive or other statement: only nested calls count.
+		// A directive: a statement-level frame when its registry signature
+		// has keyword parameters (`.test "x", static: 1`), so those get
+		// completion and signature help like a call's. Other directives
+		// (and instructions): only nested calls count.
 		i++;
+		if (KEYWORDS.has(head.type)) {
+			const spec = SIGNATURES.get(head.type);
+			if (
+				spec &&
+				(spec.kind === "directive" || spec.kind === "block") &&
+				spec.params.some((p) => p.keywordOnly)
+			) {
+				frames.push(
+					frame("directive", "." + head.type, [head.start, head.end]),
+				);
+				headEnd = i - 1;
+			}
+		}
 	}
 
 	let outerDepth = 0;

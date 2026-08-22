@@ -636,21 +636,25 @@ class Parser {
 			// directives. Zero bytes; the emulator evaluates them (see the
 			// debug-info module). Same list shape as `.byte`; for `.dbgassert`
 			// the first element is the condition, the rest are message items.
+			// Their lists run long (a message in pieces), so these two continue
+			// across lines after the keyword and after every comma.
 			case "dbgtrace": {
 				this.#consume();
+				this.#skipNewlines();
 				return {
 					type: "dbgtrace",
 					keywordToken: token,
-					list: this.#expressionList(),
+					list: this.#expressionList(true),
 				};
 			}
 
 			case "dbgassert": {
 				this.#consume();
+				this.#skipNewlines();
 				return {
 					type: "dbgassert",
 					keywordToken: token,
-					list: this.#expressionList(),
+					list: this.#expressionList(true),
 				};
 			}
 
@@ -1167,8 +1171,9 @@ class Parser {
 
 	// Comma-separated expressions. Separators are required between items -
 	// juxtaposition (`.byte 1 2`) is an error; a trailing comma is accepted,
-	// matching dict literals.
-	#expressionList(): [Expression, Token<",">?][] {
+	// matching dict literals. `continued`: a comma absorbs the newlines after
+	// it (the debug directives' lists).
+	#expressionList(continued = false): [Expression, Token<",">?][] {
 		const result: [Expression, Token<",">?][] = [];
 		let expression: Expression | null = this.#expression(1);
 
@@ -1179,6 +1184,7 @@ class Parser {
 			}
 			const comma = this.#token;
 			this.#consume();
+			if (continued) this.#skipNewlines();
 			result.push([expression, comma]);
 			expression = this.#maybeExpression(1);
 			if (!expression) return result; // trailing comma

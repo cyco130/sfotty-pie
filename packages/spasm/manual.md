@@ -94,7 +94,7 @@ total =
 		+ OFFSET)
 ```
 
-A comma is a separator, not an operator, so a trailing comma ends the line and the optional trailing comma of a list keeps working. A label's `:` is not an infix operator, so `end:` ends its line. Everything else ends the line too, by design: a line left incomplete by mistake (`lda #`, a bare `.byte`) is reported where the mistake is, not one line down. The one thing to know about the bracket clause is the flip side of that: an unclosed bracket keeps the statement open until an error is reported at the first token that cannot belong to it.
+A comma is a separator, not an operator, so a trailing comma ends the line and the optional trailing comma of a list keeps working - except in `.dbgtrace`/`.dbgassert`, whose lists run long: there a newline after the keyword or after a comma continues the statement. A label's `:` is not an infix operator, so `end:` ends its line. Everything else ends the line too, by design: a line left incomplete by mistake (`lda #`, a bare `.byte`) is reported where the mistake is, not one line down. The one thing to know about the bracket clause is the flip side of that: an unclosed bracket keeps the statement open until an error is reported at the first token that cannot belong to it.
 
 Where neither clause applies, a backslash at the end of a line continues the statement onto the next line. Trailing blanks and a comment may follow the backslash (but the backslash must come first - inside a comment it is just comment text):
 

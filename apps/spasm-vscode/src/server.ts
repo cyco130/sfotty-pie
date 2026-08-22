@@ -1245,9 +1245,14 @@ connection.onSignatureHelp((params): SignatureHelp | null => {
 	if (!call) return null;
 
 	let spec: SignatureSpec | undefined;
-	if (call.kind === "builtin") {
+	if (call.kind === "builtin" || call.kind === "directive") {
 		const registry = SIGNATURES.get(call.callee.slice(1).toLowerCase());
-		if (registry?.kind === "builtin") spec = registry;
+		if (
+			registry &&
+			(call.kind === "directive" || registry.kind === "builtin")
+		) {
+			spec = registry;
+		}
 	} else {
 		const inputs = {
 			path,

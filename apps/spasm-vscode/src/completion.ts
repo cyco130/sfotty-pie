@@ -424,9 +424,14 @@ function callKeywordArgs(
 	);
 	if (!call) return undefined;
 	let spec: SignatureSpec | undefined;
-	if (call.kind === "builtin") {
+	if (call.kind === "builtin" || call.kind === "directive") {
 		const registry = SIGNATURES.get(call.callee.slice(1).toLowerCase());
-		if (registry?.kind === "builtin") spec = registry;
+		if (
+			registry &&
+			(call.kind === "directive" || registry.kind === "builtin")
+		) {
+			spec = registry;
+		}
 	} else {
 		const key =
 			call.kind === "macro"

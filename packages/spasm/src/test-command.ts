@@ -2,6 +2,7 @@
 // the static ones' diagnostics against their `.expect`s, and run the rest
 // in the host (the sfotty CLI for now). See testing.ts for the transform.
 import { spawn } from "node:child_process";
+import { createRequire } from "node:module";
 import {
 	mkdtemp,
 	readdir,
@@ -79,7 +80,7 @@ export async function testCommand(args: readonly string[]): Promise<void> {
 		process.stderr.write(USAGE);
 		process.exit(2);
 	}
-	const hostCommand = values["host-command"] ?? "sfotty";
+	const hostCommand = values["host-command"] ?? defaultHost();
 	const files = await discover(positionals.length ? positionals : ["."]);
 	const shortName = (id: string) => {
 		const rel = relative(process.cwd(), id);
@@ -209,11 +210,10 @@ async function runOne(
 		image + ".debug.json",
 		JSON.stringify(result.debugInfo) + "\n",
 	);
-	const run = await spawnHost(options.hostCommand, [
-		"-g",
-		`--max-cycles=${options.maxCycles}`,
-		image,
-	]);
+	const hostArgs = ["-g", `--max-cycles=${options.maxCycles}`, image];
+	const run = options.hostCommand.endsWith(".js")
+		? await spawnHost(process.execPath, [options.hostCommand, ...hostArgs])
+		: await spawnHost(options.hostCommand, hostArgs);
 	if (run.code === 0) return { file, test, passed: true, details };
 	const text = (run.stderr + run.stdout).trimEnd();
 	if (run.code === null) {
@@ -227,6 +227,17 @@ async function runOne(
 	}
 	if (text) details.push(text);
 	return { file, test, passed: false, details };
+}
+
+/** The host to run when none is given: the `@sfotty-pie/cli` package
+ * reachable from here (a workspace root's or a sibling install's - its
+ * entry is its `sfotty` bin), run with this Node; else `sfotty` on PATH. */
+function defaultHost(): string {
+	try {
+		return createRequire(import.meta.url).resolve("@sfotty-pie/cli");
+	} catch {
+		return "sfotty";
+	}
 }
 
 /** A diagnostic meets an expectation when it sits in the expected

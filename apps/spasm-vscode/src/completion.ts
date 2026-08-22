@@ -108,13 +108,10 @@ export function buildCompletions(
 	const statement = STATEMENT_PREFIX.test(linePrefix);
 	const path = PATH_PREFIX.exec(linePrefix);
 	if (path) {
-		// `.cpu::` - the debug pseudovariable's fixed key set (the leading dot
-		// sits just before the matched root, which the path regex can't see).
-		if (
-			path[1]!.toLowerCase() === "cpu" &&
-			linePrefix[path.index - 1] === "."
-		) {
-			return CPU_KEY_COMPLETIONS;
+		// `.rt::` - the run-time terms' fixed key set (the leading dot sits
+		// just before the matched root, which the path regex can't see).
+		if (path[1]!.toLowerCase() === "rt" && linePrefix[path.index - 1] === ".") {
+			return RT_KEY_COMPLETIONS;
 		}
 		// Statement-ness of the *path*: the whole line prefix ends in `::`,
 		// which the statement regex rejects - what matters is whether the
@@ -278,9 +275,9 @@ function lastOpenCall(linePrefix: string, name: string): number {
 	return result;
 }
 
-// The `.cpu::` members: registers, flags, and branch-mnemonic condition
-// aliases - a fixed vocabulary, valid only inside `.dbgtrace`/`.dbgassert`.
-const CPU_KEY_COMPLETIONS: CompletionCandidate[] = [
+// The `.rt::` members: registers, flags, and branch-mnemonic condition
+// aliases - a fixed vocabulary, valid only inside `.rttrace`/`.rtassert`.
+const RT_KEY_COMPLETIONS: CompletionCandidate[] = [
 	...["a", "x", "y", "s", "p", "pc"].map((name) => ({
 		label: name,
 		kind: KIND.variable,
@@ -290,6 +287,13 @@ const CPU_KEY_COMPLETIONS: CompletionCandidate[] = [
 		label: name,
 		kind: KIND.field,
 		detail: "flag",
+	})),
+	...["peek", "dpeek", "dump", "dump_text"].map((name) => ({
+		label: name,
+		kind: KIND.function,
+		detail: "run-time memory",
+		insertText: name + "($0)",
+		snippet: true,
 	})),
 	{ label: "cycles", kind: KIND.variable, detail: "CPU cycles since reset" },
 	{
@@ -402,9 +406,9 @@ function expressionCompletions(
 	out.set(".null", { label: ".null", kind: KIND.keyword });
 	// The debug runtime terms (`.peek`/`.dpeek`/`.dump` arrive via
 	// BUILTIN_NAMES above) and the ambient-channel reader.
-	out.set(".cpu", { label: ".cpu", kind: KIND.keyword });
-	out.set(".dbgchannel", { label: ".dbgchannel", kind: KIND.keyword });
-	out.set(".dbgmark", { label: ".dbgmark", kind: KIND.keyword });
+	out.set(".rt", { label: ".rt", kind: KIND.keyword });
+	out.set(".rtchannel", { label: ".rtchannel", kind: KIND.keyword });
+	out.set(".rtmark", { label: ".rtmark", kind: KIND.keyword });
 	if (ASSIGNMENT_RHS.test(inputs.linePrefix)) {
 		out.set(".import", { label: ".import", kind: KIND.keyword });
 	}
@@ -545,7 +549,7 @@ const EXPRESSION_KEYWORDS: ReadonlySet<string> = new Set([
 	...BUILTIN_NAMES,
 	"pop",
 	"null",
-	"cpu",
+	"rt",
 ]);
 
 /**

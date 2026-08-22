@@ -31,7 +31,7 @@ async function main() {
 	}
 
 	let maxCycles = Infinity;
-	/** Completed CPU cycles, for `.cpu::cycles`. */
+	/** Completed CPU cycles, for `.rt::cycles`. */
 	let cycles = 0;
 	let trace = false;
 	let debug = false;

@@ -32,7 +32,7 @@ export {
 export interface DebugTarget {
 	mmu: Pick<Mmu, "observeExecute" | "read">;
 	cpu: Sfotty;
-	/** The counters behind `.cpu::cycles` / `.cpu::clocks` (an `Atari`
+	/** The counters behind `.rt::cycles` / `.rt::clocks` (an `Atari`
 	 * has them; a target without reports "no counter" at the record). */
 	readonly cpuCycles?: number;
 	readonly machineCycles?: number;

@@ -4373,7 +4373,7 @@ describe("builtins as values", () => {
 	});
 
 	test("a builtin through a value formats a run-time argument like the builtin itself", () => {
-		const r = assemble("h = .hex\n.org $600\n.dbgtrace h(.cpu::a)\nrts\n", "t");
+		const r = assemble("h = .hex\n.org $600\n.rttrace h(.rt::a)\nrts\n", "t");
 		expect(r.diagnostics).toEqual([]);
 		expect(r.debugInfo.records[0]?.items).toEqual([["str", ["a"], 16, -1]]);
 	});
@@ -4472,7 +4472,7 @@ describe("keyword arguments and keyword-only parameters", () => {
 describe("multiple outputs", () => {
 	test("OUTPUT2... are roots: rendered on their own, never 'never placed', debug records split", () => {
 		const r = assemble(
-			'.code\n.export start:\n\t.dbgtrace "main"\n\trts\n.segment "OUTPUT2"\n\t.byte 7, <start\n\t.dbgtrace "second"\n' +
+			'.code\n.export start:\n\t.rttrace "main"\n\trts\n.segment "OUTPUT2"\n\t.byte 7, <start\n\t.rttrace "second"\n' +
 				'.segment "OUTPUT"\n.org $600\n.emit "CODE"\n',
 			"t",
 		);
@@ -4880,9 +4880,9 @@ describe(".for", () => {
 		expect(bytes).toEqual([1, 3]);
 	});
 
-	test(".dbgtrace in a body folds the loop variable", () => {
+	test(".rttrace in a body folds the loop variable", () => {
 		const r = assemble(
-			'.org $0600\n.for v : { 7 }\n.dbgtrace "v=", v\n.byte v\n.endfor\n',
+			'.org $0600\n.for v : { 7 }\n.rttrace "v=", v\n.byte v\n.endfor\n',
 			"t",
 		);
 		expect(errors(r)).toEqual([]);
@@ -5521,7 +5521,7 @@ describe("addresses from labels", () => {
 	});
 
 	test("a label traces as its location", () => {
-		const r = assemble('.org $0600\nhere:\n.dbgtrace "at", here\n\tnop\n', "t");
+		const r = assemble('.org $0600\nhere:\n.rttrace "at", here\n\tnop\n', "t");
 		expect(errors(r)).toEqual([]);
 		expect(r.debugInfo.records[0]!.items).toEqual(["at", 0x600]);
 	});

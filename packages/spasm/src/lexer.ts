@@ -152,15 +152,15 @@ export const DOT_KEYWORDS = [
 	"segment_map",
 	"emit_load",
 	"emplace_run",
-	"dbgtrace",
-	"dbgassert",
-	"dbgchannel",
-	"dbgmark",
+	"rttrace",
+	"rtassert",
+	"rtchannel",
+	"rtmark",
 	"peek",
 	"dpeek",
 	"dump",
 	"dump_text",
-	"cpu",
+	"rt",
 	"target",
 	"outer",
 ] as const;
@@ -205,7 +205,7 @@ const REGEXES = [
 	),
 
 	// `.a`/`.x`/`.y`: the registers as run-time values (sugar for
-	// `.cpu::a` ...). Bare `a`/`x`/`y` stay operand syntax only.
+	// `.rt::a` ...). Bare `a`/`x`/`y` stay operand syntax only.
 	[/\.[aAxXyY](?![a-zA-Z_0-9])/, "dot_register"],
 	[/\.[a-zA-Z_][a-zA-Z_0-9]*/, "invalid:keyword"],
 

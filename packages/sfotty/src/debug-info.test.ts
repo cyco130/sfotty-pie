@@ -56,7 +56,7 @@ const info: DebugInfo = {
 			items: ["x = ", ["x"]],
 			file: 0,
 			line: 3,
-			text: '.dbgtrace "x = ", .cpu::x',
+			text: '.rttrace "x = ", .rt::x',
 		},
 		{
 			address: 0x402,
@@ -66,7 +66,7 @@ const info: DebugInfo = {
 			file: 0,
 			line: 5,
 			channel: 0,
-			text: ".dbgassert .cpu::x = 1",
+			text: ".rtassert .rt::x = 1",
 		},
 	],
 };
@@ -86,7 +86,7 @@ describe("debug-info runtime", () => {
 			["dbg t.spasm:3: x = $03", "trace"],
 			[
 				expect.stringContaining(
-					"assert failed t.spasm:5: .dbgassert .cpu::x = 1\nx is $03",
+					"assert failed t.spasm:5: .rtassert .rt::x = 1\nx is $03",
 				),
 				"assert",
 			],

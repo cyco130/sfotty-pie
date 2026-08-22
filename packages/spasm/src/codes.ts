@@ -60,9 +60,9 @@ export const Codes = {
 	RuntimeOnlyTerm: "SP2032",
 	RuntimeInStaticConstruct: "SP2033", // burned: run-time values travel anywhere now
 	DumpPosition: "SP2034",
-	UnknownCpuKey: "SP2035",
+	UnknownRtKey: "SP2035",
 	DebugItemType: "SP2036",
-	DbgChannelType: "SP2037",
+	RtChannelType: "SP2037",
 	NoDebugChannel: "SP2038",
 	NotAList: "SP2039",
 	ListIndexOutOfRange: "SP2040",

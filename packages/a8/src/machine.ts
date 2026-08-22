@@ -491,13 +491,13 @@ export class Atari {
 	#cpuCycles = 0;
 	#machineCycles = 0;
 	/** CPU cycles executed since power-on - cycles ANTIC halted the CPU for
-	 * excluded (`.cpu::cycles`). Counted as they complete, so a suspended
+	 * excluded (`.rt::cycles`). Counted as they complete, so a suspended
 	 * and retried cycle counts once. */
 	get cpuCycles(): number {
 		return this.#cpuCycles;
 	}
 	/** Machine cycles elapsed since power-on, halts included
-	 * (`.cpu::clocks`). */
+	 * (`.rt::clocks`). */
 	get machineCycles(): number {
 		return this.#machineCycles;
 	}

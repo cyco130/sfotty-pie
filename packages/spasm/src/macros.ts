@@ -1306,8 +1306,8 @@ function recordParamUses(
 				case "byte":
 				case "word":
 				case "addr-data":
-				case "dbgtrace":
-				case "dbgassert":
+				case "rttrace":
+				case "rtassert":
 				case "reference":
 				case "ignore":
 					for (const [expression] of content.list) walkExpr(expression);
@@ -1377,7 +1377,7 @@ function recordParamUses(
 					break;
 				case "segment":
 				case "push":
-				case "dbgchannel":
+				case "rtchannel":
 				case "segment-map":
 					walkExpr(content.expression);
 					break;
@@ -1908,8 +1908,8 @@ function substituteContent(
 				comma,
 			]);
 			break;
-		case "dbgtrace":
-		case "dbgassert":
+		case "rttrace":
+		case "rtassert":
 		case "reference":
 		case "ignore":
 			// Stamped like `.error`: a body directive's record and diagnostics
@@ -2179,7 +2179,7 @@ function substituteContent(
 				report,
 			);
 			break;
-		case "dbgchannel":
+		case "rtchannel":
 		case "segment-map":
 			content.keywordToken.origin = content.keywordToken.origin ?? origin;
 			content.expression = substituteExpr(
@@ -2491,7 +2491,7 @@ function substituteExpr(
 				};
 			}
 			return expr;
-		case "dbgchannel-expression":
+		case "rtchannel-expression":
 			return {
 				...expr,
 				keywordToken: {
@@ -2509,10 +2509,10 @@ function substituteExpr(
 			};
 		// Runtime terms: no names to substitute, but stamped so their
 		// staging/fold diagnostics attribute to the macro's file.
-		case "cpu-expression":
+		case "rt-expression":
 			return {
 				...expr,
-				cpuToken: { ...expr.cpuToken, origin: expr.cpuToken.origin ?? origin },
+				rtToken: { ...expr.rtToken, origin: expr.rtToken.origin ?? origin },
 			};
 		case "with-expression":
 			// The object is an ordinary expression; the body's names are the
@@ -2724,8 +2724,8 @@ function validateBody(
 				case "byte":
 				case "word":
 				case "addr-data":
-				case "dbgtrace":
-				case "dbgassert":
+				case "rttrace":
+				case "rtassert":
 				case "reference":
 				case "ignore":
 					for (const [e] of content.list) check(e);
@@ -2832,7 +2832,7 @@ function validateBody(
 					check(content.condition);
 					if (content.message) check(content.message);
 					break;
-				case "dbgchannel":
+				case "rtchannel":
 				case "segment-map":
 					check(content.expression);
 					break;
@@ -3025,8 +3025,8 @@ export function visitContentExpressions(
 		case "byte":
 		case "word":
 		case "addr-data":
-		case "dbgtrace":
-		case "dbgassert":
+		case "rttrace":
+		case "rtassert":
 		case "reference":
 		case "ignore":
 			for (const [expression] of content.list)
@@ -3076,7 +3076,7 @@ export function visitContentExpressions(
 			if (content.message) visitExpression(content.message, visit);
 			if (content.anchor) visitExpression(content.anchor, visit);
 			break;
-		case "dbgchannel":
+		case "rtchannel":
 		case "segment-map":
 			visitExpression(content.expression, visit);
 			break;

@@ -75,8 +75,8 @@ pointers_collide(src, dst) = \
 
 ; The same hazards at run time, for the pairs the static tests can't decide
 ; (different index registers, pointers against addresses, indirect data).
-; Debug-expression helpers - they carry `.cpu::` terms and memory reads, so
-; they are only meaningful inside `.dbgassert`, and cost nothing without -g.
+; Debug-expression helpers - they carry `.rt::` terms and memory reads, so
+; they are only meaningful inside `.rtassert`, and cost nothing without -g.
 ;
 ; - `ea(op)`: an operand's effective data address as the instruction would
 ;   form it (zero-page indexing wraps in the page; indirect forms read the
@@ -88,15 +88,15 @@ pointers_collide(src, dst) = \
 ea_indexed(base, index) = \
 	.int(base) < $100 ? (.int(base) + index) & $FF : (.int(base) + index) & $FFFF
 ea_xptr(ptr) = \
-	.peek((.int(ptr) + .cpu::x) & $FF) + 256 * .peek((.int(ptr) + .cpu::x + 1) & $FF)
+	.rt::peek((.int(ptr) + .rt::x) & $FF) + 256 * .rt::peek((.int(ptr) + .rt::x + 1) & $FF)
 ea(op) = \
 	.is_simple_operand(op) ? .int(op) : \
-	.is_x_indexed_operand(op) ? ea_indexed(.operand_value(op), .cpu::x) : \
-	.is_y_indexed_operand(op) ? ea_indexed(.operand_value(op), .cpu::y) : \
-	.is_indirect_y_indexed_operand(op) ? (.dpeek(.operand_value(op)) + .cpu::y) & $FFFF : \
+	.is_x_indexed_operand(op) ? ea_indexed(.operand_value(op), .rt::x) : \
+	.is_y_indexed_operand(op) ? ea_indexed(.operand_value(op), .rt::y) : \
+	.is_indirect_y_indexed_operand(op) ? (.rt::dpeek(.operand_value(op)) + .rt::y) & $FFFF : \
 	.is_x_indexed_indirect_operand(op) ? ea_xptr(.operand_value(op)) : \
 	.error("ea: not a memory operand", op)
-xptr_gap(ix, other) = (ptr_of(ix) + .cpu::x - ptr_of(other)) & $FF
+xptr_gap(ix, other) = (ptr_of(ix) + .rt::x - ptr_of(other)) & $FF
 
 ; Move a word from src to dst using A.
 ;
@@ -147,13 +147,13 @@ xptr_gap(ix, other) = (ptr_of(ix) + .cpu::x - ptr_of(other)) & $FF
 	.if sane && !overlaps
 		; What the static tests can't decide is checked at run time under -g.
 		.if !.is_immediate_operand(src) && !same_index(src, dst)
-			.dbgassert ea(dst) != ea(src) + 1, "mwa: dst overlaps src at run time - src ", ea(src), " dst ", ea(dst)
+			.rtassert ea(dst) != ea(src) + 1, "mwa: dst overlaps src at run time - src ", ea(src), " dst ", ea(dst)
 		.endif
 		.if .is_x_indexed_indirect_operand(src) && .is_indirect_y_indexed_operand(dst)
-			.dbgassert xptr_gap(src, dst) > 1 && xptr_gap(src, dst) < 255, "mwa: the src pointer bump overlaps the dst pointer at run time"
+			.rtassert xptr_gap(src, dst) > 1 && xptr_gap(src, dst) < 255, "mwa: the src pointer bump overlaps the dst pointer at run time"
 		.endif
 		.if .is_indirect_y_indexed_operand(src) && .is_x_indexed_indirect_operand(dst)
-			.dbgassert xptr_gap(dst, src) > 1 && xptr_gap(dst, src) < 255, "mwa: the dst pointer bump overlaps the src pointer at run time"
+			.rtassert xptr_gap(dst, src) > 1 && xptr_gap(dst, src) < 255, "mwa: the dst pointer bump overlaps the src pointer at run time"
 		.endif
 
 		.if .is_immediate_operand(src)
@@ -242,7 +242,7 @@ xptr_gap(ix, other) = (ptr_of(ix) + .cpu::x - ptr_of(other)) & $FF
 
 	.if sane && !overlaps
 		.if !.is_immediate_operand(src) && !same_index(src, dst)
-			.dbgassert ea(dst) != ea(src) + 1, "mwx: dst overlaps src at run time - src ", ea(src), " dst ", ea(dst)
+			.rtassert ea(dst) != ea(src) + 1, "mwx: dst overlaps src at run time - src ", ea(src), " dst ", ea(dst)
 		.endif
 
 		.if .is_immediate_operand(src)
@@ -303,7 +303,7 @@ xptr_gap(ix, other) = (ptr_of(ix) + .cpu::x - ptr_of(other)) & $FF
 
 	.if sane && !overlaps
 		.if !.is_immediate_operand(src) && !same_index(src, dst)
-			.dbgassert ea(dst) != ea(src) + 1, "mwy: dst overlaps src at run time - src ", ea(src), " dst ", ea(dst)
+			.rtassert ea(dst) != ea(src) + 1, "mwy: dst overlaps src at run time - src ", ea(src), " dst ", ea(dst)
 		.endif
 
 		.if .is_immediate_operand(src)

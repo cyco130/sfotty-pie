@@ -632,38 +632,38 @@ class Parser {
 				};
 			}
 
-			// `.dbgtrace item, ...` / `.dbgassert cond, item...` - runtime debug
+			// `.rttrace item, ...` / `.rtassert cond, item...` - runtime debug
 			// directives. Zero bytes; the emulator evaluates them (see the
-			// debug-info module). Same list shape as `.byte`; for `.dbgassert`
+			// debug-info module). Same list shape as `.byte`; for `.rtassert`
 			// the first element is the condition, the rest are message items.
 			// Their lists run long (a message in pieces), so these two continue
 			// across lines after the keyword and after every comma.
-			case "dbgtrace": {
+			case "rttrace": {
 				this.#consume();
 				this.#skipNewlines();
 				return {
-					type: "dbgtrace",
+					type: "rttrace",
 					keywordToken: token,
 					list: this.#expressionList(true),
 				};
 			}
 
-			case "dbgassert": {
+			case "rtassert": {
 				this.#consume();
 				this.#skipNewlines();
 				return {
-					type: "dbgassert",
+					type: "rtassert",
 					keywordToken: token,
 					list: this.#expressionList(true),
 				};
 			}
 
-			// `.dbgmark name [= expr]` - a run-time capture: when execution
-			// passes here the host stores `expr` (default `.cpu::cycles`)
+			// `.rtmark name [= expr]` - a run-time capture: when execution
+			// passes here the host stores `expr` (default `.rt::cycles`)
 			// under the mark, and `name` is a run-time value reading it.
 			// Parsed as an assignment so hygiene, scoping, and definitions
 			// treat `name` like any symbol; the assembler sees `markToken`.
-			case "dbgmark": {
+			case "rtmark": {
 				this.#consume();
 				const identifier = this.#expect("identifier");
 				let operatorToken: Token<"=">;
@@ -672,11 +672,11 @@ class Parser {
 					operatorToken = this.#consume() as Token<"=">;
 					expression = this.#expression(1);
 				} else {
-					// Synthesized `.cpu::cycles`, carrying the keyword's position.
+					// Synthesized `.rt::cycles`, carrying the keyword's position.
 					operatorToken = { ...token, type: "=", text: "=" };
 					expression = {
-						type: "cpu-expression",
-						cpuToken: { ...token, type: "cpu", text: ".cpu" },
+						type: "rt-expression",
+						rtToken: { ...token, type: "rt", text: ".rt" },
 						colonColonToken: { ...token, type: "::", text: "::" },
 						member: { ...token, type: "identifier", text: "cycles" },
 					};
@@ -692,14 +692,14 @@ class Parser {
 				};
 			}
 
-			// `.dbgchannel expr` - set the ambient debug channel (a string; ""
+			// `.rtchannel expr` - set the ambient debug channel (a string; ""
 			// returns to the unnamed channel). Mirrors `.segment`'s statement/
-			// expression split: the parenless statement sets, `.dbgchannel()`
+			// expression split: the parenless statement sets, `.rtchannel()`
 			// in expression position reads.
-			case "dbgchannel": {
+			case "rtchannel": {
 				this.#consume();
 				return {
-					type: "dbgchannel",
+					type: "rtchannel",
 					keywordToken: token,
 					expression: this.#expression(1),
 				};
@@ -1258,6 +1258,67 @@ class Parser {
 		return head;
 	}
 
+	// A builtin call's argument list, the name token already consumed:
+	// `.name(args)` at top level, or `.rt::name(args)` for the run-time
+	// terms. A bare value-builtin name (no `(`) is the builtin as a value.
+	#builtinCall(token: Token<BuiltinName>): Expression {
+		// A bare builtin name is the builtin as a *value* - a function
+		// to store, pass to `.map`, apply later. The special forms
+		// (`.error`, `.final`, the run-time terms, ...) stay calls.
+		if (
+			(this.#token.type as TokenType) !== "(" &&
+			VALUE_BUILTINS.has(token.type)
+		) {
+			return this.#postfixTails(
+				{ type: "builtin-reference", nameToken: token },
+				false,
+			);
+		}
+		const openingBracketToken = this.#expect("(");
+		const args: Expression[] = [];
+		const argNames: (Token<"identifier"> | undefined)[] = [];
+		if ((this.#token.type as TokenType) !== ")") {
+			for (;;) {
+				// `name: value` - a keyword argument, split from a
+				// positional by the dict-entry rule (identifier with a
+				// `:` lookahead; a ternary's `?` breaks the pattern).
+				if (
+					this.#isRegisterToken(this.#token) &&
+					this.#lookahead.type === ":"
+				) {
+					this.#registerAsName(this.#token);
+				}
+				if (this.#token.type === "identifier" && this.#lookahead.type === ":") {
+					argNames.push(this.#token);
+					this.#consume();
+					this.#consume(); // the ":"
+				} else {
+					argNames.push(undefined);
+				}
+				args.push(this.#argument());
+				if ((this.#token.type as TokenType) === ",") {
+					this.#consume();
+					continue;
+				}
+				break;
+			}
+		}
+		const closingBracketToken = this.#expect(")");
+		// A builtin's result takes postfix tails too - `.attributes(x)::size`,
+		// `.entries(d)[0]`.
+		return this.#postfixTails(
+			{
+				type: "builtin-call",
+				nameToken: token,
+				openingBracketToken,
+				args,
+				argNames,
+				closingBracketToken,
+			},
+			false,
+		);
+	}
+
 	// `cond ? then : else`, right-associative. The `:` is unambiguous: every
 	// other colon is either a distinct token (`::`, `:=`), consumed by its
 	// owning structure before the value expression parses (dict keys, keyword
@@ -1484,14 +1545,14 @@ class Parser {
 				);
 			}
 
-			// `.dbgchannel()` - the current ambient debug channel (so macros
+			// `.rtchannel()` - the current ambient debug channel (so macros
 			// can save/restore it through `.push`/`.pop`, like the segment).
-			case "dbgchannel": {
+			case "rtchannel": {
 				this.#consume();
 				const openingBracketToken = this.#expect("(");
 				const closingBracketToken = this.#expect(")");
 				return {
-					type: "dbgchannel-expression",
+					type: "rtchannel-expression",
 					keywordToken: token,
 					openingBracketToken,
 					closingBracketToken,
@@ -1561,64 +1622,12 @@ class Parser {
 			case "addressing_mode_name":
 			case "operand_value": {
 				this.#consume();
-				// A bare builtin name is the builtin as a *value* - a function
-				// to store, pass to `.map`, apply later. The special forms
-				// (`.error`, `.final`, the run-time terms, ...) stay calls.
-				if (
-					(this.#token.type as TokenType) !== "(" &&
-					VALUE_BUILTINS.has(token.type)
-				) {
-					return this.#postfixTails(
-						{ type: "builtin-reference", nameToken: token },
-						false,
-					);
+				if (RT_TERMS.has(token.type)) {
+					const error = new ParseError(token, []);
+					error.message = `\`.${token.type}\` is a run-time term - write \`.rt::${token.type}(...)\``;
+					throw error;
 				}
-				const openingBracketToken = this.#expect("(");
-				const args: Expression[] = [];
-				const argNames: (Token<"identifier"> | undefined)[] = [];
-				if ((this.#token.type as TokenType) !== ")") {
-					for (;;) {
-						// `name: value` - a keyword argument, split from a
-						// positional by the dict-entry rule (identifier with a
-						// `:` lookahead; a ternary's `?` breaks the pattern).
-						if (
-							this.#isRegisterToken(this.#token) &&
-							this.#lookahead.type === ":"
-						) {
-							this.#registerAsName(this.#token);
-						}
-						if (
-							this.#token.type === "identifier" &&
-							this.#lookahead.type === ":"
-						) {
-							argNames.push(this.#token);
-							this.#consume();
-							this.#consume(); // the ":"
-						} else {
-							argNames.push(undefined);
-						}
-						args.push(this.#argument());
-						if ((this.#token.type as TokenType) === ",") {
-							this.#consume();
-							continue;
-						}
-						break;
-					}
-				}
-				const closingBracketToken = this.#expect(")");
-				// A builtin's result takes postfix tails too - `.attributes(x)::size`,
-				// `.entries(d)[0]`.
-				return this.#postfixTails(
-					{
-						type: "builtin-call",
-						nameToken: token,
-						openingBracketToken,
-						args,
-						argNames,
-						closingBracketToken,
-					},
-					false,
-				);
+				return this.#builtinCall(token as Token<BuiltinName>);
 			}
 
 			case "null": {
@@ -1626,12 +1635,13 @@ class Parser {
 				return { type: "null-literal", nullToken: token };
 			}
 
-			// Runtime terms, legal only inside the `.dbg*` directives (a
+			// Run-time terms, legal only inside the `.rt*` directives (a
 			// binding-time restriction the evaluator enforces, not the parser).
-			// `.cpu::name` - a CPU register or flag; the member may be one of
-			// the reserved register tokens (`.cpu::a`), so it can't ride the
-			// ordinary `::` path machinery. The name is validated at fold time.
-			case "cpu": {
+			// `.rt::name` - a register, flag, or counter; the member may be
+			// one of the reserved register tokens (`.rt::a`), so it can't ride
+			// the ordinary `::` path machinery. The name is validated at fold
+			// time.
+			case "rt": {
 				this.#consume();
 				const colonColonToken = this.#expect("::");
 				const member = this.#token;
@@ -1641,12 +1651,21 @@ class Parser {
 					member.type !== "x" &&
 					member.type !== "y"
 				) {
-					throw new ParseError(member, ["a register or flag name"]);
+					throw new ParseError(member, ["a run-time term name"]);
 				}
 				this.#consume();
+				// `.rt::peek(p)` and the other run-time functions: the member
+				// names the builtin, parsed like `.name(` with the member as
+				// its name token.
+				if (member.type === "identifier" && RT_TERMS.has(member.text)) {
+					return this.#builtinCall({
+						...member,
+						type: member.text as RtTerm,
+					} as Token<BuiltinName>);
+				}
 				return {
-					type: "cpu-expression",
-					cpuToken: token,
+					type: "rt-expression",
+					rtToken: token,
 					colonColonToken,
 					member,
 				};
@@ -1668,12 +1687,12 @@ class Parser {
 				return { type: "outer-expression", outerToken: token, levels, name };
 			}
 
-			// `.a`/`.x`/`.y` - a register's run-time value, `.cpu::a` in short.
+			// `.a`/`.x`/`.y` - a register's run-time value, `.rt::a` in short.
 			case "dot_register": {
 				this.#consume();
 				return {
-					type: "cpu-expression",
-					cpuToken: token,
+					type: "rt-expression",
+					rtToken: token,
 					member: {
 						...token,
 						type: "identifier",
@@ -1696,7 +1715,7 @@ class Parser {
 			}
 
 			// `.target::name` / `::cpu` / `::encoding` - the target bundle,
-			// readable. Static, unlike `.cpu::` - legal anywhere.
+			// readable. Static, unlike `.rt::` - legal anywhere.
 			case "target": {
 				this.#consume();
 				const colonColonToken = this.#expect("::");
@@ -2643,11 +2662,11 @@ export function getExpressionLocation(
 			return [expression.nameToken.start, expression.nameToken.end];
 		case "value-literal":
 			return [expression.start, expression.end];
-		case "cpu-expression":
-			return [expression.cpuToken.start, expression.member.end];
+		case "rt-expression":
+			return [expression.rtToken.start, expression.member.end];
 		case "outer-expression":
 			return [expression.outerToken.start, expression.name.end];
-		case "dbgchannel-expression":
+		case "rtchannel-expression":
 			return [
 				expression.keywordToken.start,
 				expression.closingBracketToken.end,
@@ -2812,11 +2831,11 @@ export function getExpressionAnchorToken(
 			return expression.nullToken;
 		case "with-expression":
 			return getExpressionAnchorToken(expression.object);
-		case "cpu-expression":
-			return expression.cpuToken;
+		case "rt-expression":
+			return expression.rtToken;
 		case "outer-expression":
 			return expression.outerToken;
-		case "dbgchannel-expression":
+		case "rtchannel-expression":
 			return expression.keywordToken;
 		case "conditional-expression":
 			return getExpressionAnchorToken(expression.condition);
@@ -3130,9 +3149,9 @@ export type StatementContent =
 	| ErrorDirective
 	| AssertDirective
 	| Push
-	| DbgTrace
-	| DbgAssert
-	| DbgChannel
+	| RtTrace
+	| RtAssert
+	| RtChannel
 	| AddrData
 	| ForBlock
 	| RepeatBlock
@@ -3251,34 +3270,34 @@ export interface AssertDirective {
 }
 
 /**
- * `.dbgtrace item, ...` - a runtime trace point. Emits no bytes; the record
+ * `.rttrace item, ...` - a runtime trace point. Emits no bytes; the record
  * (address + folded items) lands in the debug info for the emulator to fire
  * at the committed opcode fetch of the bound address.
  */
-export interface DbgTrace {
-	type: "dbgtrace";
-	keywordToken: Token<"dbgtrace">;
+export interface RtTrace {
+	type: "rttrace";
+	keywordToken: Token<"rttrace">;
 	list: [Expression, Token<",">?][];
 }
 
 /**
- * `.dbgassert cond[, item, ...]` - a runtime assertion. The first element is
+ * `.rtassert cond[, item, ...]` - a runtime assertion. The first element is
  * the condition, the rest are announcement items. Emits no bytes.
  */
-export interface DbgAssert {
-	type: "dbgassert";
-	keywordToken: Token<"dbgassert">;
+export interface RtAssert {
+	type: "rtassert";
+	keywordToken: Token<"rtassert">;
 	list: [Expression, Token<",">?][];
 }
 
 /**
- * `.dbgchannel expr` - set the ambient debug channel for subsequent `.dbg*`
+ * `.rtchannel expr` - set the ambient debug channel for subsequent `.dbg*`
  * directives (per module, reset to the unnamed channel at module start; ""
  * returns to it). A `!` name prefix pins the channel's records always-on.
  */
-export interface DbgChannel {
-	type: "dbgchannel";
-	keywordToken: Token<"dbgchannel">;
+export interface RtChannel {
+	type: "rtchannel";
+	keywordToken: Token<"rtchannel">;
 	expression: Expression;
 }
 
@@ -3289,10 +3308,10 @@ export interface SegmentMapDirective {
 	expression: Expression;
 }
 
-/** `.dbgchannel()` in expression position: the current ambient channel. */
-export interface DbgChannelExpression {
-	type: "dbgchannel-expression";
-	keywordToken: Token<"dbgchannel">;
+/** `.rtchannel()` in expression position: the current ambient channel. */
+export interface RtChannelExpression {
+	type: "rtchannel-expression";
+	keywordToken: Token<"rtchannel">;
 	openingBracketToken: Token<"(">;
 	closingBracketToken: Token<")">;
 }
@@ -3320,10 +3339,10 @@ export interface Assignment {
 	 * treats it as an ordinary definition (hygiene, arm/iteration scoping);
 	 * only the assembler cares that it can change. */
 	varToken?: Token<"var">;
-	/** Present on `.dbgmark name [= expr]`: the symbol is a run-time value
+	/** Present on `.rtmark name [= expr]`: the symbol is a run-time value
 	 * reading what the host captured when execution passed the mark (the
 	 * expression's value there); the assembler emits the mark record. */
-	markToken?: Token<"dbgmark">;
+	markToken?: Token<"rtmark">;
 	/** Placement attributes; only `:=` definitions may carry them. */
 	attributes: Attribute[];
 	/** Parameters of an expression macro (`DOUBLE(x) = 2 * x`); null for a
@@ -3621,6 +3640,15 @@ export const BUILTIN_NAMES = [
 ] as const;
 
 export type BuiltinName = (typeof BUILTIN_NAMES)[number];
+
+/** The run-time functions, members of `.rt::` (`.rt::peek(p)`). */
+export const RT_TERMS: ReadonlySet<string> = new Set([
+	"peek",
+	"dpeek",
+	"dump",
+	"dump_text",
+]);
+export type RtTerm = "peek" | "dpeek" | "dump" | "dump_text";
 
 /** The builtins that are plain functions of their argument values - the
  * ones a bare `.name` denotes as a value. The rest are special forms:
@@ -3929,9 +3957,9 @@ export type Expression =
 	| BuiltinCall
 	| OperandLiteral
 	| NullLiteral
-	| CpuExpression
+	| RtExpression
 	| OuterExpression
-	| DbgChannelExpression
+	| RtChannelExpression
 	| ConditionalExpression
 	| ListLiteral
 	| IndexExpression
@@ -3940,7 +3968,7 @@ export type Expression =
 /**
  * `.target::member` - the target bundle, readable from the language: `name`
  * (the identity - which machine), `cpu`, `encoding`. Static, so it works in
- * `.if` conditions and anywhere else, unlike the runtime-only `.cpu::`.
+ * `.if` conditions and anywhere else, unlike the runtime-only `.rt::`.
  */
 export interface TargetExpression {
 	type: "target-expression";
@@ -3992,15 +4020,15 @@ export interface ConditionalExpression {
 }
 
 /**
- * `.cpu::name` - a live CPU register (`a/x/y/s/p/pc`) or flag
+ * `.rt::name` - a live CPU register (`a/x/y/s/p/pc`) or flag
  * (`n/z/c/v/d/i`). A runtime term: legal only inside `.dbg*` directives,
  * where it survives folding into the debug info; anywhere else the evaluator
  * rejects it. The member name is validated at fold time.
  */
-export interface CpuExpression {
-	type: "cpu-expression";
+export interface RtExpression {
+	type: "rt-expression";
 	/** `.cpu` (then `::member`), or the short form's `.a`/`.x`/`.y` token. */
-	cpuToken: Token<"cpu" | "dot_register">;
+	rtToken: Token<"rt" | "dot_register">;
 	colonColonToken?: Token<"::">;
 	member: Token<"identifier" | "a" | "x" | "y">;
 }

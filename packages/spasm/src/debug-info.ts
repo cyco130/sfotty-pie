@@ -14,8 +14,8 @@ import type { Value } from "./value.ts";
 import {
 	getExpressionLocation,
 	getExpressionOrigin,
-	type DbgAssert,
-	type DbgTrace,
+	type RtAssert,
+	type RtTrace,
 	type Expression,
 	type Statement,
 } from "./parser.ts";
@@ -48,7 +48,7 @@ export interface DebugInfo {
 export interface DebugRecord {
 	/** The run address the record binds to (the `*` at the directive). */
 	address: number;
-	/** `mark`: a `.dbgmark` - the host stores `expr`'s value under `id`
+	/** `mark`: a `.rtmark` - the host stores `expr`'s value under `id`
 	 * when execution passes; `["mark", id]` reads it. */
 	kind: "trace" | "assert" | "mark";
 	/** The assert condition, or the mark's captured expression. */
@@ -168,14 +168,14 @@ export interface PendingDebugRecord {
 }
 
 /**
- * Fold a `.dbgtrace`/`.dbgassert` into a pending record at `location`.
+ * Fold a `.rttrace`/`.rtassert` into a pending record at `location`.
  * Static subexpressions evaluate through `env` (strict, so undefined symbols
  * report like anywhere else); runtime terms become residual nodes. An
  * unresolved static part folds to a 0 placeholder - by the converged pass it
  * has either settled or been reported.
  */
 export function collectDebugRecord(
-	content: DbgTrace | DbgAssert,
+	content: RtTrace | RtAssert,
 	statement: Statement,
 	env: EvalEnv,
 	location: bigint,
@@ -198,7 +198,7 @@ export function collectDebugRecord(
 	const items: DebugItem[] = [];
 	let expr: DebugExpr | undefined;
 	for (const [index, [expression]] of content.list.entries()) {
-		if (content.type === "dbgassert" && index === 0) {
+		if (content.type === "rtassert" && index === 0) {
 			expr = foldDebugExpr(expression, env);
 			continue;
 		}
@@ -207,14 +207,14 @@ export function collectDebugRecord(
 	}
 	// An assert with nothing to say announces what it wanted: spasm knows
 	// the condition's shape, the host only its value.
-	if (content.type === "dbgassert" && items.length === 0 && content.list[0]) {
+	if (content.type === "rtassert" && items.length === 0 && content.list[0]) {
 		items.push(...defaultAssertItems(content.list[0][0], env));
 	}
 
 	return {
 		address: location,
 		segment,
-		kind: content.type === "dbgtrace" ? "trace" : "assert",
+		kind: content.type === "rttrace" ? "trace" : "assert",
 		...(expr !== undefined && { expr }),
 		items,
 		file,
@@ -259,8 +259,8 @@ export function finalizeDebugInfo(
 }
 
 /**
- * Fold one debug item: a literal string passes through; `.dump(addr[, size])`
- * and `.dump_text(addr[, size])` (the bytes as a hex block / as a quoted
+ * Fold one debug item: a literal string passes through; `.rt::dump(addr[, size])`
+ * and `.rt::dump_text(addr[, size])` (the bytes as a hex block / as a quoted
  * string) are legal here (and only here) - the size defaults to the
  * address's own (`.sizeof(addr)`: a `size:` attribute, a label's auto-run
  * size, a segment's `::run`) when the address is static and sized; anything
@@ -290,7 +290,7 @@ function foldDebugItem(expr: Expression, env: EvalEnv): DebugItem | undefined {
 				name: inner.argNames[i] ?? undefined,
 				span: getExpressionLocation(arg),
 			})),
-			`\`.${kind}\``,
+			`\`.rt::${kind}\``,
 			getExpressionLocation(inner),
 			(code, message, span) =>
 				env.report(code, message, span, inner.nameToken.origin),
@@ -310,7 +310,7 @@ function foldDebugItem(expr: Expression, env: EvalEnv): DebugItem | undefined {
 			if (typeof value !== "bigint" || value < 0n || value > 255n) {
 				env.report(
 					Codes.DumpSize,
-					"`.dump_text` `until:` is the terminator byte value (0..255), not an address",
+					"`.rt::dump_text` `until:` is the terminator byte value (0..255), not an address",
 					getExpressionLocation(untilExpr),
 					getExpressionOrigin(untilExpr),
 				);
@@ -328,7 +328,7 @@ function foldDebugItem(expr: Expression, env: EvalEnv): DebugItem | undefined {
 				if (until === undefined) {
 					env.report(
 						Codes.DumpSize,
-						`\`.${kind}\` needs a size - \`.null\` (unbounded) is only allowed with \`until:\``,
+						`\`.rt::${kind}\` needs a size - \`.null\` (unbounded) is only allowed with \`until:\``,
 						getExpressionLocation(sizeExpr),
 						getExpressionOrigin(sizeExpr),
 					);
@@ -350,8 +350,8 @@ function foldDebugItem(expr: Expression, env: EvalEnv): DebugItem | undefined {
 				env.report(
 					Codes.DumpSize,
 					isRuntimeValue(addressValue)
-						? `\`.${kind}\` needs a size for a run-time address - \`.${kind}(addr, count)\``
-						: `\`.${kind}\` needs a size: the address has none - \`.${kind}(addr, count)\`, or an address with \`size:\` / a label's run`,
+						? `\`.rt::${kind}\` needs a size for a run-time address - \`.rt::${kind}(addr, count)\``
+						: `\`.rt::${kind}\` needs a size: the address has none - \`.rt::${kind}(addr, count)\`, or an address with \`size:\` / a label's run`,
 					getExpressionLocation(addressExpr),
 					getExpressionOrigin(addressExpr),
 				);
@@ -396,9 +396,9 @@ export function foldDebugExpr(expr: Expression, env: EvalEnv): DebugExpr {
 }
 
 /**
- * The announcement of a `.dbgassert` written without items, from the
+ * The announcement of a `.rtassert` written without items, from the
  * condition's shape: a flag or branch condition says which flag must be
- * set or clear (`.cpu::cs` -> "`.cpu::c` must be set"), a register that it
+ * set or clear (`.rt::cs` -> "`.rt::c` must be set"), a register that it
  * must be non-zero, a comparison names its sides as written and shows the
  * run-time side's value ("`.a` must be `5`, it is " + the value), anything
  * else falls back to "`<condition>` must hold". Text the host prints as is;
@@ -422,19 +422,19 @@ function defaultAssertItems(condition: Expression, env: EvalEnv): DebugItem[] {
 		return "the value";
 	};
 	const flag = (name: string, set: boolean): DebugItem[] => [
-		`\`.cpu::${name}\` must be ${set ? "set" : "clear"}`,
+		`\`.rt::${name}\` must be ${set ? "set" : "clear"}`,
 	];
 	const cpuItems = (
 		e: Expression,
 		positive: boolean,
 	): DebugItem[] | undefined => {
-		if (e.type !== "cpu-expression") return undefined;
+		if (e.type !== "rt-expression") return undefined;
 		const name = e.member.text.toLowerCase();
 		const condition = CPU_CONDITION_FLAGS[name];
 		if (condition) return flag(condition.flag, condition.set === positive);
 		if (CPU_FLAGS.has(name)) return flag(name, positive);
 		return [
-			`\`${written(e) ?? `.cpu::${name}`}\` must be ${positive ? "non-zero" : "zero"}`,
+			`\`${written(e) ?? `.rt::${name}`}\` must be ${positive ? "non-zero" : "zero"}`,
 		];
 	};
 	const expr = unwrapGroups(condition);

@@ -71,13 +71,13 @@ export interface DebugTarget {
 	/** Glyph per byte value $00-$7F for `.dump` text columns (default:
 	 * printable ASCII, `.` elsewhere). */
 	glyphs?: string;
-	/** CPU cycles executed since reset (`.cpu::cycles`); absent = the host
+	/** CPU cycles executed since reset (`.rt::cycles`); absent = the host
 	 * doesn't count, and a record reading it errors. */
 	cycles?: () => number;
 	/** Machine cycles elapsed since reset, DMA halts included
-	 * (`.cpu::clocks`); absent on hosts without DMA. */
+	 * (`.rt::clocks`); absent on hosts without DMA. */
 	clocks?: () => number;
-	/** The values `.dbgmark`s captured, by id - set up by `attachDebugInfo`. */
+	/** The values `.rtmark`s captured, by id - set up by `attachDebugInfo`. */
 	marks?: Map<string, bigint>;
 }
 

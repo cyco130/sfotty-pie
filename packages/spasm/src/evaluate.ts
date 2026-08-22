@@ -182,7 +182,7 @@ export interface EvalEnv {
 	 */
 	segmentInfo?: (name: string) => SegmentInfo | undefined;
 	/**
-	 * `.dbgchannel()` support: the ambient debug channel at this evaluation
+	 * `.rtchannel()` support: the ambient debug channel at this evaluation
 	 * point. Absent where there is no collect context (reported as an error).
 	 */
 	currentDebugChannel?: () => string;
@@ -372,11 +372,11 @@ export function evaluate(expr: Expression, env: EvalEnv): Value | undefined {
 					return undefined;
 			}
 		}
-		case "dbgchannel-expression": {
+		case "rtchannel-expression": {
 			if (!env.currentDebugChannel) {
 				env.report(
 					Codes.NoDebugChannel,
-					"`.dbgchannel()` is not available here",
+					"`.rtchannel()` is not available here",
 					getExpressionLocation(expr),
 					expr.keywordToken.origin,
 				);
@@ -493,19 +493,19 @@ export function evaluate(expr: Expression, env: EvalEnv): Value | undefined {
 				expr.outerToken.origin,
 			);
 			return undefined;
-		case "cpu-expression": {
+		case "rt-expression": {
 			// A register, flag, or condition: a run-time value - the leaf of a
 			// tree only the debug directives consume.
 			const name = expr.member.text.toLowerCase();
-			if (CPU_KEYS.has(name)) return runtime([name]);
-			const condition = CPU_CONDITIONS[name];
+			if (RT_KEYS.has(name)) return runtime([name]);
+			const condition = RT_CONDITIONS[name];
 			if (condition) return runtime(condition);
 			env.report(
-				Codes.UnknownCpuKey,
-				`Unknown CPU key "${expr.member.text}" - a register (a/x/y/s/p/pc), ` +
-					`a flag (n/z/c/v/d/i/b), a condition (eq/ne/cs/cc/mi/pl/vs/vc), or a counter (cycles/clocks)`,
+				Codes.UnknownRtKey,
+				`Unknown run-time term "${expr.member.text}" - a register (a/x/y/s/p/pc), ` +
+					`a flag (n/z/c/v/d/i/b), a condition (eq/ne/cs/cc/mi/pl/vs/vc), a counter (cycles/clocks), or peek/dpeek/dump/dump_text`,
 				getExpressionLocation(expr),
-				expr.cpuToken.origin,
+				expr.rtToken.origin,
 			);
 			return undefined;
 		}
@@ -1142,7 +1142,7 @@ function applyFunction(
 		weak: env.weak,
 		finalValue: env.finalValue,
 		depth,
-		// `.segment()`/`.dbgchannel()`/`.target::` read ambient state like
+		// `.segment()`/`.rtchannel()`/`.target::` read ambient state like
 		// `*`; `.pop` is deliberately NOT forwarded - bodies are pure and
 		// evaluate once per application.
 		currentSegment: env.currentSegment,
@@ -1681,7 +1681,7 @@ function evaluateBuiltin(
 		if (expr.args.length !== 1) {
 			env.report(
 				Codes.BuiltinArity,
-				`\`.${name}\` takes 1 argument, got ${expr.args.length}`,
+				`\`.rt::${name}\` takes 1 argument, got ${expr.args.length}`,
 				span,
 				origin,
 			);
@@ -1698,7 +1698,7 @@ function evaluateBuiltin(
 	if (name === "dump" || name === "dump_text") {
 		env.report(
 			Codes.DumpPosition,
-			`\`.${name}\` is a whole \`.dbgtrace\` item, not a value - it can't appear inside an expression`,
+			`\`.rt::${name}\` is a whole \`.rttrace\` item, not a value - it can't appear inside an expression`,
 			span,
 			origin,
 		);
@@ -3934,7 +3934,7 @@ function asNumber(
 			if (value.text) return reportRuntimeText(expr, env);
 			env.report(
 				Codes.RuntimeOnlyTerm,
-				"The expression has run-time terms (a register, `.peek`) - only `.dbgtrace`/`.dbgassert` can evaluate it",
+				"The expression has run-time terms (a register, `.rt::peek`) - only `.rttrace`/`.rtassert` can evaluate it",
 				getExpressionLocation(expr),
 				getExpressionOrigin(expr),
 			);
@@ -3959,16 +3959,16 @@ function asNumber(
 // `cycles`: CPU cycles executed since reset (DMA-halted cycles excluded);
 // `clocks`: machine clock cycles elapsed, halts included - what a frame or
 // scan-line budget counts. A host without the counter errors at the record.
-const CPU_KEYS: ReadonlySet<string> = new Set(
+const RT_KEYS: ReadonlySet<string> = new Set(
 	["a", "x", "y", "s", "p", "pc"]
 		.concat(["n", "z", "c", "v", "d", "i", "b"])
 		.concat(["cycles", "clocks"]),
 );
 
-// Branch-mnemonic condition codes, as flag aliases (`.cpu::eq` is what BEQ
+// Branch-mnemonic condition codes, as flag aliases (`.rt::eq` is what BEQ
 // would take) - pure sugar over the flag operators, so the run-time
 // evaluator never sees them.
-const CPU_CONDITIONS: Record<string, DebugOp> = {
+const RT_CONDITIONS: Record<string, DebugOp> = {
 	eq: ["z"],
 	ne: ["not", ["z"]],
 	cs: ["c"],
@@ -3993,7 +3993,7 @@ function runtimeText(tree: DebugOp): RuntimeValue {
 function reportRuntimeText(expr: Expression, env: EvalEnv): undefined {
 	env.report(
 		Codes.RuntimeText,
-		"A run-time string (`.str`/`.hex` of a run-time value) is text the emulator formats - it can only be a `.dbgtrace`/`.dbgassert` item",
+		"A run-time string (`.str`/`.hex` of a run-time value) is text the emulator formats - it can only be a `.rttrace`/`.rtassert` item",
 		getExpressionLocation(expr),
 		getExpressionOrigin(expr),
 	);
@@ -4022,7 +4022,7 @@ export function runtimeConstant(value: bigint): DebugExpr {
 
 /**
  * A value as an operand of a run-time tree: an integer is a constant, an
- * address lowers to its base (`.peek(label)` reads the place), a run-time
+ * address lowers to its base (`.rt::peek(label)` reads the place), a run-time
  * value contributes its tree. Anything else is the usual type error.
  */
 export function runtimeOperand(
@@ -4402,7 +4402,7 @@ function infix(expr: InfixExpression, env: EvalEnv): Value | undefined {
 			if (typeof lv === "string" || typeof rv === "string") {
 				env.report(
 					Codes.ConcatType,
-					"Cannot join a string and a run-time value with `+` - make the value its own `.dbgtrace`/`.dbgassert` item (`.str(value)` formats it)",
+					"Cannot join a string and a run-time value with `+` - make the value its own `.rttrace`/`.rtassert` item (`.str(value)` formats it)",
 					infixErrorLocation(expr),
 					infixErrorOrigin(expr),
 				);

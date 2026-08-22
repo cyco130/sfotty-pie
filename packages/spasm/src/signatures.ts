@@ -338,7 +338,7 @@ const SPECS: SignatureSpec[] = [
 				"the run's cycle budget - a decimal literal",
 			),
 		],
-		doc: 'Open a test block (`.endtest` closes): ignored by normal assembly, built and run as its own program by `spasm test`, with the module\'s scope visible. Inside, `.expect "text"` before a statement requires that statement to raise a diagnostic containing the text; `rts` from the body passes, a failed `.dbgassert` or a crash fails.',
+		doc: 'Open a test block (`.endtest` closes): ignored by normal assembly, built and run as its own program by `spasm test`, with the module\'s scope visible. Inside, `.expect "text"` before a statement requires that statement to raise a diagnostic containing the text; `rts` from the body passes, a failed `.rtassert` or a crash fails.',
 	},
 	{ name: "endtest", kind: "block", params: [], doc: "Close a `.test` block." },
 	{
@@ -442,51 +442,51 @@ const SPECS: SignatureSpec[] = [
 	},
 	// Debug directives
 	{
-		name: "dbgtrace",
+		name: "rttrace",
 		kind: "directive",
 		params: [
 			p(
 				"items",
 				"items",
-				"strings, run-time expressions, `.dump(...)`, `.dump_text(...)`",
+				"strings, run-time expressions, `.rt::dump(...)`, `.rt::dump_text(...)`",
 			),
 		],
 		doc: "A trace record at this address (debug sidecar; prints under an emulator with `-g`).",
 	},
 	{
-		name: "dbgassert",
+		name: "rtassert",
 		kind: "directive",
 		params: [
 			p("condition", "expression", "run-time expression"),
 			p("items", "items", "announcement items"),
 		],
-		doc: 'A run-time assertion record at this address. Without items it announces what it wanted: `.dbgassert .cpu::cs` reports "`.cpu::c` must be set", `.dbgassert .a == 5` reports "`.a` must be `5`, it is " + the value.',
+		doc: 'A run-time assertion record at this address. Without items it announces what it wanted: `.rtassert .rt::cs` reports "`.rt::c` must be set", `.rtassert .a == 5` reports "`.a` must be `5`, it is " + the value.',
 	},
 	{
-		name: "dbgmark",
+		name: "rtmark",
 		kind: "directive",
 		params: [
 			p("name", "symbol"),
 			opt(
 				"= expr",
 				"run-time expression",
-				".cpu::cycles",
+				".rt::cycles",
 				"what the host captures when execution passes the mark",
 			),
 		],
-		doc: "A run-time capture point: `.dbgmark start` stores `.cpu::cycles` (or `= expr`'s value) when execution passes here, and `start` reads it in a later `.dbgtrace`/`.dbgassert` - `.dbgassert .cpu::cycles - start < 200`. Re-passing overwrites; reading an unreached mark is a host error.",
+		doc: "A run-time capture point: `.rtmark start` stores `.rt::cycles` (or `= expr`'s value) when execution passes here, and `start` reads it in a later `.rttrace`/`.rtassert` - `.rtassert .rt::cycles - start < 200`. Re-passing overwrites; reading an unreached mark is a host error.",
 	},
 	{
-		name: "dbgchannel",
+		name: "rtchannel",
 		kind: "directive",
 		params: [p("name", "string", "colon hierarchy; `!` prefix pins it on")],
-		doc: "Set the debug channel for the records that follow; `.dbgchannel()` reads it.",
+		doc: "Set the debug channel for the records that follow; `.rtchannel()` reads it.",
 	},
 	{
-		name: "cpu",
+		name: "rt",
 		kind: "form",
 		params: [],
-		doc: "Run-time CPU state, a value only `.dbgtrace`/`.dbgassert` can evaluate: `.cpu::a/x/y/s/p/pc` (`.a`/`.x`/`.y` for short), flags `n/z/c/v/d/i/b`, conditions `eq/ne/cs/cc/mi/pl/vs/vc`, counters `cycles` (CPU cycles executed since reset, DMA halts excluded) and `clocks` (machine cycles elapsed, halts included - a8 only).",
+		doc: "The run-time terms, values only `.rttrace`/`.rtassert` can evaluate: registers `.rt::a/x/y/s/p/pc` (`.a`/`.x`/`.y` for short), flags `n/z/c/v/d/i/b`, conditions `eq/ne/cs/cc/mi/pl/vs/vc`, counters `cycles` (CPU cycles executed since reset, DMA halts excluded) and `clocks` (machine cycles elapsed, halts included - a8 only); memory `.rt::peek(p)`, `.rt::dpeek(p)`, `.rt::dump(p, n)`, `.rt::dump_text(p, n)`.",
 	},
 	{
 		name: "target",
@@ -802,7 +802,7 @@ const SPECS: SignatureSpec[] = [
 			opt("base", "integer", "10", "2..36"),
 			opt("min_length", "integer", "0", "left zero-padding"),
 		],
-		doc: "An integer or address as text. Of a run-time value (`.str(.a)`, `.str(.dpeek(p))`), a run-time string the emulator formats - a `.dbgtrace`/`.dbgassert` item only.",
+		doc: "An integer or address as text. Of a run-time value (`.str(.a)`, `.str(.rt::dpeek(p))`), a run-time string the emulator formats - a `.rttrace`/`.rtassert` item only.",
 		returns: "string",
 	},
 	{
@@ -893,14 +893,14 @@ const SPECS: SignatureSpec[] = [
 		name: "peek",
 		kind: "builtin",
 		params: [p("address", "expression")],
-		doc: "The byte at an address at run time - a run-time value, for `.dbgtrace`/`.dbgassert`.",
+		doc: "The byte at an address at run time - a run-time value, for `.rttrace`/`.rtassert`.",
 		returns: "integer",
 	},
 	{
 		name: "dpeek",
 		kind: "builtin",
 		params: [p("address", "expression")],
-		doc: "The word at an address at run time - a run-time value, for `.dbgtrace`/`.dbgassert`.",
+		doc: "The word at an address at run time - a run-time value, for `.rttrace`/`.rtassert`.",
 		returns: "integer",
 	},
 	{
@@ -910,7 +910,7 @@ const SPECS: SignatureSpec[] = [
 			p("address", "address"),
 			opt("size", "integer", ".sizeof(address)"),
 		],
-		doc: "A `.dbgtrace` item: a hex dump of memory at run time.",
+		doc: "A `.rttrace` item: a hex dump of memory at run time.",
 		returns: "item",
 	},
 	{
@@ -931,7 +931,7 @@ const SPECS: SignatureSpec[] = [
 				"a terminator byte value (0..255): the text stops before it",
 			),
 		],
-		doc: "A `.dbgtrace` item: memory as quoted text at run time, up to `size` bytes and/or a terminator.",
+		doc: "A `.rttrace` item: memory as quoted text at run time, up to `size` bytes and/or a terminator.",
 		returns: "item",
 	},
 ];

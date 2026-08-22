@@ -37,12 +37,12 @@ function expr(e: Expression): string {
 			return `.${e.nameToken.type}(${e.args.map(expr).join(", ")})`;
 		case "operand-literal":
 			return `<${operand(e.operand)}>`;
-		case "cpu-expression":
-			return `.cpu::${e.member.text}`;
+		case "rt-expression":
+			return `.rt::${e.member.text}`;
 		case "outer-expression":
 			return `${".outer::".repeat(e.levels)}${e.name.text}`;
-		case "dbgchannel-expression":
-			return ".dbgchannel()";
+		case "rtchannel-expression":
+			return ".rtchannel()";
 		case "conditional-expression":
 			return `(${expr(e.condition)} ? ${expr(e.thenExpression)} : ${expr(e.elseExpression)})`;
 		case "list-literal":
@@ -202,12 +202,12 @@ function content(c: StatementContent): string {
 			return `.error ${expr(c.message)}`;
 		case "assert-directive":
 			return `.assert ${expr(c.condition)}${c.message ? `, ${expr(c.message)}` : ""}${c.anchor ? `, ${expr(c.anchor)}` : ""}`;
-		case "dbgtrace":
-			return `.dbgtrace ${list(c.list)}`;
-		case "dbgassert":
-			return `.dbgassert ${list(c.list)}`;
-		case "dbgchannel":
-			return `.dbgchannel ${expr(c.expression)}`;
+		case "rttrace":
+			return `.rttrace ${list(c.list)}`;
+		case "rtassert":
+			return `.rtassert ${list(c.list)}`;
+		case "rtchannel":
+			return `.rtchannel ${expr(c.expression)}`;
 		case "for-block":
 			return `.for ${c.nameToken.text} : ${expr(c.iterable)} [${c.body
 				.map(stmt)

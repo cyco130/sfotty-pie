@@ -166,11 +166,11 @@ export interface OperandValue {
  */
 /**
  * A run-time expression: a value that *is* its expression tree over the
- * run-time leaves - the CPU registers and flags (`.a`, `.x`, `.cpu::z`),
+ * run-time leaves - the CPU registers and flags (`.a`, `.x`, `.rt::z`),
  * memory reads (`.peek`, `.dpeek`). Arithmetic, comparison, and the
  * conditional on one build a bigger tree instead of a number; it can be
- * stored, passed, and compared structurally, and only `.dbgtrace`/
- * `.dbgassert` consume it (serialized into the debug sidecar, evaluated by
+ * stored, passed, and compared structurally, and only `.rttrace`/
+ * `.rtassert` consume it (serialized into the debug sidecar, evaluated by
  * the emulator). Every assembly-time consumer rejects it through
  * `asNumber`. The tree is the sidecar's own form (see `DebugExpr`).
  */

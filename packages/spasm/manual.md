@@ -95,7 +95,7 @@ total =
 		+ OFFSET)
 ```
 
-A comma is a separator, not an operator, so a trailing comma ends the line and the optional trailing comma of a list keeps working - except in `.dbgtrace`/`.dbgassert`, whose lists run long: there a newline after the keyword or after a comma continues the statement. A label's `:` is not an infix operator, so `end:` ends its line. Everything else ends the line too, by design: a line left incomplete by mistake (`lda #`, a bare `.byte`) is reported where the mistake is, not one line down. The one thing to know about the bracket clause is the flip side of that: an unclosed bracket keeps the statement open until an error is reported at the first token that cannot belong to it.
+A comma is a separator, not an operator, so a trailing comma ends the line and the optional trailing comma of a list keeps working - except in `.rttrace`/`.rtassert`, whose lists run long: there a newline after the keyword or after a comma continues the statement. A label's `:` is not an infix operator, so `end:` ends its line. Everything else ends the line too, by design: a line left incomplete by mistake (`lda #`, a bare `.byte`) is reported where the mistake is, not one line down. The one thing to know about the bracket clause is the flip side of that: an unclosed bracket keeps the statement open until an error is reported at the first token that cannot belong to it.
 
 Where neither clause applies, a backslash at the end of a line continues the statement onto the next line. Trailing blanks and a comment may follow the backslash (but the backslash must come first - inside a comment it is just comment text):
 
@@ -122,7 +122,7 @@ Multi-line data tables are conventionally written as repeated `.byte` lines inst
 - Strings concatenate with `+` and compare with `=`/`!=`; `.slice(s, start, end:, count:)` takes a sub-string by _character_ (the list rules: negative counts from the end, bounds clamp) - `.slice("D1:FOO.TXT", 3)` is `"FOO.TXT"`, `.slice(name, -4) = ".TXT"` tests a suffix. `.length(s)` counts _encoded bytes_ (its job is buffer sizing), which equals characters for ASCII only.
 - Character literals use single quotes: `'A'` is the number 65. A character literal is a single byte in the target encoding (currently UTF-8), so `'ü'`, which encodes to two bytes, is an error.
 
-Integers and addresses render as text with `.str(value, base = 10, min_length = 0)`: the digits in `base` (2-36), left-padded with zeros to `min_length` (a negative integer keeps its `-`); `.hex(value, min_length?)` is base 16 with `min_length` defaulting to the even length at or above the digits - `.hex(1)` is `"01"`, `.hex($123)` is `"0123"` - and an explicit `0` drops the padding. For messages and generated names (`.error "overflow at $" + .hex(*)`); the run-time memory reader `.dump_text` is a different thing. Given a run-time value (`.str(.a)`, `.hex(.dpeek(ptr), 4)`) they yield a _run-time string_ - the emulator formats it when the record fires, by the same rules - which can only stand as a `.dbgtrace`/`.dbgassert` item: `.dbgtrace "count = ", .str(.peek(count))`. A run-time value is never joined to a string with `+` - it is its own item (items print run together).
+Integers and addresses render as text with `.str(value, base = 10, min_length = 0)`: the digits in `base` (2-36), left-padded with zeros to `min_length` (a negative integer keeps its `-`); `.hex(value, min_length?)` is base 16 with `min_length` defaulting to the even length at or above the digits - `.hex(1)` is `"01"`, `.hex($123)` is `"0123"` - and an explicit `0` drops the padding. For messages and generated names (`.error "overflow at $" + .hex(*)`); the run-time memory reader `.rt::dump_text` is a different thing. Given a run-time value (`.str(.a)`, `.hex(.rt::dpeek(ptr), 4)`) they yield a _run-time string_ - the emulator formats it when the record fires, by the same rules - which can only stand as a `.rttrace`/`.rtassert` item: `.rttrace "count = ", .str(.rt::peek(count))`. A run-time value is never joined to a string with `+` - it is its own item (items print run together).
 
 ## Symbols: constants and labels
 
@@ -508,7 +508,7 @@ The standard `spasm/` modules:
 - `spasm/branch` - the relaxing long branches (`jne`/`jeq`/`jcc`/`jcs`/`jmi`/`jpl`/`jvc`/`jvs`), the known-flag jumps (`kne`... - a branch you assert is always taken, asserted under `-g`), and the compare aliases (`bge`/`blt`/`bgt`/`ble`/`bnz`/`bze` and their `j` forms).
 - `spasm/opcodes` - the opcode table as data: one dictionary per mnemonic keyed by addressing mode (`lda::immediate` is `$A9`; keys are `immediate`, `zeropage`, `absolute`, `zeropage_x_indexed`, `absolute_x_indexed`, `zeropage_y_indexed`, `absolute_y_indexed`, `indirect`, `x_indexed_indirect`, `indirect_y_indexed`, `relative`, `accumulator`, `implied` - the `is_..._operand` names where the shape decides, split by width where it doesn't), and the inverse `opcodes` list (`opcodes[$A9]` is `{ mnemonic: "lda", mode: "immediate" }`, `.null` for the undocumented ones). Handy for self-modifying code (`lda #lda::immediate` / `sta patch`) and for tables that describe code.
 - `spasm/is` - standard predicates for contracts and `.assert`, each a `.claim` so it reports and negates well; grown as needed: `byte_sized`/`word_sized` (an integer in `-128..255` / `-32768..65535`, the encoder's immediate latitude), `byte_immediate`/`word_immediate` (an `#n` whose value fits). `.import "spasm/is" is` then `size: is::byte_sized`.
-- `spasm/overlap` - `overlap(op1, op2[, size1, size2])` answers whether two operands' data ranges overlap: 0 (they can't), 1 (they do), `.null` (it depends on an index register, a pointer, or an unknown size); `ea(op)` is an operand's run-time effective address for debug expressions; `assert_no_overlap op1, op2` errors on a certain overlap and emits a `.dbgassert` on an undecidable one. For copy and move macros; one address space assumed.
+- `spasm/overlap` - `overlap(op1, op2[, size1, size2])` answers whether two operands' data ranges overlap: 0 (they can't), 1 (they do), `.null` (it depends on an index register, a pointer, or an unknown size); `ea(op)` is an operand's run-time effective address for debug expressions; `assert_no_overlap op1, op2` errors on a certain overlap and emits a `.rtassert` on an undecidable one. For copy and move macros; one address space assumed.
 - `spasm/fits` - one operand-fit predicate per mnemonic, for [parameter contracts](#parameter-contracts): `.macro load .operand src: fits::lda` accepts exactly the operands `lda` has a mode for. The shape picks the mode, and the value must suit it: an immediate wants a byte-sized integer (so `#<label` fits and the classic `#label` typo does not), an indexed place with only a zero-page form must encode as zero page, a bare value must be an address (a literal is one through `.operand`; a symbolic integer is the forgotten `#`), and the place must allow the access - `fits::lda` wants it readable, `fits::sta` writable, `fits::inc` both, the indirect forms read the pointer; unknown allows, as for the encoder. Each mnemonic answers from its own modes - `fits::stx` takes `zp,y` but not `abs,y`, `fits::asl` takes `a`, `fits::jmp` takes `(abs)`, branches take an address but no immediate. A failing contract reports "must be an operand usable with 'lda'" and no more - the modes are this manual's business. Zeropage-vs-absolute width and a branch's reach stay the encoder's business. A namespace module: `.import "spasm/fits" fits`.
 - `spasm/operands` - the machinery behind it: `operand_fits(mnemonic, op)` takes a `spasm/opcodes` dictionary and an operand, for predicates over instruction sets the generated module doesn't cover.
 
@@ -529,7 +529,7 @@ memcpy_impl:
 .endgroup
 ```
 
-"Uses" means _layout dependency_: a use, in live content, of a positional label of the group, or of anything whose definition depends on one (`.export sym = label + 1` pulls `label`'s group when `sym` is used; a plain constant, macro, or expression macro pulls nothing by itself - a macro's expansion, or an expression macro's application, pulls whatever _it_ refers to). Any use in live content counts: operands, data, `.res` counts, `.if`/`.assert`/`.dbgassert` conditions. Content in a discarded segment is dead - its references pull nothing.
+"Uses" means _layout dependency_: a use, in live content, of a positional label of the group, or of anything whose definition depends on one (`.export sym = label + 1` pulls `label`'s group when `sym` is used; a plain constant, macro, or expression macro pulls nothing by itself - a macro's expansion, or an expression macro's application, pulls whatever _it_ refers to). Any use in live content counts: operands, data, `.res` counts, `.if`/`.assert`/`.rtassert` conditions. Content in a discarded segment is dead - its references pull nothing.
 
 - Groups nest; a use of an inner group pulls its enclosing groups too (an outer group typically holds what its inner ones share). Siblings are independent. A group inside a macro body is a fresh group per expansion. A group is not a scope - names inside it are the module's, as usual.
 - A group opened inside an `.if` arm, a `.for`/`.repeat` body, or a `.scope` must close inside it; unbalanced markers are errors.
@@ -751,7 +751,7 @@ DOUBLE(v) = 2 * v
 
 They live in the symbol namespace: the parameter list on the left-hand side is what makes the definition a function rather than a constant, so `FOO` and `FOO(v)` cannot coexist. Parameters and arguments follow the [one binding rule](#macros): defaults (`F(v, scale = 1)`), keywords at the call (`F(2, scale: 3)`), `.kwonly` for keyword-only parameters, `...rest` for the positional overflow.
 
-**Builtins are functions too.** A bare builtin name is a function value - `my_str = .str`, then `my_str(13)`; `.map(T, .hex)`; a macro parameter can carry one (`m .hex` with `f(255)` in the body); `.is_function(.str)` is 1 and `my_str = .str` compares equal. Their parameters are the ones the [signature registry](#directive-reference) lists, so keywords work on every builtin by name (`.str(5, min_length: 3)`, `.length(s, encoding: "atari")`). The exceptions are the _special forms_, which need their argument expressions rather than values and are not values themselves: `.error`/`.warning` (an unevaluated anchor), `.final` (a symbol's identity), the run-time terms `.peek`/`.dpeek`/`.dump`/`.dump_text`, and `.pop` (a side effect). Application is any identifier (or `::` path) hugging a parenthesized argument list; argument count must match.
+**Builtins are functions too.** A bare builtin name is a function value - `my_str = .str`, then `my_str(13)`; `.map(T, .hex)`; a macro parameter can carry one (`m .hex` with `f(255)` in the body); `.is_function(.str)` is 1 and `my_str = .str` compares equal. Their parameters are the ones the [signature registry](#directive-reference) lists, so keywords work on every builtin by name (`.str(5, min_length: 3)`, `.length(s, encoding: "atari")`). The exceptions are the _special forms_, which need their argument expressions rather than values and are not values themselves: `.error`/`.warning` (an unevaluated anchor), `.final` (a symbol's identity), the run-time terms (`.rt::peek`/`.rt::dpeek`/`.rt::dump`/`.rt::dump_text`), and `.pop` (a side effect). Application is any identifier (or `::` path) hugging a parenthesized argument list; argument count must match.
 
 Semantics:
 
@@ -898,24 +898,24 @@ The check runs on every instruction with a memory operand, against the resolved 
 
 ## Run-time debugging
 
-The debug directives emit no bytes: they become records in the sidecar `spasm -g` writes next to the artifact (`FILE.debug.json`), and an emulator loading it (the sfotty CLI with `-g`, the a8 core) fires each record when execution reaches its address - before the instruction there executes, once per execution, never perturbing the machine.
+The `.rt*` directives emit no bytes: they become records in the sidecar `spasm -g` writes next to the artifact (`FILE.debug.json`), and an emulator loading it (the sfotty CLI with `-g`, the a8 core) fires each record when execution reaches its address - before the instruction there executes, once per execution, never perturbing the machine.
 
-- `.dbgtrace items...` logs its items: strings verbatim, run-time expressions as `$hex` (`.str`/`.hex` of one formats it otherwise), `.dump(addr[, size])` as a hex block, `.dump_text(addr[, size[, until]])` as quoted text. Items print run together; a run-time value is always its own item, never `+`-joined to a string.
-- `.dbgassert cond[, items...]` logs when `cond` is 0 - its items, or without any an announcement derived from the condition's shape (`.dbgassert .a == 5` reports "`.a` must be `5`, it is $2a") - and the host decides what a failure means (the sfotty CLI exits 2; `spasm test` fails the test).
-- `.dbgchannel "name"` tags the records that follow (`a:b` hierarchies; a `!` prefix pins them on); hosts enable by channel and file (`--traces=`, `--asserts=`).
-- `.dbgmark name [= expr]` is a capture point: when execution passes it the host stores `expr`'s value - `.cpu::cycles` by default - and `name` is a run-time value reading it later. Passing again overwrites (a mark inside a loop measures the last pass); reading a mark never reached is a host error. `name` is an ordinary symbol: hygienic inside a macro, scoped by `.if` arms and loops like any definition.
+- `.rttrace items...` logs its items: strings verbatim, run-time expressions as `$hex` (`.str`/`.hex` of one formats it otherwise), `.rt::dump(addr[, size])` as a hex block, `.rt::dump_text(addr[, size[, until]])` as quoted text. Items print run together; a run-time value is always its own item, never `+`-joined to a string.
+- `.rtassert cond[, items...]` logs when `cond` is 0 - its items, or without any an announcement derived from the condition's shape (`.rtassert .a == 5` reports "`.a` must be `5`, it is $2a") - and the host decides what a failure means (the sfotty CLI exits 2; `spasm test` fails the test).
+- `.rtchannel "name"` tags the records that follow (`a:b` hierarchies; a `!` prefix pins them on); hosts enable by channel and file (`--traces=`, `--asserts=`).
+- `.rtmark name [= expr]` is a capture point: when execution passes it the host stores `expr`'s value - `.rt::cycles` by default - and `name` is a run-time value reading it later. Passing again overwrites (a mark inside a loop measures the last pass); reading a mark never reached is a host error. `name` is an ordinary symbol: hygienic inside a macro, scoped by `.if` arms and loops like any definition.
 
 ```
-	.dbgmark start
+	.rtmark start
 	jsr sort
-	.dbgassert .cpu::cycles - start < 5000, "sort took ", .str(.cpu::cycles - start)
+	.rtassert .rt::cycles - start < 5000, "sort took ", .str(.rt::cycles - start)
 
-	.dbgmark depth = .cpu::s
+	.rtmark depth = .rt::s
 	jsr routine
-	.dbgassert .cpu::s == depth, "stack imbalance"
+	.rtassert .rt::s == depth, "stack imbalance"
 ```
 
-Run-time terms, usable only in these directives: `.cpu::a/x/y/s/p/pc` (`.a`/`.x`/`.y` for short), the flags `.cpu::n/z/c/v/d/i/b`, the branch conditions `.cpu::eq/ne/cs/cc/mi/pl/vs/vc`, the counters `.cpu::cycles` (CPU cycles executed since reset - cycles the CPU was halted for DMA excluded: the routine's own work) and `.cpu::clocks` (machine cycles elapsed, halts included: what a frame or scan-line budget is measured in - a8 only, the sfotty host has no DMA and errors), `.peek(addr)`/`.dpeek(addr)`, and any arithmetic, comparison, or logic over them; everything static folds at assembly time. Each `.dbgtrace`/`.dbgassert` continues across lines after the keyword and after a comma.
+Run-time terms - the `.rt::` namespace, usable only in these directives: `.rt::a/x/y/s/p/pc` (`.a`/`.x`/`.y` for short), the flags `.rt::n/z/c/v/d/i/b`, the branch conditions `.rt::eq/ne/cs/cc/mi/pl/vs/vc`, the counters `.rt::cycles` (CPU cycles executed since reset - cycles the CPU was halted for DMA excluded: the routine's own work) and `.rt::clocks` (machine cycles elapsed, halts included: what a frame or scan-line budget is measured in - a8 only, the sfotty host has no DMA and errors), `.rt::peek(addr)`/`.rt::dpeek(addr)`, and any arithmetic, comparison, or logic over them; everything static folds at assembly time. Each `.rttrace`/`.rtassert` continues across lines after the keyword and after a comma.
 
 ## Tests
 
@@ -936,7 +936,7 @@ A library can carry its own tests, next to the macros they exercise:
 
 .test "take_byte loads the byte"
 	take_byte 42
-	.dbgassert .a == 42
+	.rtassert .a == 42
 .endtest
 ```
 
@@ -944,7 +944,7 @@ A `.test "name"` ... `.endtest` block is skipped by normal assembly (parsed, so 
 
 A **static** test (`static: 1`) is assembled and laid out, nothing runs: it passes when its diagnostics are exactly the expected ones. `.expect "text"` stands right before the statement that must raise a diagnostic whose message contains `text` (a substring - quote the part that matters); any other error fails the test, and so does an `.expect` nothing met. Warnings are shown but don't fail a test.
 
-A **runtime** test runs the built program in the host emulator (the sfotty CLI today, `-t sfotty`; see [@sfotty-pie/cli](../cli/readme.md)). `.dbgassert` is the assertion primitive: the test passes when the routine returns (`rts`) with every assertion holding, and fails on a failed assertion, a crash (an undefined opcode, an I/O access the host rejects), or running past its cycle budget - `--max-cycles` (default 10 million), or the block's own `cycles: N` (a decimal literal). After the name, `.test` takes keyword arguments only, in any order: `static:` and `cycles:`. Runtime tests may use `.expect` too - they are built like static ones first.
+A **runtime** test runs the built program in the host emulator (the sfotty CLI today, `-t sfotty`; see [@sfotty-pie/cli](../cli/readme.md)). `.rtassert` is the assertion primitive: the test passes when the routine returns (`rts`) with every assertion holding, and fails on a failed assertion, a crash (an undefined opcode, an I/O access the host rejects), or running past its cycle budget - `--max-cycles` (default 10 million), or the block's own `cycles: N` (a decimal literal). After the name, `.test` takes keyword arguments only, in any order: `static:` and `cycles:`. Runtime tests may use `.expect` too - they are built like static ones first.
 
 ```sh
 spasm test                              # every .spasm file under the current directory
@@ -1005,8 +1005,8 @@ If the pass cap is hit without convergence (rare - it requires pathological layo
 | `.outer::name` (one scope level out; chains)                               | [Scopes](#scopes)                                                  |
 | `_` (argument: take the default / discard an `.out`)                       | [Macros](#macros)                                                  |
 | `name := expr, size: n, addrsize: n, ...` (attribute tail)                 | [Integers and addresses](#integers-and-addresses)                  |
-| `.dbgtrace items...` / `.dbgassert cond[, items...]`                       | [Run-time debugging](#run-time-debugging)                          |
-| `.dbgchannel "name"` / `.dbgmark name [= expr]`                            | [Run-time debugging](#run-time-debugging)                          |
+| `.rttrace items...` / `.rtassert cond[, items...]`                         | [Run-time debugging](#run-time-debugging)                          |
+| `.rtchannel "name"` / `.rtmark name [= expr]`                              | [Run-time debugging](#run-time-debugging)                          |
 | `.test "name"[, static: 1][, cycles: N]` ... `.endtest` / `.expect "text"` | [Tests](#tests)                                                    |
 
 ## Not yet implemented

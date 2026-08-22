@@ -17,10 +17,10 @@ function asm(src: string): {
 	};
 }
 
-describe(".dbgtrace", () => {
+describe(".rttrace", () => {
 	test(".peek/.dpeek take label addresses", () => {
 		const { messages, debug } = asm(
-			'.org $0600\nflag:\n.byte 0\n.dbgtrace "flag=", .peek(flag), .dpeek(flag + 1)\nrts\n',
+			'.org $0600\nflag:\n.byte 0\n.rttrace "flag=", .rt::peek(flag), .rt::dpeek(flag + 1)\nrts\n',
 		);
 		expect(messages).toEqual([]);
 		expect(debug.records[0]!.items).toEqual([
@@ -32,7 +32,7 @@ describe(".dbgtrace", () => {
 
 	test("binds to the location counter and emits no bytes", () => {
 		const { bytes, messages, debug } = asm(
-			'.org $0600\nlda #1\n.dbgtrace "here"\nrts\n',
+			'.org $0600\nlda #1\n.rttrace "here"\nrts\n',
 		);
 		expect(messages).toEqual([]);
 		expect(bytes).toEqual([0xa9, 0x01, 0x60]);
@@ -45,14 +45,14 @@ describe(".dbgtrace", () => {
 				items: ["here"],
 				file: 0,
 				line: 3,
-				text: '.dbgtrace "here"',
+				text: '.rttrace "here"',
 			},
 		]);
 	});
 
 	test("static expressions fold to constants; labels resolve forward", () => {
 		const { messages, debug } = asm(
-			'.org $0600\n.dbgtrace "at ", later + 1\nlater: rts\n',
+			'.org $0600\n.rttrace "at ", later + 1\nlater: rts\n',
 		);
 		expect(messages).toEqual([]);
 		expect(debug.records[0]!.items).toEqual(["at ", 0x0601]);
@@ -62,7 +62,7 @@ describe(".dbgtrace", () => {
 		const { messages, debug } = asm(
 			"vx = $80\n" +
 				".org $0600\n" +
-				".dbgtrace .a, .X, .cpu::pc, .cpu::z, .cpu::b, .peek(vx), .dpeek(vx + 1), .a + 1\n" +
+				".rttrace .a, .X, .rt::pc, .rt::z, .rt::b, .rt::peek(vx), .rt::dpeek(vx + 1), .a + 1\n" +
 				"rts\n",
 		);
 		expect(messages).toEqual([]);
@@ -80,7 +80,7 @@ describe(".dbgtrace", () => {
 
 	test(".dump is a whole item with explicit size", () => {
 		const { messages, debug } = asm(
-			"buf = $0400\n.org $0600\n.dbgtrace .dump(buf, 16)\nrts\n",
+			"buf = $0400\n.org $0600\n.rttrace .rt::dump(buf, 16)\nrts\n",
 		);
 		expect(messages).toEqual([]);
 		expect(debug.records[0]!.items).toEqual([["dump", 0x0400, 16]]);
@@ -89,7 +89,7 @@ describe(".dbgtrace", () => {
 	test(".dump's size defaults to the address's own", () => {
 		const { messages, debug } = asm(
 			"buf := $0400, size: 16\n.org $0600\ntbl: .byte 1, 2, 3\nend:\n" +
-				".dbgtrace .dump(buf), .dump(tbl), .dump(buf + 2, 3)\nrts\n",
+				".rttrace .rt::dump(buf), .rt::dump(tbl), .rt::dump(buf + 2, 3)\nrts\n",
 		);
 		expect(messages).toEqual([]);
 		expect(debug.records[0]!.items).toEqual([
@@ -97,17 +97,21 @@ describe(".dbgtrace", () => {
 			["dump", 0x0600, 3],
 			["dump", 0x0402, 3],
 		]);
-		expect(asm(".org $0600\n.dbgtrace .dump($700)\nrts\n").messages).toEqual([
-			"`.dump` needs a size: the address has none - `.dump(addr, count)`, or an address with `size:` / a label's run",
-		]);
-		expect(asm(".org $0600\n.dbgtrace .dump(.cpu::x)\nrts\n").messages).toEqual(
-			["`.dump` needs a size for a run-time address - `.dump(addr, count)`"],
+		expect(asm(".org $0600\n.rttrace .rt::dump($700)\nrts\n").messages).toEqual(
+			[
+				"`.rt::dump` needs a size: the address has none - `.rt::dump(addr, count)`, or an address with `size:` / a label's run",
+			],
 		);
+		expect(
+			asm(".org $0600\n.rttrace .rt::dump(.rt::x)\nrts\n").messages,
+		).toEqual([
+			"`.rt::dump` needs a size for a run-time address - `.rt::dump(addr, count)`",
+		]);
 	});
 
 	test(".dump_text is .dump's text twin", () => {
 		const { messages, debug } = asm(
-			"msg := $0400, size: 5\n.org $0600\n.dbgtrace .dump_text(msg), .dump_text($500, 2)\nrts\n",
+			"msg := $0400, size: 5\n.org $0600\n.rttrace .rt::dump_text(msg), .rt::dump_text($500, 2)\nrts\n",
 		);
 		expect(messages).toEqual([]);
 		expect(debug.records[0]!.items).toEqual([
@@ -115,15 +119,15 @@ describe(".dbgtrace", () => {
 			["dump_text", 0x0500, 2],
 		]);
 		expect(
-			asm(".org $0600\n.dbgtrace .dump_text($400, 1) + 1\nrts\n").messages,
+			asm(".org $0600\n.rttrace .rt::dump_text($400, 1) + 1\nrts\n").messages,
 		).toEqual([
-			"`.dump_text` is a whole `.dbgtrace` item, not a value - it can't appear inside an expression",
+			"`.rt::dump_text` is a whole `.rttrace` item, not a value - it can't appear inside an expression",
 		]);
 	});
 
 	test(".dump_text until: - a terminator; size .null only with it; not an address", () => {
 		const { messages, debug } = asm(
-			"zs := $0400, size: 6\n.org $0600\n.dbgtrace .dump_text(zs, until: 0), .dump_text($500, .null, until: $9B), .dump_text(zs, 2, until: 0)\nrts\n",
+			"zs := $0400, size: 6\n.org $0600\n.rttrace .rt::dump_text(zs, until: 0), .rt::dump_text($500, .null, until: $9B), .rt::dump_text(zs, 2, until: 0)\nrts\n",
 		);
 		expect(messages).toEqual([]);
 		expect(debug.records[0]!.items).toEqual([
@@ -132,29 +136,31 @@ describe(".dbgtrace", () => {
 			["dump_text", 0x0400, 2, 0],
 		]);
 		expect(
-			asm(".org $0600\n.dbgtrace .dump_text($700, .null)\nrts\n").messages,
+			asm(".org $0600\n.rttrace .rt::dump_text($700, .null)\nrts\n").messages,
 		).toEqual([
-			"`.dump_text` needs a size - `.null` (unbounded) is only allowed with `until:`",
+			"`.rt::dump_text` needs a size - `.null` (unbounded) is only allowed with `until:`",
 		]);
 		expect(
 			asm(
-				"lbl := $700\n.org $0600\n.dbgtrace .dump_text($700, until: lbl)\nrts\n",
+				"lbl := $700\n.org $0600\n.rttrace .rt::dump_text($700, until: lbl)\nrts\n",
 			).messages,
 		).toEqual([
-			"`.dump_text` `until:` is the terminator byte value (0..255), not an address",
+			"`.rt::dump_text` `until:` is the terminator byte value (0..255), not an address",
 		]);
 	});
 
 	test(".dump inside an expression is rejected", () => {
-		const { messages } = asm(".org $0600\n.dbgtrace .dump($400, 1) + 1\nrts\n");
+		const { messages } = asm(
+			".org $0600\n.rttrace .rt::dump($400, 1) + 1\nrts\n",
+		);
 		expect(messages).toEqual([
-			"`.dump` is a whole `.dbgtrace` item, not a value - it can't appear inside an expression",
+			"`.rt::dump` is a whole `.rttrace` item, not a value - it can't appear inside an expression",
 		]);
 	});
 
 	test("condition codes fold as flag aliases", () => {
 		const { messages, debug } = asm(
-			".org $0600\n.dbgtrace .cpu::eq, .cpu::ne, .cpu::cs, .cpu::pl\nrts\n",
+			".org $0600\n.rttrace .rt::eq, .rt::ne, .rt::cs, .rt::pl\nrts\n",
 		);
 		expect(messages).toEqual([]);
 		expect(debug.records[0]!.items).toEqual([
@@ -165,26 +171,26 @@ describe(".dbgtrace", () => {
 		]);
 	});
 
-	test("unknown .cpu:: key is rejected", () => {
-		const { messages } = asm(".org $0600\n.dbgtrace .cpu::q\nrts\n");
+	test("unknown .rt:: key is rejected", () => {
+		const { messages } = asm(".org $0600\n.rttrace .rt::q\nrts\n");
 		expect(messages).toEqual([
-			'Unknown CPU key "q" - a register (a/x/y/s/p/pc), a flag ' +
-				"(n/z/c/v/d/i/b), a condition (eq/ne/cs/cc/mi/pl/vs/vc), or a " +
-				"counter (cycles/clocks)",
+			'Unknown run-time term "q" - a register (a/x/y/s/p/pc), a flag ' +
+				"(n/z/c/v/d/i/b), a condition (eq/ne/cs/cc/mi/pl/vs/vc), a " +
+				"counter (cycles/clocks), or peek/dpeek/dump/dump_text",
 		]);
 	});
 
 	test("an expression-macro application inlines: runtime arguments and runtime bodies", () => {
 		// A runtime argument threads through the body...
 		const arg = asm(
-			"DOUBLE(v) = v * 2\n.org $0600\n.dbgtrace DOUBLE(.a)\nrts\n",
+			"DOUBLE(v) = v * 2\n.org $0600\n.rttrace DOUBLE(.a)\nrts\n",
 		);
 		expect(arg.messages).toEqual([]);
 		expect(arg.debug.records[0]!.items).toEqual([["*", ["a"], 2]]);
 		// ...and a body may carry runtime terms of its own - the runtime
 		// helper: an effective address for an indexed operand.
 		const body = asm(
-			'ea_x(base) = base + .cpu::x\nT := $0600\n.org $0600\n.dbgassert ea_x(T) != $0601, "clobber"\nrts\n',
+			'ea_x(base) = base + .rt::x\nT := $0600\n.org $0600\n.rtassert ea_x(T) != $0601, "clobber"\nrts\n',
 		);
 		expect(body.messages).toEqual([]);
 		expect(body.debug.records[0]!.expr).toEqual([
@@ -195,7 +201,7 @@ describe(".dbgtrace", () => {
 		// Static parts of the body still fold through the parameter's value;
 		// nested applications and defaults work.
 		const nested = asm(
-			"HALF(v) = v / 2\nQ(v, w = 4) = HALF(v) + w + .cpu::y\n.org $0600\n.dbgtrace Q(8)\nrts\n",
+			"HALF(v) = v / 2\nQ(v, w = 4) = HALF(v) + w + .rt::y\n.org $0600\n.rttrace Q(8)\nrts\n",
 		);
 		expect(nested.messages).toEqual([]);
 		expect(nested.debug.records[0]!.items).toEqual([["+", 8, ["y"]]]);
@@ -203,10 +209,10 @@ describe(".dbgtrace", () => {
 
 	test("a run-time value is a value: aggregates hold it, items reject the aggregate", () => {
 		// `.length` of a list holding a run-time value is static.
-		const ok = asm(".org $0600\n.dbgtrace .length({ .a, 2 })\nrts\n");
+		const ok = asm(".org $0600\n.rttrace .length({ .a, 2 })\nrts\n");
 		expect(ok.messages).toEqual([]);
 		expect(ok.debug.records[0]!.items).toEqual([2]);
-		const { messages } = asm(".org $0600\n.dbgtrace { .a, 2 }\nrts\n");
+		const { messages } = asm(".org $0600\n.rttrace { .a, 2 }\nrts\n");
 		expect(messages).toEqual([
 			"A debug item must be an integer or a string, not a list",
 		]);
@@ -214,17 +220,17 @@ describe(".dbgtrace", () => {
 
 	test("a static expression-macro call still folds", () => {
 		const { messages, debug } = asm(
-			"DOUBLE(v) = v * 2\n.org $0600\n.dbgtrace .peek(DOUBLE($40))\nrts\n",
+			"DOUBLE(v) = v * 2\n.org $0600\n.rttrace .rt::peek(DOUBLE($40))\nrts\n",
 		);
 		expect(messages).toEqual([]);
 		expect(debug.records[0]!.items).toEqual([["peek", 0x80]]);
 	});
 });
 
-describe(".dbgassert", () => {
+describe(".rtassert", () => {
 	test("first element is the condition, the rest are items", () => {
 		const { messages, debug } = asm(
-			'sp = $90\n.org $0600\n.dbgassert .peek(sp) = .cpu::s, "imbalance at ", .cpu::pc\nrts\n',
+			'sp = $90\n.org $0600\n.rtassert .rt::peek(sp) = .rt::s, "imbalance at ", .rt::pc\nrts\n',
 		);
 		expect(messages).toEqual([]);
 		expect(debug.files).toEqual(["t"]);
@@ -236,13 +242,13 @@ describe(".dbgassert", () => {
 				items: ["imbalance at ", ["pc"]],
 				file: 0,
 				line: 3,
-				text: '.dbgassert .peek(sp) = .cpu::s, "imbalance at ", .cpu::pc',
+				text: '.rtassert .rt::peek(sp) = .rt::s, "imbalance at ", .rt::pc',
 			},
 		]);
 	});
 
 	test("a constant condition is legal (a poor man's .dbgbreak)", () => {
-		const { messages, debug } = asm('.org $0600\n.dbgassert 0, "stop"\nrts\n');
+		const { messages, debug } = asm('.org $0600\n.rtassert 0, "stop"\nrts\n');
 		expect(messages).toEqual([]);
 		expect(debug.records[0]!.expr).toBe(0);
 	});
@@ -250,8 +256,8 @@ describe(".dbgassert", () => {
 
 describe("staging", () => {
 	test("run-time values are rejected by every assembly-time consumer", () => {
-		expect(asm(".byte .peek($80)\n").messages).toEqual([
-			"A run-time expression is not data - only `.dbgtrace`/`.dbgassert` evaluate it",
+		expect(asm(".byte .rt::peek($80)\n").messages).toEqual([
+			"A run-time expression is not data - only `.rttrace`/`.rtassert` evaluate it",
 		]);
 		expect(asm("lda #.a\n").messages).toEqual([
 			"An immediate takes an integer or an address, not a run-time expression",
@@ -260,14 +266,12 @@ describe("staging", () => {
 			"`.if` requires a numeric condition",
 		]);
 		expect(asm(".byte .slice({ 1, 2, 3 }, .a)\n").messages).toEqual([
-			"The expression has run-time terms (a register, `.peek`) - only `.dbgtrace`/`.dbgassert` can evaluate it",
+			"The expression has run-time terms (a register, `.rt::peek`) - only `.rttrace`/`.rtassert` can evaluate it",
 		]);
 		// A definition may hold one; it is the use that decides.
-		const held = asm(
-			"FOO = .cpu::pc + 1\n.org $600\n.dbgtrace FOO\n.byte FOO\n",
-		);
+		const held = asm("FOO = .rt::pc + 1\n.org $600\n.rttrace FOO\n.byte FOO\n");
 		expect(held.messages).toEqual([
-			"A run-time expression is not data - only `.dbgtrace`/`.dbgassert` evaluate it",
+			"A run-time expression is not data - only `.rttrace`/`.rtassert` evaluate it",
 		]);
 		expect(held.debug.records[0]!.items).toEqual([["+", ["pc"], 1]]);
 		// Bare registers are operand syntax, not values.
@@ -281,7 +285,7 @@ describe("macros", () => {
 	test("a body directive substitutes params and records the body line", () => {
 		const { messages, debug } = asm(
 			".macro watch addr\n" +
-				'.dbgtrace "w=", .peek(addr)\n' +
+				'.rttrace "w=", .rt::peek(addr)\n' +
 				".endmacro\n" +
 				".org $0600\n" +
 				"watch $1234\n" +
@@ -293,15 +297,15 @@ describe("macros", () => {
 			address: 0x0600,
 			items: ["w=", ["peek", 0x1234]],
 			line: 2,
-			text: '.dbgtrace "w=", .peek(addr)',
+			text: '.rttrace "w=", .rt::peek(addr)',
 		});
 	});
 });
 
 describe("mergeDebugInfo", () => {
 	test("concatenates record lists, deduplicating shared file paths", () => {
-		const one = asm('.org $0600\n.dbgtrace "one"\nrts\n').debug;
-		const two = asm('.org $0700\n.dbgtrace "two"\nrts\n').debug;
+		const one = asm('.org $0600\n.rttrace "one"\nrts\n').debug;
+		const two = asm('.org $0700\n.rttrace "two"\nrts\n').debug;
 		const merged = mergeDebugInfo([one, two]);
 		expect(merged.version).toBe(1);
 		expect(merged.records.map((r) => r.address)).toEqual([0x0600, 0x0700]);
@@ -354,15 +358,15 @@ describe("mergeDebugInfo", () => {
 	});
 });
 
-describe(".dbgchannel", () => {
+describe(".rtchannel", () => {
 	test('sets the ambient channel; "" returns to unnamed', () => {
 		const { messages, debug } = asm(
 			".org $0600\n" +
-				'.dbgtrace "before"\n' +
-				'.dbgchannel "sio:read"\n' +
-				'.dbgtrace "during"\n' +
-				'.dbgchannel ""\n' +
-				'.dbgtrace "after"\n' +
+				'.rttrace "before"\n' +
+				'.rtchannel "sio:read"\n' +
+				'.rttrace "during"\n' +
+				'.rtchannel ""\n' +
+				'.rttrace "after"\n' +
 				"rts\n",
 		);
 		expect(messages).toEqual([]);
@@ -376,22 +380,22 @@ describe(".dbgchannel", () => {
 
 	test("pinned names keep their ! prefix", () => {
 		const { messages, debug } = asm(
-			'.dbgchannel "!boot:fatal"\n.org $0600\n.dbgtrace "x"\nrts\n',
+			'.rtchannel "!boot:fatal"\n.org $0600\n.rttrace "x"\nrts\n',
 		);
 		expect(messages).toEqual([]);
 		expect(debug.channels).toEqual(["!boot:fatal"]);
 		expect(debug.records[0]!.channel).toBe(0);
 	});
 
-	test(".dbgchannel() reads the ambient channel (push/pop restore)", () => {
+	test(".rtchannel() reads the ambient channel (push/pop restore)", () => {
 		const { messages, debug } = asm(
-			'.dbgchannel "outer"\n' +
-				".push .dbgchannel()\n" +
-				'.dbgchannel "inner"\n' +
+			'.rtchannel "outer"\n' +
+				".push .rtchannel()\n" +
+				'.rtchannel "inner"\n' +
 				".org $0600\n" +
-				'.dbgtrace "in"\n' +
-				".dbgchannel .pop()\n" +
-				'.dbgtrace "out"\n' +
+				'.rttrace "in"\n' +
+				".rtchannel .pop()\n" +
+				'.rttrace "out"\n' +
 				"rts\n",
 		);
 		expect(messages).toEqual([]);
@@ -400,15 +404,15 @@ describe(".dbgchannel", () => {
 	});
 
 	test("a non-string channel name is rejected", () => {
-		const { messages } = asm(".dbgchannel 5\n");
-		expect(messages).toEqual(["`.dbgchannel` requires a string name"]);
+		const { messages } = asm(".rtchannel 5\n");
+		expect(messages).toEqual(["`.rtchannel` requires a string name"]);
 	});
 });
 
 describe("conditional expressions in debug records", () => {
 	test("a runtime conditional folds to a lazy ternary node", () => {
 		const { messages, debug } = asm(
-			"vx = $80\n.org $0600\n.dbgtrace .cpu::eq ? .peek(vx) : .x\nrts\n",
+			"vx = $80\n.org $0600\n.rttrace .rt::eq ? .rt::peek(vx) : .x\nrts\n",
 		);
 		expect(messages).toEqual([]);
 		expect(debug.records[0]!.items).toEqual([
@@ -418,7 +422,7 @@ describe("conditional expressions in debug records", () => {
 
 	test("a static conditional folds to its taken branch", () => {
 		const { messages, debug } = asm(
-			".org $0600\n.dbgtrace 1 ? $11 : $22, .peek(0 ? 1 : 2)\nrts\n",
+			".org $0600\n.rttrace 1 ? $11 : $22, .rt::peek(0 ? 1 : 2)\nrts\n",
 		);
 		expect(messages).toEqual([]);
 		expect(debug.records[0]!.items).toEqual([0x11, ["peek", 2]]);
@@ -428,7 +432,7 @@ describe("conditional expressions in debug records", () => {
 describe("<= and >= in debug records", () => {
 	test("serialize like the other comparisons", () => {
 		const { messages, debug } = asm(
-			".org $0600\n.dbgassert .x <= 5\n.dbgassert .a >= $10\nrts\n",
+			".org $0600\n.rtassert .x <= 5\n.rtassert .a >= $10\nrts\n",
 		);
 		expect(messages).toEqual([]);
 		expect(debug.records[0]!.expr).toEqual(["<=", ["x"], 5]);

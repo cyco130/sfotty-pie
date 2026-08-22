@@ -154,6 +154,17 @@ export function callContextAt(
 			const prev = tokens[i - 1];
 			const prevIndex = i - 1;
 			if (prev && prevIndex !== headEnd) {
+				if (
+					prev.type === "identifier" &&
+					tokens[prevIndex - 1]?.type === "::" &&
+					tokens[prevIndex - 2]?.type === "rt"
+				) {
+					// `.rt::peek(` - a run-time function, registered by name.
+					frames.push(
+						frame("builtin", `.${prev.text}`, [prev.start, prev.end]),
+					);
+					continue;
+				}
 				if (prev.type === "identifier") {
 					// `ns::F(` - the callee path.
 					let callee = prev.text;

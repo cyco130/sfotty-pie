@@ -29,7 +29,7 @@ const USAGE =
 	"usage: spasm test [FILE_OR_DIR...] [--name TEXT] [--json] [-t TARGET] [--encoding ENCODING] [--lib PATH]... [--no-std-lib] [--host-command COMMAND] [--max-cycles N]\n";
 
 /** Why a test failed - one entry per cause. `file`/`line` locate it when
- * it has a place (a diagnostic, an `.expect`, a failed `.dbgassert`). */
+ * it has a place (a diagnostic, an `.expect`, a failed `.rtassert`). */
 export interface TestFailure {
 	kind: "diagnostic" | "expectation" | "assert" | "crash" | "timeout" | "host";
 	message: string;

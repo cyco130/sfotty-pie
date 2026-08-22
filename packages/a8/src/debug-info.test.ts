@@ -119,7 +119,7 @@ describe("attachDebugInfo", () => {
 		machine.cpu.A = 0x1f;
 		machine.ram[0x80] = 7;
 		const info = debugInfoOf(
-			'vx = $80\n.org $0600\nlda #$1f\n.dbgtrace "a=", .a, " vx=", .peek(vx)\nrts\n',
+			'vx = $80\n.org $0600\nlda #$1f\n.rttrace "a=", .a, " vx=", .rt::peek(vx)\nrts\n',
 		);
 		const logged: string[] = [];
 		const debug = attachDebugInfo(machine, info, (m) => logged.push(m));
@@ -138,7 +138,7 @@ describe("attachDebugInfo", () => {
 		// per-record observers would run them newest-first (the MMU's LIFO).
 		const machine = new FakeMachine();
 		const info = debugInfoOf(
-			'.org $0600\n.dbgtrace "one"\n.dbgtrace "two"\nrts\n',
+			'.org $0600\n.rttrace "one"\n.rttrace "two"\nrts\n',
 		);
 		const logged: string[] = [];
 		attachDebugInfo(machine, info, (m) => logged.push(m)).traces("*");
@@ -151,9 +151,9 @@ describe("attachDebugInfo", () => {
 		const machine = new FakeMachine();
 		const info = debugInfoOf(
 			".org $0600\n" +
-				'.dbgchannel "sio:read"\n.dbgtrace "read"\nrts\n' +
-				'.dbgchannel "sio:hot"\n.dbgtrace "hot"\nrts\n' +
-				'.dbgchannel ""\n.dbgtrace "plain"\nrts\n',
+				'.rtchannel "sio:read"\n.rttrace "read"\nrts\n' +
+				'.rtchannel "sio:hot"\n.rttrace "hot"\nrts\n' +
+				'.rtchannel ""\n.rttrace "plain"\nrts\n',
 		);
 		const logged: string[] = [];
 		const debug = attachDebugInfo(machine, info, (m) => logged.push(m));
@@ -184,8 +184,8 @@ describe("attachDebugInfo", () => {
 		const machine = new FakeMachine();
 		const info = debugInfoOf(
 			".org $0600\n" +
-				'.dbgchannel "fs"\n.dbgassert 0, "fs fail"\nrts\n' +
-				'.dbgchannel "!boot"\n.dbgtrace "pinned"\nrts\n',
+				'.rtchannel "fs"\n.rtassert 0, "fs fail"\nrts\n' +
+				'.rtchannel "!boot"\n.rttrace "pinned"\nrts\n',
 		);
 		const logged: string[] = [];
 		const debug = attachDebugInfo(machine, info, (m) => logged.push(m));
@@ -213,7 +213,7 @@ describe("attachDebugInfo", () => {
 		const machine = new FakeMachine();
 		machine.cpu.X = 5;
 		const info = debugInfoOf(
-			'.org $0600\n.dbgassert .x = 5, "x was ", .x\nrts\n',
+			'.org $0600\n.rtassert .x = 5, "x was ", .x\nrts\n',
 		);
 		const logged: string[] = [];
 		attachDebugInfo(machine, info, (m) => logged.push(m));
@@ -226,7 +226,7 @@ describe("attachDebugInfo", () => {
 		expect(logged).toHaveLength(1);
 		const lines = logged[0]!.split("\n");
 		expect(lines[0]).toBe(
-			'assert failed t.s:2: .dbgassert .x = 5, "x was ", .x',
+			'assert failed t.s:2: .rtassert .x = 5, "x was ", .x',
 		);
 		expect(lines[1]).toBe("x was $06");
 		expect(lines[2]).toContain("0600"); // the CPU status line
@@ -236,7 +236,7 @@ describe("attachDebugInfo", () => {
 		const machine = new FakeMachine();
 		for (let i = 0; i < 20; i++) machine.ram[0x0400 + i] = i;
 		const info = debugInfoOf(
-			'buf = $0400\n.org $0600\n.dbgtrace "buffer:", .dump(buf, 20)\nrts\n',
+			'buf = $0400\n.org $0600\n.rttrace "buffer:", .rt::dump(buf, 20)\nrts\n',
 		);
 		const logged: string[] = [];
 		attachDebugInfo(machine, info, (m) => logged.push(m)).traces("*");
@@ -265,7 +265,7 @@ describe("attachDebugInfo", () => {
 					items: [["bogus-op", 1]],
 					file: 0,
 					line: 1,
-					text: ".dbgtrace ???",
+					text: ".rttrace ???",
 				},
 			],
 		};
@@ -282,7 +282,7 @@ describe("attachDebugInfo", () => {
 	test("spec changes install and remove observers; remove() detaches all", () => {
 		const machine = new FakeMachine();
 		const info = debugInfoOf(
-			'.org $0600\n.dbgtrace "one"\nrts\n.dbgtrace "two"\n',
+			'.org $0600\n.rttrace "one"\nrts\n.rttrace "two"\n',
 		);
 		const logged: string[] = [];
 		const debug = attachDebugInfo(machine, info, (m) => logged.push(m));
@@ -303,7 +303,7 @@ describe("attachDebugInfo", () => {
 	test("list() shows specs and per-record state", () => {
 		const machine = new FakeMachine();
 		const info = debugInfoOf(
-			'.dbgchannel "sio"\n.org $0600\n.dbgtrace "x"\n.dbgassert 1\nrts\n',
+			'.rtchannel "sio"\n.org $0600\n.rttrace "x"\n.rtassert 1\nrts\n',
 		);
 		const debug = attachDebugInfo(machine, info, () => {});
 		debug.traces("sio");
@@ -319,7 +319,7 @@ describe("attachDebugInfo", () => {
 
 describe("parseDebugInfo", () => {
 	test("round-trips assembled output", () => {
-		const info = debugInfoOf('.org $0600\n.dbgtrace "hi"\nrts\n');
+		const info = debugInfoOf('.org $0600\n.rttrace "hi"\nrts\n');
 		const parsed = parseDebugInfo(JSON.stringify(info));
 		expect(parsed).toEqual(info);
 	});

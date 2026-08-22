@@ -2,7 +2,7 @@
 ; ways - 0 (they can't), 1 (they do), `.null` (it depends on run-time values:
 ; an index register, a pointer, or a size nobody knows) - and
 ; `assert_no_overlap` acts on the answer: an error, nothing, or a
-; `.dbgassert` that checks the effective ranges when the code runs. For the
+; `.rtassert` that checks the effective ranges when the code runs. For the
 ; copy and move macros; both operands are taken to be in one address space.
 ;
 ; A range is the bytes an instruction touches as data: `#n` and `a` touch
@@ -66,13 +66,13 @@ overlap_ranges(r1, r2) =
 ea_indexed(base, index) =
 	.int(base) < $100 ? (.int(base) + index) & $FF : (.int(base) + index) & $FFFF
 ea_xptr(ptr) =
-	.peek((.int(ptr) + .cpu::x) & $FF) + 256 * .peek((.int(ptr) + .cpu::x + 1) & $FF)
+	.rt::peek((.int(ptr) + .rt::x) & $FF) + 256 * .rt::peek((.int(ptr) + .rt::x + 1) & $FF)
 .export ea(op) =
 	.is_simple_operand(op) ? .int(op) :
-	.is_x_indexed_operand(op) ? ea_indexed(.operand_value(op), .cpu::x) :
-	.is_y_indexed_operand(op) ? ea_indexed(.operand_value(op), .cpu::y) :
-	.is_indirect_operand(op) ? .dpeek(.operand_value(op)) :
-	.is_indirect_y_indexed_operand(op) ? (.dpeek(.operand_value(op)) + .cpu::y) & $FFFF :
+	.is_x_indexed_operand(op) ? ea_indexed(.operand_value(op), .rt::x) :
+	.is_y_indexed_operand(op) ? ea_indexed(.operand_value(op), .rt::y) :
+	.is_indirect_operand(op) ? .rt::dpeek(.operand_value(op)) :
+	.is_indirect_y_indexed_operand(op) ? (.rt::dpeek(.operand_value(op)) + .rt::y) & $FFFF :
 	.is_x_indexed_indirect_operand(op) ? ea_xptr(.operand_value(op)) :
 	.error("ea: not a memory operand", op)
 
@@ -88,7 +88,7 @@ ea_xptr(ptr) =
 		.assert s1 != .null, "the size of `op1` is unknown - give `size1:`", op1
 		.assert s2 != .null, "the size of `op2` is unknown - give `size2:`", op2
 		.if s1 != .null && s2 != .null
-			.dbgassert ea(op1) + s1 <= ea(op2) || ea(op2) + s2 <= ea(op1), \
+			.rtassert ea(op1) + s1 <= ea(op2) || ea(op2) + s2 <= ea(op1), \
 				"`op1` and `op2` overlap at run time - op1 at ", ea(op1), ", op2 at ", ea(op2)
 		.endif
 	.endif

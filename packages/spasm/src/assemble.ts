@@ -147,7 +147,7 @@ export interface AssembleResult {
 	diagnostics: Message[];
 	/** A test build's lifted `.expect`s (see testing.ts); empty otherwise. */
 	expectations: Expectation[];
-	/** Runtime debug records (`.dbgtrace`/`.dbgassert`), for the sidecar. */
+	/** Runtime debug records (`.rttrace`/`.rtassert`), for the sidecar. */
 	debugInfo: DebugInfo;
 	/** Every segment of the converged pass: declared attributes and where it
 	 * landed (what `.segment(name)` reads), for tooling. */
@@ -2141,8 +2141,8 @@ function collect(
 			file: string;
 		}[] = [];
 		// The ambient debug channel - per module, lexical, reset per pass;
-		// "" is the unnamed channel. Set by `.dbgchannel`, read by the debug
-		// directives and the `.dbgchannel()` expression.
+		// "" is the unnamed channel. Set by `.rtchannel`, read by the debug
+		// directives and the `.rtchannel()` expression.
 		let debugChannel = "";
 		const hooks: StackHooks = {
 			currentSegment: () => logicalName,
@@ -2620,7 +2620,7 @@ function collect(
 						scope,
 						statement.expansionTrail,
 					);
-					// A `.dbgmark` is a record too: zero bytes at this address,
+					// A `.rtmark` is a record too: zero bytes at this address,
 					// capturing its expression when execution passes.
 					if (content.markToken) {
 						const keyword = content.markToken;
@@ -2975,7 +2975,7 @@ function collect(
 						locationOf(currentName),
 						report,
 						target,
-						// `.segment()`/`.dbgchannel()` read fine in a condition;
+						// `.segment()`/`.rtchannel()` read fine in a condition;
 						// `.pop` does not - later arms evaluate only when earlier
 						// ones fail, so the pop count would depend on arm selection.
 						// (Everything but `.pop`; the getters stay live through
@@ -3011,8 +3011,8 @@ function collect(
 						content.keywordToken.origin ?? moduleId,
 					);
 					break;
-				case "dbgtrace":
-				case "dbgassert": {
+				case "rttrace":
+				case "rtassert": {
 					// Zero bytes, no location advance: fold the expressions
 					// against this pass's env and record the run address. The
 					// records array was reset for this pass, so only the
@@ -3039,7 +3039,7 @@ function collect(
 						);
 					break;
 				}
-				case "dbgchannel": {
+				case "rtchannel": {
 					const env = scopedEnv(
 						moduleEnv(
 							moduleId,
@@ -3057,8 +3057,8 @@ function collect(
 					if (value === undefined) break;
 					if (typeof value !== "string") {
 						env.report(
-							Codes.DbgChannelType,
-							"`.dbgchannel` requires a string name",
+							Codes.RtChannelType,
+							"`.rtchannel` requires a string name",
 							getExpressionLocation(content.expression),
 							getExpressionOrigin(content.expression) ?? moduleId,
 						);
@@ -3858,7 +3858,7 @@ function forBodyLocalNames(
 	return into;
 }
 
-/** The `.segment()`/`.dbgchannel()`/`.pop` hooks a collect-time env carries;
+/** The `.segment()`/`.rtchannel()`/`.pop` hooks a collect-time env carries;
  *  see `EvalEnv`. */
 interface StackHooks {
 	currentSegment?: () => string;
@@ -4162,7 +4162,7 @@ function defineAssignmentInner(
 	// convergence) and written into the collect-time variable table, which
 	// is what reads consult from here on. Any value, dictionaries included -
 	// held whole, never lowered into entry symbols (they could go stale).
-	// `.dbgmark name [= expr]`: `name` is the run-time reading of the mark
+	// `.rtmark name [= expr]`: `name` is the run-time reading of the mark
 	// (`["mark", key]`); its expression is folded into the record where
 	// the statement is collected, not evaluated here.
 	if (assignment.markToken) {
@@ -4846,7 +4846,7 @@ function emitData(
 						: value.type === "runtime"
 							? ([
 									Codes.RuntimeOnlyTerm,
-									"A run-time expression is not data - only `.dbgtrace`/`.dbgassert` evaluate it",
+									"A run-time expression is not data - only `.rttrace`/`.rtassert` evaluate it",
 								] as const)
 							: value.type === "unique"
 								? ([

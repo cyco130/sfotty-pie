@@ -8,7 +8,7 @@ import {
 	type Message,
 	type MessageNote,
 	type Statement,
-	type TestBlock,
+	type TestContent,
 } from "./parser.ts";
 import { SourceFile } from "./source-file.ts";
 import { decodeStringLiteral } from "./value.ts";
@@ -100,8 +100,10 @@ export interface LoadedModule {
 	path: string;
 	sourceFile: SourceFile;
 	statements: Statement[];
-	/** Test blocks stripped from `statements` (see testing.ts). */
-	testBlocks?: TestBlock[];
+	/** Test-only content stripped from `statements` (see testing.ts):
+	 * `.test`, `.fixture`, `.setup`/`.teardown`, `.mock` - kept for the
+	 * unused lints, which count their mentions as uses. */
+	testContent?: TestContent[];
 	/** The parser's logical line breaks (see `ParsedModule.lineBreaks`). */
 	lineBreaks: readonly number[];
 	/** This module's resolved imports, in source order. */

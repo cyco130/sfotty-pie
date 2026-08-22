@@ -2994,13 +2994,35 @@ function collect(
 					break;
 				}
 				case "test-block":
-					// Root-level blocks were stripped or selected before this;
-					// one still here is nested where it cannot be.
+				case "fixture-block":
+				case "hook-block":
+					// Root-level containers were stripped or selected before
+					// this; one still here is nested where it cannot be.
+					{
+						const token =
+							content.type === "test-block"
+								? content.testToken
+								: content.type === "fixture-block"
+									? content.fixtureToken
+									: content.keywordToken;
+						report(
+							Codes.TestNotAtRoot,
+							`A \`.${token.type}\` block must be at the module's root`,
+							[token.start, token.end],
+							token.origin ?? moduleId,
+						);
+					}
+					break;
+				case "mock-directive":
+				case "mock-block":
+					// Lifted from the root and the selected test before this;
+					// anywhere else (a fixture, a macro, a nested block) is not
+					// a place a mock can apply from.
 					report(
-						Codes.TestNotAtRoot,
-						"A `.test` block must be at the module's root",
-						[content.testToken.start, content.testToken.end],
-						content.testToken.origin ?? moduleId,
+						Codes.MockPlacement,
+						"`.mock` goes at the module's root or directly inside a `.test` block",
+						[content.mockToken.start, content.mockToken.end],
+						content.mockToken.origin ?? moduleId,
 					);
 					break;
 				case "expect-directive":
@@ -5272,6 +5294,16 @@ function lint(
 					for (const key of macroNames.get(content.mnemonic.text) ?? []) {
 						mark(module, key);
 					}
+					// A namespaced call (`ns::m` - the mnemonic is the root, the
+					// members the path): the binding's module exports the macro
+					// - what the unused-import lint looks for.
+					const last = content.memberTokens?.at(-1);
+					if (last) {
+						const record = loaded
+							.find((m) => m.id === module)
+							?.imports.find((r) => r.binding === content.mnemonic.text);
+						if (record) mark(module, macroKey(record.id, last.text));
+					}
 					visitContentExpressions(content, (e) => mentionExpression(module, e));
 					break;
 				}
@@ -5285,11 +5317,16 @@ function lint(
 	// imports' and macros' legitimate users. Walked like a body - what the
 	// block itself binds is gone with it and must not record.
 	for (const module of loaded) {
-		for (const block of module.testBlocks ?? []) {
+		for (const content of module.testContent ?? []) {
+			// A mock's body is another module's text - its names resolve
+			// there, not here.
+			if (content.type === "mock-directive" || content.type === "mock-block") {
+				continue;
+			}
 			const bound = new Set<string>();
-			boundIn(block.body, bound);
+			boundIn(content.body, bound);
 			shadow.push(bound);
-			mentionStatements(module.id, block.body);
+			mentionStatements(module.id, content.body);
 			shadow.pop();
 		}
 	}

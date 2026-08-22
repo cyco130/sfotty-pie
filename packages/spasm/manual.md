@@ -944,6 +944,37 @@ A `.test "name"` ... `.endtest` block is skipped by normal assembly (parsed, so 
 
 A **static** test (`static: 1`) is assembled and laid out, nothing runs: it passes when its diagnostics are exactly the expected ones. `.expect "text"` stands right before the statement that must raise a diagnostic whose message contains `text` (a substring - quote the part that matters); any other error fails the test, and so does an `.expect` nothing met. Warnings are shown but don't fail a test.
 
+A file can share content between its tests with the other test-only root containers - all stripped by normal assembly exactly like `.test` blocks, all known at load time (none can come out of a macro):
+
+- `.fixture` ... `.endfixture` holds fakes, buffers, and helper routines: in a test build it is an ordinary `.group` starting in `.code` (switch segments inside as needed, `.zeropage` included), pulled in by reference, so a test pays only for the fixtures it touches.
+- `.setup` ... `.endsetup` and `.teardown` ... `.endteardown` are spliced before and after every test body in the file (the teardown before the routine's `rts`); a failure there fails the test like the body would.
+- `.mock "spec", "./fake.spasm"` replaces a module for the test build: whatever `"spec"` resolves to - through library paths, the standard library, anything - is served by the fake for _every_ importer in the build, transitively, so a library's internal use of the module is mocked too. Macros, dictionaries, and constants are mocked alike, and a fake missing an export the code uses gets the ordinary error at the use site. The one exception: imports made _from the fake itself_ see the real module, so a partial mock imports it and re-exports what it keeps. `.mock "spec"` ... `.endmock` holds the fake inline - a module of its own, with its own imports and exports - and is the usual form. At the file's root a mock applies to every test in the file; directly inside a `.test` it applies to that test only and overrides a root mock of the same spec. A mock that nothing in the build imports is a warning.
+
+```
+.mock "atari/sio"
+	.import "atari/sio" real          ; the real one
+	.export SIOV = real::SIOV
+	.export .macro read               ; the override
+		lda #0
+		clc
+	.endmacro
+.endmock
+
+.fixture
+	calls: .byte 0
+.endfixture
+
+.setup
+	lda #0
+	sta calls
+.endsetup
+
+.test "retries three times"
+	jsr disk::read_sector
+	.rtassert .rt::peek(calls) == 3
+.endtest
+```
+
 A **runtime** test runs the built program in the host emulator (the sfotty CLI today, `-t sfotty`; see [@sfotty-pie/cli](../cli/readme.md)). `.rtassert` is the assertion primitive: the test passes when the routine returns (`rts`) with every assertion holding, and fails on a failed assertion, a crash (an undefined opcode, an I/O access the host rejects), or running past its cycle budget - `--max-cycles` (default 10 million), or the block's own `cycles: N` (a decimal literal). After the name, `.test` takes keyword arguments only, in any order: `static:` and `cycles:`. Runtime tests may use `.expect` too - they are built like static ones first.
 
 ```sh
@@ -973,41 +1004,43 @@ If the pass cap is hit without convergence (rare - it requires pathological layo
 
 ## Directive reference
 
-| Directive                                                                  | Section                                                            |
-| -------------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| `.byte values...`                                                          | [Data and fill directives](#data-and-fill-directives)              |
-| `.word values...`                                                          | [Data and fill directives](#data-and-fill-directives)              |
-| `.res count`                                                               | [Data and fill directives](#data-and-fill-directives)              |
-| `.fill count, value`                                                       | [Data and fill directives](#data-and-fill-directives)              |
-| `.org address`                                                             | [Segments and output layout](#segments-and-output-layout)          |
-| `.segment "NAME"`                                                          | [Segments and output layout](#segments-and-output-layout)          |
-| `.define_segment "NAME"[, addrspace: id]`                                  | [Segments and output layout](#segments-and-output-layout)          |
-| `.code` `.rodata` `.data` `.bss` `.zeropage`                               | [Segments and output layout](#segments-and-output-layout)          |
-| `.emit "NAME"`                                                             | [Segments and output layout](#segments-and-output-layout)          |
-| `.emit_load "NAME"` / `.emplace_run "NAME"`                                | [Segments and output layout](#segments-and-output-layout)          |
-| `.emplace "NAME"`                                                          | [Segments and output layout](#segments-and-output-layout)          |
-| `.discard "NAME"`                                                          | [Segments and output layout](#segments-and-output-layout)          |
-| `.group` ... `.endgroup` / `.reference sym, ...`                           | [Reference-driven layout: groups](#reference-driven-layout-groups) |
-| `.segment_map dict` / `.import "m", segment_map: dict`                     | [Segment maps](#segment-maps)                                      |
-| `.ignore sym, ...`                                                         | [Lints](#lints)                                                    |
-| `.var name = expr` / `.set name = expr`                                    | [Settable symbols](#settable-symbols)                              |
-| `.if cond` / `.elseif cond` / `.else` / `.endif`                           | [Conditional assembly](#conditional-assembly)                      |
-| `.error message`                                                           | [Conditional assembly](#conditional-assembly)                      |
-| `.warning message`                                                         | [Conditional assembly](#conditional-assembly)                      |
-| `.import "spec"` / `.import "spec" name` / `.import "spec" { a, b }`       | [Modules](#modules)                                                |
-| `.export ...`                                                              | [Modules](#modules)                                                |
-| `{ a, b: c } = expr` (destructuring)                                       | [Destructuring](#destructuring)                                    |
-| `.library` / `.library name` (namespace module)                            | [Modules](#modules)                                                |
-| `.macro name params` ... `.endmacro`                                       | [Macros](#macros)                                                  |
-| `.out` (parameter marker)                                                  | [Macros](#macros)                                                  |
-| `name: contract = default` (parameter contract)                            | [Parameter contracts](#parameter-contracts)                        |
-| `.scope NAME` ... `.endscope`                                              | [Scopes](#scopes)                                                  |
-| `.outer::name` (one scope level out; chains)                               | [Scopes](#scopes)                                                  |
-| `_` (argument: take the default / discard an `.out`)                       | [Macros](#macros)                                                  |
-| `name := expr, size: n, addrsize: n, ...` (attribute tail)                 | [Integers and addresses](#integers-and-addresses)                  |
-| `.rttrace items...` / `.rtassert cond[, items...]`                         | [Run-time debugging](#run-time-debugging)                          |
-| `.rtchannel "name"` / `.rtmark name [= expr]`                              | [Run-time debugging](#run-time-debugging)                          |
-| `.test "name"[, static: 1][, cycles: N]` ... `.endtest` / `.expect "text"` | [Tests](#tests)                                                    |
+| Directive                                                                                | Section                                                            |
+| ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| `.byte values...`                                                                        | [Data and fill directives](#data-and-fill-directives)              |
+| `.word values...`                                                                        | [Data and fill directives](#data-and-fill-directives)              |
+| `.res count`                                                                             | [Data and fill directives](#data-and-fill-directives)              |
+| `.fill count, value`                                                                     | [Data and fill directives](#data-and-fill-directives)              |
+| `.org address`                                                                           | [Segments and output layout](#segments-and-output-layout)          |
+| `.segment "NAME"`                                                                        | [Segments and output layout](#segments-and-output-layout)          |
+| `.define_segment "NAME"[, addrspace: id]`                                                | [Segments and output layout](#segments-and-output-layout)          |
+| `.code` `.rodata` `.data` `.bss` `.zeropage`                                             | [Segments and output layout](#segments-and-output-layout)          |
+| `.emit "NAME"`                                                                           | [Segments and output layout](#segments-and-output-layout)          |
+| `.emit_load "NAME"` / `.emplace_run "NAME"`                                              | [Segments and output layout](#segments-and-output-layout)          |
+| `.emplace "NAME"`                                                                        | [Segments and output layout](#segments-and-output-layout)          |
+| `.discard "NAME"`                                                                        | [Segments and output layout](#segments-and-output-layout)          |
+| `.group` ... `.endgroup` / `.reference sym, ...`                                         | [Reference-driven layout: groups](#reference-driven-layout-groups) |
+| `.segment_map dict` / `.import "m", segment_map: dict`                                   | [Segment maps](#segment-maps)                                      |
+| `.ignore sym, ...`                                                                       | [Lints](#lints)                                                    |
+| `.var name = expr` / `.set name = expr`                                                  | [Settable symbols](#settable-symbols)                              |
+| `.if cond` / `.elseif cond` / `.else` / `.endif`                                         | [Conditional assembly](#conditional-assembly)                      |
+| `.error message`                                                                         | [Conditional assembly](#conditional-assembly)                      |
+| `.warning message`                                                                       | [Conditional assembly](#conditional-assembly)                      |
+| `.import "spec"` / `.import "spec" name` / `.import "spec" { a, b }`                     | [Modules](#modules)                                                |
+| `.export ...`                                                                            | [Modules](#modules)                                                |
+| `{ a, b: c } = expr` (destructuring)                                                     | [Destructuring](#destructuring)                                    |
+| `.library` / `.library name` (namespace module)                                          | [Modules](#modules)                                                |
+| `.macro name params` ... `.endmacro`                                                     | [Macros](#macros)                                                  |
+| `.out` (parameter marker)                                                                | [Macros](#macros)                                                  |
+| `name: contract = default` (parameter contract)                                          | [Parameter contracts](#parameter-contracts)                        |
+| `.scope NAME` ... `.endscope`                                                            | [Scopes](#scopes)                                                  |
+| `.outer::name` (one scope level out; chains)                                             | [Scopes](#scopes)                                                  |
+| `_` (argument: take the default / discard an `.out`)                                     | [Macros](#macros)                                                  |
+| `name := expr, size: n, addrsize: n, ...` (attribute tail)                               | [Integers and addresses](#integers-and-addresses)                  |
+| `.rttrace items...` / `.rtassert cond[, items...]`                                       | [Run-time debugging](#run-time-debugging)                          |
+| `.rtchannel "name"` / `.rtmark name [= expr]`                                            | [Run-time debugging](#run-time-debugging)                          |
+| `.fixture` ... `.endfixture` / `.setup` ... `.endsetup` / `.teardown` ... `.endteardown` | [Tests](#tests)                                                    |
+| `.mock "spec", "replacement"` / `.mock "spec"` ... `.endmock`                            | [Tests](#tests)                                                    |
+| `.test "name"[, static: 1][, cycles: N]` ... `.endtest` / `.expect "text"`               | [Tests](#tests)                                                    |
 
 ## Not yet implemented
 

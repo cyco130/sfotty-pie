@@ -572,6 +572,54 @@ class Parser {
 				};
 			}
 
+			// The other test-only root containers (see testing.ts):
+			// `.fixture` ... `.endfixture` - shared test content, a group in
+			// test builds; `.setup`/`.teardown` ... `.endsetup`/`.endteardown`
+			// - spliced around every test body in the file.
+			case "fixture": {
+				this.#consume();
+				this.#expect("newline");
+				const { body, endToken } = this.#testContainerBody("endfixture");
+				return { type: "fixture-block", fixtureToken: token, body, endToken };
+			}
+			case "setup":
+			case "teardown": {
+				this.#consume();
+				this.#expect("newline");
+				const { body, endToken } = this.#testContainerBody(
+					token.type === "setup" ? "endsetup" : "endteardown",
+				);
+				return { type: "hook-block", keywordToken: token, body, endToken };
+			}
+			// `.mock "spec", "replacement"` - a module mock by file; `.mock
+			// "spec"` ... `.endmock` - an inline mock module (its body is a
+			// module of its own, served by the test host).
+			case "mock": {
+				this.#consume();
+				const specToken = this.#expect("string");
+				if ((this.#token.type as TokenType) === ",") {
+					this.#consume();
+					const replacementToken = this.#expect("string");
+					return {
+						type: "mock-directive",
+						mockToken: token,
+						specToken,
+						replacementToken,
+					};
+				}
+				const headerNewline = this.#expect("newline");
+				const { body, endToken } = this.#testContainerBody("endmock");
+				return {
+					type: "mock-block",
+					mockToken: token,
+					specToken,
+					body,
+					endToken,
+					bodyStart: headerNewline.end,
+					bodyEnd: endToken.start,
+				};
+			}
+
 			// `.expect "text"` - see ExpectDirective.
 			case "expect": {
 				this.#consume();
@@ -818,6 +866,10 @@ class Parser {
 			case "endfor":
 			case "endrepeat":
 			case "endtest":
+			case "endfixture":
+			case "endsetup":
+			case "endteardown":
+			case "endmock":
 			case "endscope": {
 				const error = new ParseError(token, ["a statement"]);
 				error.code = Codes.StrayConditionalKeyword;
@@ -826,11 +878,9 @@ class Parser {
 						? "for"
 						: token.type === "endrepeat"
 							? "repeat"
-							: token.type === "endtest"
-								? "test"
-								: token.type === "endscope"
-									? "scope"
-									: "if"
+							: token.type.startsWith("end")
+								? token.type.slice(3)
+								: "if"
 				}\``;
 				throw error;
 			}
@@ -1256,6 +1306,21 @@ class Parser {
 		}
 
 		return head;
+	}
+
+	// The body of a test-only container: statements up to its end keyword.
+	#testContainerBody<T extends TokenType>(
+		end: T,
+	): { body: Statement[]; endToken: Token<T> } {
+		const body: Statement[] = [];
+		while (
+			(this.#token.type as TokenType) !== end &&
+			(this.#token.type as TokenType) !== "eof"
+		) {
+			const parsed = this.#bodyStatement();
+			if (parsed) body.push(parsed);
+		}
+		return { body, endToken: this.#expect(end) };
 	}
 
 	// A builtin call's argument list, the name token already consumed:
@@ -3122,6 +3187,10 @@ export interface ExpansionSite {
 export type StatementContent =
 	| ArgumentTouch
 	| TestBlock
+	| FixtureBlock
+	| HookBlock
+	| MockDirective
+	| MockBlock
 	| ExpectDirective
 	| Instruction
 	| Org
@@ -3859,6 +3928,56 @@ export interface TestBlock {
 	body: Statement[];
 	endtestToken: Token<"endtest">;
 }
+
+/** `.fixture` ... `.endfixture` - test-only shared content: stripped by
+ * normal assembly, a reference-pulled `.group` in a test build. */
+export interface FixtureBlock {
+	type: "fixture-block";
+	fixtureToken: Token<"fixture">;
+	body: Statement[];
+	endToken: Token<"endfixture">;
+}
+
+/** `.setup`/`.teardown` ... `.endsetup`/`.endteardown` - statements
+ * spliced before/after every test body in the file. */
+export interface HookBlock {
+	type: "hook-block";
+	keywordToken: Token<"setup" | "teardown">;
+	body: Statement[];
+	endToken: Token<"endsetup" | "endteardown">;
+}
+
+/** `.mock "spec", "replacement"` - in a test build, the module `spec`
+ * resolves to is served by `replacement` (a specifier resolved from this
+ * module) for every importer except the replacement itself. */
+export interface MockDirective {
+	type: "mock-directive";
+	mockToken: Token<"mock">;
+	specToken: Token<"string">;
+	replacementToken: Token<"string">;
+}
+
+/** `.mock "spec"` ... `.endmock` - an inline mock module: the body is a
+ * module of its own (scope, imports, exports), served by the test host
+ * as the enclosing file with everything outside `[bodyStart, bodyEnd)`
+ * blanked, so positions survive. */
+export interface MockBlock {
+	type: "mock-block";
+	mockToken: Token<"mock">;
+	specToken: Token<"string">;
+	body: Statement[];
+	endToken: Token<"endmock">;
+	bodyStart: number;
+	bodyEnd: number;
+}
+
+/** The statement contents only a test build keeps. */
+export type TestContent =
+	| TestBlock
+	| FixtureBlock
+	| HookBlock
+	| MockDirective
+	| MockBlock;
 
 /** `.expect "text"` inside a test block: the next statement must produce a
  * diagnostic whose message contains `text`. */

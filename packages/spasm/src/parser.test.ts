@@ -101,6 +101,14 @@ function content(c: StatementContent): string {
 			return `.test ${c.nameToken.text}${c.staticExpression ? ", static: " + expr(c.staticExpression) : ""} / ${c.body.length} statements`;
 		case "expect-directive":
 			return `.expect ${expr(c.message)}`;
+		case "fixture-block":
+			return `.fixture / ${c.body.length} statements`;
+		case "hook-block":
+			return `.${c.keywordToken.type} / ${c.body.length} statements`;
+		case "mock-directive":
+			return `.mock ${c.specToken.text}, ${c.replacementToken.text}`;
+		case "mock-block":
+			return `.mock ${c.specToken.text} / ${c.body.length} statements`;
 		case "destructure":
 			return `{ ${c.names
 				.map(

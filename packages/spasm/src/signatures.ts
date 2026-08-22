@@ -342,6 +342,52 @@ const SPECS: SignatureSpec[] = [
 	},
 	{ name: "endtest", kind: "block", params: [], doc: "Close a `.test` block." },
 	{
+		name: "fixture",
+		kind: "block",
+		params: [],
+		doc: "Open a fixture (`.endfixture` closes): test-only shared content - fakes, buffers, helpers - stripped by normal assembly and a reference-pulled `.group` in every test build of the file.",
+	},
+	{ name: "endfixture", kind: "block", params: [], doc: "Close a `.fixture`." },
+	{
+		name: "setup",
+		kind: "block",
+		params: [],
+		doc: "Open a setup block (`.endsetup` closes): statements run before every test body in the file.",
+	},
+	{ name: "endsetup", kind: "block", params: [], doc: "Close a `.setup`." },
+	{
+		name: "teardown",
+		kind: "block",
+		params: [],
+		doc: "Open a teardown block (`.endteardown` closes): statements run after every test body in the file, before its `rts`.",
+	},
+	{
+		name: "endteardown",
+		kind: "block",
+		params: [],
+		doc: "Close a `.teardown`.",
+	},
+	{
+		name: "mock",
+		kind: "block",
+		params: [
+			p("spec", "string", "the module to replace, as an import specifier"),
+			opt(
+				"replacement",
+				"string",
+				"inline",
+				"a specifier for the fake; absent: the block up to `.endmock` is the fake module",
+			),
+		],
+		doc: 'A module mock for test builds: every importer of `spec` (except the fake itself, so a fake can import and re-export the real one) gets the replacement. `.mock "spec", "./fake.spasm"` names a file; `.mock "spec"` ... `.endmock` holds the fake inline - a module of its own. At a file\'s root it applies to every test in the file; inside a `.test` to that test only, overriding a root mock of the same spec.',
+	},
+	{
+		name: "endmock",
+		kind: "block",
+		params: [],
+		doc: "Close an inline `.mock`.",
+	},
+	{
 		name: "scope",
 		kind: "block",
 		params: [p("name", "symbol")],

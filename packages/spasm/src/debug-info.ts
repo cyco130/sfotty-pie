@@ -1,10 +1,7 @@
 import { Codes } from "./codes.ts";
-import { bindArguments } from "./signature.ts";
-import { SIGNATURES } from "./signatures.ts";
 import {
 	aKind,
 	evaluate,
-	isBlankArgument,
 	isRuntimeValue,
 	runtimeConstant,
 	runtimeOperand,
@@ -259,113 +256,11 @@ export function finalizeDebugInfo(
 }
 
 /**
- * Fold one debug item: a literal string passes through; `.rt::dump(addr[, size])`
- * and `.rt::dump_text(addr[, size])` (the bytes as a hex block / as a quoted
- * string) are legal here (and only here) - the size defaults to the
- * address's own (`.sizeof(addr)`: a `size:` attribute, a label's auto-run
- * size, a segment's `::run`) when the address is static and sized; anything
- * else evaluates like any expression, a run-time value contributing its
- * tree.
+ * Fold one debug item: a literal string passes through; anything else
+ * evaluates like any expression, a run-time value contributing its tree
+ * (`.rt::bytes`/`.rt::text` blobs print as a hex block / quoted text).
  */
 function foldDebugItem(expr: Expression, env: EvalEnv): DebugItem | undefined {
-	const inner = unwrapGroups(expr);
-	if (
-		inner.type === "builtin-call" &&
-		(inner.nameToken.type === "dump" || inner.nameToken.type === "dump_text")
-	) {
-		const kind = inner.nameToken.type;
-		// Arguments by the registry signature: `address`, `size`, and for
-		// `.dump_text` the keyword-only `until:` (a terminator byte). Bound
-		// here rather than by the generic keyword normalization, which
-		// doesn't run for whole-item forms.
-		const spec = SIGNATURES.get(kind)!;
-		const bound = bindArguments(
-			spec.params.map((p) => ({
-				name: p.name,
-				hasDefault: p.default !== undefined,
-				keywordOnly: p.keywordOnly === true,
-			})),
-			inner.args.map((arg, i) => ({
-				value: arg,
-				name: inner.argNames[i] ?? undefined,
-				span: getExpressionLocation(arg),
-			})),
-			`\`.rt::${kind}\``,
-			getExpressionLocation(inner),
-			(code, message, span) =>
-				env.report(code, message, span, inner.nameToken.origin),
-			undefined,
-			isBlankArgument,
-		);
-		if (!bound) return undefined;
-		const addressExpr = bound[0]!;
-		const sizeExpr = bound[1];
-		const untilExpr = kind === "dump_text" ? bound[2] : undefined;
-		// `until:` - a byte value the text stops before; with it, `size:
-		// .null` means unbounded (the runtime caps it).
-		let until: DebugExpr | undefined;
-		if (untilExpr !== undefined) {
-			const value = evaluate(untilExpr, env);
-			if (value === undefined) return undefined;
-			if (typeof value !== "bigint" || value < 0n || value > 255n) {
-				env.report(
-					Codes.DumpSize,
-					"`.rt::dump_text` `until:` is the terminator byte value (0..255), not an address",
-					getExpressionLocation(untilExpr),
-					getExpressionOrigin(untilExpr),
-				);
-				return undefined;
-			}
-			until = runtimeConstant(value);
-		}
-		const addressValue = evaluate(addressExpr, env);
-		if (addressValue === undefined) return undefined; // strict-reported
-		let size: DebugExpr;
-		if (sizeExpr !== undefined) {
-			const sizeValue = evaluate(sizeExpr, env);
-			if (sizeValue === undefined) return undefined;
-			if (typeof sizeValue === "object" && sizeValue.type === "null") {
-				if (until === undefined) {
-					env.report(
-						Codes.DumpSize,
-						`\`.rt::${kind}\` needs a size - \`.null\` (unbounded) is only allowed with \`until:\``,
-						getExpressionLocation(sizeExpr),
-						getExpressionOrigin(sizeExpr),
-					);
-					return undefined;
-				}
-				size = -1;
-			} else {
-				const tree = runtimeOperand(sizeValue, sizeExpr, env);
-				if (tree === undefined) return undefined;
-				size = tree;
-			}
-		} else {
-			// No size: the address's own, when it is static and has one.
-			const address =
-				typeof addressValue === "object" && addressValue.type === "address"
-					? addressValue
-					: undefined;
-			if (address === undefined || address.size === null) {
-				env.report(
-					Codes.DumpSize,
-					isRuntimeValue(addressValue)
-						? `\`.rt::${kind}\` needs a size for a run-time address - \`.rt::${kind}(addr, count)\``
-						: `\`.rt::${kind}\` needs a size: the address has none - \`.rt::${kind}(addr, count)\`, or an address with \`size:\` / a label's run`,
-					getExpressionLocation(addressExpr),
-					getExpressionOrigin(addressExpr),
-				);
-				return undefined;
-			}
-			size = runtimeConstant(address.size);
-		}
-		const address = runtimeOperand(addressValue, addressExpr, env);
-		if (address === undefined) return undefined;
-		const item: DebugOp = [kind, address, size];
-		if (until !== undefined) item.push(until);
-		return item;
-	}
-
 	const value = evaluate(expr, env);
 	if (value === undefined) return 0; // unresolved; strict-reported
 	if (typeof value === "string") return value;
@@ -392,7 +287,19 @@ function foldDebugItem(expr: Expression, env: EvalEnv): DebugItem | undefined {
 export function foldDebugExpr(expr: Expression, env: EvalEnv): DebugExpr {
 	const value = evaluate(expr, env);
 	if (value === undefined) return 0; // unresolved; strict-reported
-	return runtimeOperand(value, expr, env) ?? 0;
+	return itemTree(value, expr, env) ?? 0;
+}
+
+/** A value's tree where bytes are welcome too (a mark's capture, an
+ * announcement's side): a blob contributes its tree, anything else goes
+ * through the numeric rules. */
+function itemTree(
+	value: Value,
+	expr: Expression,
+	env: EvalEnv,
+): DebugExpr | undefined {
+	if (isRuntimeValue(value) && value.blob) return value.tree;
+	return runtimeOperand(value, expr, env);
 }
 
 /**
@@ -468,10 +375,10 @@ function defaultAssertItems(condition: Expression, env: EvalEnv): DebugItem[] {
 		const subjectTree =
 			subjectValue === undefined
 				? undefined
-				: runtimeOperand(subjectValue, subjectExpr, env);
+				: itemTree(subjectValue, subjectExpr, env);
 		if (subjectTree !== undefined) items.push(subjectTree);
 		if (isRuntimeValue(otherValue) && otherValue !== undefined) {
-			const otherTree = runtimeOperand(otherValue, otherExpr, env);
+			const otherTree = itemTree(otherValue, otherExpr, env);
 			if (otherTree !== undefined)
 				items.push(` (${shown(otherExpr, otherValue)} is `, otherTree, ")");
 		}

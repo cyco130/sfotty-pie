@@ -74,11 +74,11 @@ describe("evaluateDebugExpr", () => {
 		expect(evaluateDebugExpr(["a"], machine)).toBe(0x1fn);
 		expect(evaluateDebugExpr(["z"], machine)).toBe(1n);
 		expect(evaluateDebugExpr(["n"], machine)).toBe(0n);
-		expect(evaluateDebugExpr(["peek", 0x80], machine)).toBe(0x34n);
-		expect(evaluateDebugExpr(["dpeek", 0x80], machine)).toBe(0x1234n);
+		expect(evaluateDebugExpr(["uint", 0x80, 1], machine)).toBe(0x34n);
+		expect(evaluateDebugExpr(["uint", 0x80, 2], machine)).toBe(0x1234n);
 		expect(evaluateDebugExpr(["+", ["a"], 1], machine)).toBe(0x20n);
-		expect(evaluateDebugExpr(["lo", ["dpeek", 0x80]], machine)).toBe(0x34n);
-		expect(evaluateDebugExpr(["hi", ["dpeek", 0x80]], machine)).toBe(0x12n);
+		expect(evaluateDebugExpr(["lo", ["uint", 0x80, 2]], machine)).toBe(0x34n);
+		expect(evaluateDebugExpr(["hi", ["uint", 0x80, 2]], machine)).toBe(0x12n);
 		expect(evaluateDebugExpr(["=", ["x"], 2], machine)).toBe(1n);
 		expect(evaluateDebugExpr(["num", "18446744073709551616"], machine)).toBe(
 			1n << 64n,
@@ -89,7 +89,7 @@ describe("evaluateDebugExpr", () => {
 		const machine = new FakeMachine();
 		machine.ram[0xffff] = 0x34;
 		machine.ram[0x0000] = 0x12;
-		expect(evaluateDebugExpr(["dpeek", 0xffff], machine)).toBe(0x1234n);
+		expect(evaluateDebugExpr(["uint", 0xffff, 2], machine)).toBe(0x1234n);
 	});
 
 	test("short-circuits like the assembler", () => {
@@ -119,7 +119,7 @@ describe("attachDebugInfo", () => {
 		machine.cpu.A = 0x1f;
 		machine.ram[0x80] = 7;
 		const info = debugInfoOf(
-			'vx = $80\n.org $0600\nlda #$1f\n.rttrace "a=", .a, " vx=", .rt::peek(vx)\nrts\n',
+			'vx = $80\n.org $0600\nlda #$1f\n.rttrace "a=", .a, " vx=", .rt::byte(vx)\nrts\n',
 		);
 		const logged: string[] = [];
 		const debug = attachDebugInfo(machine, info, (m) => logged.push(m));
@@ -236,7 +236,7 @@ describe("attachDebugInfo", () => {
 		const machine = new FakeMachine();
 		for (let i = 0; i < 20; i++) machine.ram[0x0400 + i] = i;
 		const info = debugInfoOf(
-			'buf = $0400\n.org $0600\n.rttrace "buffer:", .rt::dump(buf, 20)\nrts\n',
+			'buf = $0400\n.org $0600\n.rttrace "buffer:", .rt::bytes(buf, 20)\nrts\n',
 		);
 		const logged: string[] = [];
 		attachDebugInfo(machine, info, (m) => logged.push(m)).traces("*");

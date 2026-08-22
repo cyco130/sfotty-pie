@@ -159,9 +159,10 @@ export function callContextAt(
 					tokens[prevIndex - 1]?.type === "::" &&
 					tokens[prevIndex - 2]?.type === "rt"
 				) {
-					// `.rt::peek(` - a run-time function, registered by name.
+					// `.rt::byte(` - a run-time function, registered under its
+					// internal name (`rt_byte`).
 					frames.push(
-						frame("builtin", `.${prev.text}`, [prev.start, prev.end]),
+						frame("builtin", `.rt_${prev.text}`, [prev.start, prev.end]),
 					);
 					continue;
 				}

@@ -233,6 +233,8 @@ export const Codes = {
 	MockPlacement: "SP3070",
 	MockUnresolved: "SP3071",
 	MockUnused: "SP6007",
+	BlobOperator: "SP2106",
+	ReadSize: "SP2107",
 
 	// 5xxx - modules
 	ImportCycle: "SP5001",

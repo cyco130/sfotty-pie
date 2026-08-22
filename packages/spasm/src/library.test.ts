@@ -350,7 +350,7 @@ test("spasm/move: undecidable overlaps become run-time asserts (under -g)", asyn
 	expect(debug.records[1]!.expr).toEqual([
 		"!=",
 		0x700,
-		["+", ["&", ["+", ["dpeek", 0x80], ["y"]], 0xffff], 1],
+		["+", ["&", ["+", ["uint", 0x80, 2], ["y"]], 0xffff], 1],
 	]);
 	expect(debug.records[3]!.items[0]).toBe(
 		"mwa: the src pointer bump overlaps the dst pointer at run time",

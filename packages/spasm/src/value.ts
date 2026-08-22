@@ -181,6 +181,11 @@ export interface RuntimeValue {
 	 * formats it when the record fires. An item only: not a number, not
 	 * joinable with `+`. */
 	text?: true;
+	/** A run-time *blob* - `.rt::bytes`/`.rt::text` of memory: bytes read
+	 * when the record fires. An item (a hex block / quoted text), a mark's
+	 * value, an operand of `==`/`!=` (against another blob, a byte list, or
+	 * a string), or `.crc32`/`.sum`'s argument - never a number. */
+	blob?: "bytes" | "text";
 }
 
 /**

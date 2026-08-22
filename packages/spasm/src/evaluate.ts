@@ -503,7 +503,7 @@ export function evaluate(expr: Expression, env: EvalEnv): Value | undefined {
 			env.report(
 				Codes.UnknownRtKey,
 				`Unknown run-time term "${expr.member.text}" - a register (a/x/y/s/p/pc), ` +
-					`a flag (n/z/c/v/d/i/b), a condition (eq/ne/cs/cc/mi/pl/vs/vc), a counter (cycles/clocks), or peek/dpeek/dump/dump_text`,
+					`a flag (n/z/c/v/d/i/b), a condition (eq/ne/cs/cc/mi/pl/vs/vc), a counter (cycles/clocks), or byte/word/int/uint/bytes/text`,
 				getExpressionLocation(expr),
 				expr.rtToken.origin,
 			);
@@ -1675,34 +1675,22 @@ function evaluateBuiltin(
 	const name = expr.nameToken.type;
 	const span = getExpressionLocation(expr);
 	const origin = expr.nameToken.origin;
-	// The memory reads are run-time values (trees) like the registers. The
-	// dumps are whole trace items, never values.
-	if (name === "peek" || name === "dpeek") {
-		if (expr.args.length !== 1) {
-			env.report(
-				Codes.BuiltinArity,
-				`\`.rt::${name}\` takes 1 argument, got ${expr.args.length}`,
-				span,
-				origin,
-			);
-			return undefined;
-		}
-		const address = runtimeOperand(
-			evaluate(expr.args[0]!, env),
-			expr.args[0]!,
-			env,
-		);
-		if (address === undefined) return undefined;
-		return runtime([name, address]);
+	// The memory reads are run-time values (trees) like the registers.
+	// `.rt::byte(p)` / `.rt::word(p)` read one / two bytes unsigned;
+	// `.rt::int(p[, size])` / `.rt::uint(p[, size])` read `size` bytes
+	// little-endian, signed / unsigned, the size defaulting to the address's
+	// own (`size:`, a label's run) when it has one.
+	if (
+		name === "rt_byte" ||
+		name === "rt_word" ||
+		name === "rt_int" ||
+		name === "rt_uint"
+	) {
+		return rtRead(name, expr, env);
 	}
-	if (name === "dump" || name === "dump_text") {
-		env.report(
-			Codes.DumpPosition,
-			`\`.rt::${name}\` is a whole \`.rttrace\` item, not a value - it can't appear inside an expression`,
-			span,
-			origin,
-		);
-		return undefined;
+	// `.rt::bytes(p, n)` / `.rt::text(p, n[, until: b])`: run-time blobs.
+	if (name === "rt_bytes" || name === "rt_text") {
+		return rtBlob(name, expr, env);
 	}
 	// Spread arguments (`...list`, `...dict`): expand to value literals, then
 	// carry on as a plain call (the special forms above never get here with
@@ -2321,8 +2309,9 @@ function evaluateBuiltin(
 		let tree: DebugOp | undefined; // a run-time value: the host formats
 		if (typeof value === "bigint") number = value;
 		else if (isAddressValue(value)) number = value.base;
-		else if (isRuntimeValue(value) && !value.text) tree = value.tree;
-		else {
+		else if (isRuntimeValue(value) && !value.text && !value.blob) {
+			tree = value.tree;
+		} else {
 			env.report(
 				Codes.StrArgument,
 				`\`.${name}\` takes an integer or an address, not ${aKind(value)}`,
@@ -2396,6 +2385,8 @@ function evaluateBuiltin(
 		}
 		const value = evaluate(expr.args[0]!, env);
 		if (value === undefined) return undefined;
+		// Over run-time bytes: a run-time integer the host computes.
+		if (isRuntimeValue(value) && value.blob) return runtime([name, value.tree]);
 		let bytes: number[] | undefined;
 		if (name === "crc32" && typeof value === "string") {
 			const encoded = encodeText(
@@ -3903,9 +3894,12 @@ export function aKind(value: Value): string {
 	if (isEmpty(value)) return "an empty `{}`";
 	if (kind === "operand") return "an operand";
 	if (kind === "runtime") {
-		return (value as RuntimeValue).text
+		const rt = value as RuntimeValue;
+		return rt.text
 			? "a run-time string"
-			: "a run-time expression";
+			: rt.blob
+				? `run-time ${rt.blob}`
+				: "a run-time expression";
 	}
 	if (kind === "unique")
 		return `the unique value \`${(value as UniqueValue).name}\``;
@@ -3931,10 +3925,10 @@ function asNumber(
 	}
 	if (typeof value === "object") {
 		if (value.type === "runtime") {
-			if (value.text) return reportRuntimeText(expr, env);
+			if (value.text || value.blob) return reportRuntimeText(expr, env);
 			env.report(
 				Codes.RuntimeOnlyTerm,
-				"The expression has run-time terms (a register, `.rt::peek`) - only `.rttrace`/`.rtassert` can evaluate it",
+				"The expression has run-time terms (a register, `.rt::byte`) - only `.rttrace`/`.rtassert` can evaluate it",
 				getExpressionLocation(expr),
 				getExpressionOrigin(expr),
 			);
@@ -3983,6 +3977,214 @@ export function runtime(tree: DebugOp): RuntimeValue {
 	return { type: "runtime", tree };
 }
 
+/** The display name of a run-time function's internal builtin name. */
+function rtDisplay(name: string): string {
+	return `.rt::${name.replace(/^rt_/, "")}`;
+}
+
+/** `.rt::byte/word/int/uint` - a run-time integer read from memory. */
+function rtRead(
+	name: "rt_byte" | "rt_word" | "rt_int" | "rt_uint",
+	expr: Extract<Expression, { type: "builtin-call" }>,
+	env: EvalEnv,
+): Value | undefined {
+	const span = getExpressionLocation(expr);
+	const origin = expr.nameToken.origin;
+	const fixed = name === "rt_byte" ? 1n : name === "rt_word" ? 2n : undefined;
+	const maxArgs = fixed === undefined ? 2 : 1;
+	if (expr.args.length < 1 || expr.args.length > maxArgs) {
+		env.report(
+			Codes.BuiltinArity,
+			`\`${rtDisplay(name)}\` takes ${maxArgs === 1 ? "1 argument" : "1-2 arguments"}, got ${expr.args.length}`,
+			span,
+			origin,
+		);
+		return undefined;
+	}
+	const addressValue = evaluate(expr.args[0]!, env);
+	if (addressValue === undefined) return undefined;
+	let size = fixed;
+	if (size === undefined) {
+		const sizeExpr = expr.args[1];
+		if (sizeExpr !== undefined) {
+			const sizeValue = evaluate(sizeExpr, env);
+			if (sizeValue === undefined) return undefined;
+			if (typeof sizeValue !== "bigint" || sizeValue < 1n || sizeValue > 8n) {
+				env.report(
+					Codes.ReadSize,
+					`\`${rtDisplay(name)}\` size must be an integer from 1 to 8 bytes`,
+					getExpressionLocation(sizeExpr),
+					getExpressionOrigin(sizeExpr),
+				);
+				return undefined;
+			}
+			size = sizeValue;
+		} else if (isAddressValue(addressValue) && addressValue.size !== null) {
+			size = addressValue.size;
+		} else {
+			env.report(
+				Codes.ReadSize,
+				isRuntimeValue(addressValue)
+					? `\`${rtDisplay(name)}\` needs a size for a run-time address - \`${rtDisplay(name)}(addr, size)\``
+					: `\`${rtDisplay(name)}\` needs a size: the address has none - \`${rtDisplay(name)}(addr, size)\`, or an address with \`size:\` / a label's run`,
+				getExpressionLocation(expr.args[0]!),
+				getExpressionOrigin(expr.args[0]!),
+			);
+			return undefined;
+		}
+	}
+	const address = runtimeOperand(addressValue, expr.args[0]!, env);
+	if (address === undefined) return undefined;
+	return runtime([name === "rt_int" ? "int" : "uint", address, Number(size)]);
+}
+
+/** `.rt::bytes(p, n)` / `.rt::text(p, n[, until: b])` - a run-time blob:
+ * the size defaults to the address's own; `.null` with `until:` is
+ * unbounded (the host caps it). */
+function rtBlob(
+	name: "rt_bytes" | "rt_text",
+	expr: Extract<Expression, { type: "builtin-call" }>,
+	env: EvalEnv,
+): Value | undefined {
+	const kind = name === "rt_bytes" ? "bytes" : "text";
+	const shown = rtDisplay(name);
+	const spec = SIGNATURES.get(name)!;
+	const bound = bindArguments(
+		spec.params.map((p) => ({
+			name: p.name,
+			hasDefault: p.default !== undefined,
+			keywordOnly: p.keywordOnly === true,
+		})),
+		expr.args.map((arg, i) => ({
+			value: arg,
+			name: expr.argNames[i] ?? undefined,
+			span: getExpressionLocation(arg),
+		})),
+		`\`${shown}\``,
+		getExpressionLocation(expr),
+		(code, message, span) =>
+			env.report(code, message, span, expr.nameToken.origin),
+		undefined,
+		isBlankArgument,
+	);
+	if (!bound) return undefined;
+	const addressExpr = bound[0]!;
+	const sizeExpr = bound[1];
+	const untilExpr = kind === "text" ? bound[2] : undefined;
+	let until: DebugExpr | undefined;
+	if (untilExpr !== undefined) {
+		const value = evaluate(untilExpr, env);
+		if (value === undefined) return undefined;
+		if (typeof value !== "bigint" || value < 0n || value > 255n) {
+			env.report(
+				Codes.DumpSize,
+				`\`${shown}\` \`until:\` is the terminator byte value (0..255), not an address`,
+				getExpressionLocation(untilExpr),
+				getExpressionOrigin(untilExpr),
+			);
+			return undefined;
+		}
+		until = runtimeConstant(value);
+	}
+	const addressValue = evaluate(addressExpr, env);
+	if (addressValue === undefined) return undefined;
+	let size: DebugExpr;
+	if (sizeExpr !== undefined) {
+		const sizeValue = evaluate(sizeExpr, env);
+		if (sizeValue === undefined) return undefined;
+		if (typeof sizeValue === "object" && sizeValue.type === "null") {
+			if (until === undefined) {
+				env.report(
+					Codes.DumpSize,
+					`\`${shown}\` needs a size - \`.null\` (unbounded) is only allowed with \`until:\``,
+					getExpressionLocation(sizeExpr),
+					getExpressionOrigin(sizeExpr),
+				);
+				return undefined;
+			}
+			size = -1;
+		} else {
+			const tree = runtimeOperand(sizeValue, sizeExpr, env);
+			if (tree === undefined) return undefined;
+			size = tree;
+		}
+	} else if (isAddressValue(addressValue) && addressValue.size !== null) {
+		size = runtimeConstant(addressValue.size);
+	} else {
+		env.report(
+			Codes.DumpSize,
+			isRuntimeValue(addressValue)
+				? `\`${shown}\` needs a size for a run-time address - \`${shown}(addr, count)\``
+				: `\`${shown}\` needs a size: the address has none - \`${shown}(addr, count)\`, or an address with \`size:\` / a label's run`,
+			getExpressionLocation(addressExpr),
+			getExpressionOrigin(addressExpr),
+		);
+		return undefined;
+	}
+	const address = runtimeOperand(addressValue, addressExpr, env);
+	if (address === undefined) return undefined;
+	const tree: DebugOp = [kind, address, size];
+	if (until !== undefined) tree.push(until);
+	return { type: "runtime", tree, blob: kind };
+}
+
+/** A static value as the other side of a blob comparison: a byte list or
+ * a string (encoded through the target encoding) folds to a constant
+ * blob; a run-time value contributes its tree. */
+function blobOperand(
+	value: Value,
+	expr: Expression,
+	env: EvalEnv,
+): DebugExpr | undefined {
+	if (isRuntimeValue(value)) {
+		return value.text ? reportRuntimeText(expr, env) : value.tree;
+	}
+	let bytes: number[] | undefined;
+	if (typeof value === "string") {
+		const encoded = encodeText(value, (env.target ?? TARGETS.generic).encoding);
+		if (encoded.errors.length > 0) {
+			for (const error of encoded.errors) {
+				env.report(
+					Codes.EncodeError,
+					error,
+					getExpressionLocation(expr),
+					getExpressionOrigin(expr),
+				);
+			}
+			return undefined;
+		}
+		bytes = [...encoded.bytes];
+	} else {
+		const items = listEntries(value);
+		if (items !== undefined) {
+			bytes = [];
+			for (const item of items) {
+				if (item === undefined) return undefined;
+				if (typeof item !== "bigint" || item < -128n || item > 255n) {
+					env.report(
+						Codes.ByteListType,
+						"Bytes compare against a list of byte values (-128..255) or a string",
+						getExpressionLocation(expr),
+						getExpressionOrigin(expr),
+					);
+					return undefined;
+				}
+				bytes.push(Number(item & 0xffn));
+			}
+		}
+	}
+	if (bytes === undefined) {
+		env.report(
+			Codes.BlobOperator,
+			`Run-time bytes compare against bytes: another \`.rt::bytes\`/\`.rt::text\`, a mark, a byte list, or a string - not ${aKind(value)}`,
+			getExpressionLocation(expr),
+			getExpressionOrigin(expr),
+		);
+		return undefined;
+	}
+	return ["lit", ...bytes];
+}
+
 /** A run-time string: text the host formats when the record fires. */
 function runtimeText(tree: DebugOp): RuntimeValue {
 	return { type: "runtime", tree, text: true };
@@ -3993,7 +4195,7 @@ function runtimeText(tree: DebugOp): RuntimeValue {
 function reportRuntimeText(expr: Expression, env: EvalEnv): undefined {
 	env.report(
 		Codes.RuntimeText,
-		"A run-time string (`.str`/`.hex` of a run-time value) is text the emulator formats - it can only be a `.rttrace`/`.rtassert` item",
+		"A run-time string or bytes value (`.str`/`.hex` of a run-time value, `.rt::bytes`, `.rt::text`) is not a number - it can be a `.rttrace`/`.rtassert` item, and bytes compare with `==`/`!=`",
 		getExpressionLocation(expr),
 		getExpressionOrigin(expr),
 	);
@@ -4022,7 +4224,7 @@ export function runtimeConstant(value: bigint): DebugExpr {
 
 /**
  * A value as an operand of a run-time tree: an integer is a constant, an
- * address lowers to its base (`.rt::peek(label)` reads the place), a run-time
+ * address lowers to its base (`.rt::byte(label)` reads the place), a run-time
  * value contributes its tree. Anything else is the usual type error.
  */
 export function runtimeOperand(
@@ -4032,7 +4234,7 @@ export function runtimeOperand(
 ): DebugExpr | undefined {
 	if (value === undefined) return undefined;
 	if (isRuntimeValue(value)) {
-		return value.text ? reportRuntimeText(expr, env) : value.tree;
+		return value.text || value.blob ? reportRuntimeText(expr, env) : value.tree;
 	}
 	if (isAddressValue(value)) return runtimeConstant(value.base);
 	const number = asNumber(value, expr, env);
@@ -4056,6 +4258,24 @@ function runtimeInfix(
 			infixErrorOrigin(expr),
 		);
 		return undefined;
+	}
+	// Blobs: equality only, against bytes of some kind.
+	const lb = isRuntimeValue(lv) && lv.blob !== undefined;
+	const rb = isRuntimeValue(rv) && rv.blob !== undefined;
+	if (lb || rb) {
+		if (op !== "=" && op !== "!=") {
+			env.report(
+				Codes.BlobOperator,
+				`Run-time bytes (\`.rt::bytes\`/\`.rt::text\`) compare with \`==\` and \`!=\` only - not \`${op}\``,
+				infixErrorLocation(expr),
+				infixErrorOrigin(expr),
+			);
+			return undefined;
+		}
+		const l = blobOperand(lv, expr.left, env);
+		const r = blobOperand(rv, expr.right, env);
+		if (l === undefined || r === undefined) return undefined;
+		return runtime([op, l, r]);
 	}
 	const l = runtimeOperand(lv, expr.left, env);
 	const r = runtimeOperand(rv, expr.right, env);

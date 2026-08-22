@@ -78,7 +78,25 @@ export interface DebugTarget {
 	 * (`.rt::clocks`); absent on hosts without DMA. */
 	clocks?: () => number;
 	/** The values `.rtmark`s captured, by id - set up by `attachDebugInfo`. */
-	marks?: Map<string, bigint>;
+	marks?: Map<string, DebugValue>;
+}
+
+/** Bytes read by `.rt::bytes`/`.rt::text` (and a mark holding either):
+ * `text` says how they print (quoted) - they compare the same. */
+export interface DebugBytes {
+	bytes: Uint8Array;
+	text: boolean;
+	/** Where they were read, when they were (for hexdump row addresses). */
+	address?: number;
+}
+
+/** What a debug expression evaluates to: an integer (arbitrary precision
+ * here; the sidecar format guarantees signed 32-bit, hosts may extend) or
+ * bytes. */
+export type DebugValue = bigint | DebugBytes;
+
+export function isDebugBytes(value: DebugValue): value is DebugBytes {
+	return typeof value !== "bigint";
 }
 
 /** What a debug log line is: a trace, a failed assert, or a record that
@@ -234,7 +252,7 @@ export function attachDebugInfo(
 		...(given.glyphs !== undefined && { glyphs: given.glyphs }),
 		...(given.cycles && { cycles: () => given.cycles!() }),
 		...(given.clocks && { clocks: () => given.clocks!() }),
-		marks: new Map<string, bigint>(),
+		marks: new Map<string, DebugValue>(),
 	};
 
 	const enabled = (entry: DebugEntry): boolean => {
@@ -398,7 +416,7 @@ function fireRecord(
 		if (record.id === undefined) throw new Error("mark without an id");
 		target.marks?.set(
 			record.id,
-			record.expr === undefined ? 0n : evaluateDebugExpr(record.expr, target),
+			record.expr === undefined ? 0n : evaluateDebugValue(record.expr, target),
 		);
 		return;
 	}
@@ -423,20 +441,37 @@ function fireRecord(
 	);
 }
 
-/** Evaluate a folded debug expression against the live machine. */
+/** Evaluate a folded debug expression against the live machine, as a
+ * number; bytes where a number is needed are an error. */
 export function evaluateDebugExpr(
 	expr: DebugExpr,
 	target: DebugTarget,
 ): bigint {
+	const value = evaluateDebugValue(expr, target);
+	if (isDebugBytes(value)) {
+		throw new Error("bytes where a number is needed");
+	}
+	return value;
+}
+
+/** Evaluate a folded debug expression to its value: a number or bytes. */
+export function evaluateDebugValue(
+	expr: DebugExpr,
+	target: DebugTarget,
+): DebugValue {
 	if (typeof expr === "number") return BigInt(expr);
 	const [op, ...args] = expr;
-	const arg = (index: number): bigint => {
+	const operand = (index: number): DebugExpr => {
 		const value = args[index];
 		if (value === undefined || typeof value === "string") {
 			throw new Error(`\`${op}\` is missing operand ${index}`);
 		}
-		return evaluateDebugExpr(value, target);
+		return value;
 	};
+	const arg = (index: number): bigint =>
+		evaluateDebugExpr(operand(index), target);
+	const value = (index: number): DebugValue =>
+		evaluateDebugValue(operand(index), target);
 
 	const cpu = target.cpu;
 	switch (op) {
@@ -453,13 +488,13 @@ export function evaluateDebugExpr(
 		case "mark": {
 			const id = args[0];
 			if (typeof id !== "string") throw new Error("`mark` takes an id");
-			const value = target.marks?.get(id);
-			if (value === undefined) {
+			const stored = target.marks?.get(id);
+			if (stored === undefined) {
 				throw new Error(
 					`mark ${id.slice(id.lastIndexOf("\0") + 1)} was never reached`,
 				);
 			}
-			return value;
+			return stored;
 		}
 		case "num": {
 			const text = args[0];
@@ -495,13 +530,55 @@ export function evaluateDebugExpr(
 			return cpu.iFlag ? 1n : 0n;
 		case "b":
 			return cpu.bFlag ? 1n : 0n;
-		case "peek":
-			return BigInt(peek(target, Number(arg(0) & 0xffffn)));
-		case "dpeek": {
+		// Memory reads: `size` bytes little-endian, unsigned or signed.
+		case "uint":
+		case "int": {
 			const address = Number(arg(0) & 0xffffn);
-			return BigInt(
-				peek(target, address) | (peek(target, (address + 1) & 0xffff) << 8),
-			);
+			const size = Number(arg(1));
+			let result = 0n;
+			for (let i = size - 1; i >= 0; i--) {
+				result = (result << 8n) | BigInt(peek(target, address + i));
+			}
+			if (op === "int" && size > 0 && result >> BigInt(size * 8 - 1)) {
+				result -= 1n << BigInt(size * 8);
+			}
+			return result;
+		}
+		// Blobs: `size` bytes at an address (-1 = unbounded, with a
+		// terminator; never more than 4096, so a missing terminator can't
+		// run away); `text` stops before its terminator byte.
+		case "bytes":
+		case "text": {
+			const address = Number(arg(0) & 0xffffn);
+			const size = Number(arg(1));
+			const until =
+				op === "text" && args[2] !== undefined ? Number(arg(2) & 0xffn) : -1;
+			const limit = size < 0 ? 4096 : Math.min(size, 4096);
+			const bytes: number[] = [];
+			for (let i = 0; i < limit; i++) {
+				const byte = peek(target, address + i);
+				if (byte === until) break;
+				bytes.push(byte);
+			}
+			return { bytes: Uint8Array.from(bytes), text: op === "text", address };
+		}
+		case "lit":
+			return {
+				bytes: Uint8Array.from(
+					args.map((b) => (typeof b === "number" ? b & 0xff : 0)),
+				),
+				text: false,
+			};
+		case "crc32":
+		case "sum": {
+			const blob = value(0);
+			if (!isDebugBytes(blob)) throw new Error(`\`${op}\` takes bytes`);
+			if (op === "sum") {
+				let total = 0n;
+				for (const byte of blob.bytes) total += BigInt(byte);
+				return total;
+			}
+			return BigInt(crc32(blob.bytes));
 		}
 		// Unary (spasm semantics: arbitrary-precision, `lo`/`hi` mask bytes).
 		case "neg":
@@ -517,16 +594,30 @@ export function evaluateDebugExpr(
 		// The conditional: lazy like the assembler's - only the taken branch
 		// evaluates.
 		case "?":
-			return arg(0) !== 0n ? arg(1) : arg(2);
+			return arg(0) !== 0n ? value(1) : value(2);
 		// Binary. `&&`/`||` short-circuit like spasm's.
 		case "&&":
 			return arg(0) === 0n ? 0n : arg(1) === 0n ? 0n : 1n;
 		case "||":
 			return arg(0) !== 0n ? 1n : arg(1) !== 0n ? 1n : 0n;
+		// Equality is the one operator bytes take: same length, same bytes.
 		case "=":
-			return arg(0) === arg(1) ? 1n : 0n;
-		case "!=":
-			return arg(0) !== arg(1) ? 1n : 0n;
+		case "!=": {
+			const l = value(0);
+			const r = value(1);
+			let equal: boolean;
+			if (isDebugBytes(l) || isDebugBytes(r)) {
+				if (!isDebugBytes(l) || !isDebugBytes(r)) {
+					throw new Error("bytes compare with bytes only");
+				}
+				equal =
+					l.bytes.length === r.bytes.length &&
+					l.bytes.every((byte, i) => byte === r.bytes[i]);
+			} else {
+				equal = l === r;
+			}
+			return equal === (op === "=") ? 1n : 0n;
+		}
 		case "<":
 			return arg(0) < arg(1) ? 1n : 0n;
 		case ">":
@@ -549,9 +640,9 @@ export function evaluateDebugExpr(
 			return arg(0) | arg(1);
 		case "<<":
 		case ">>": {
-			const count = arg(1);
-			if (count < 0n) throw new Error("Negative shift count");
-			return op === "<<" ? arg(0) << count : arg(0) >> count;
+			const shift = arg(1);
+			if (shift < 0n) throw new Error("Negative shift count");
+			return op === "<<" ? arg(0) << shift : arg(0) >> shift;
 		}
 		case "/":
 		case "%": {
@@ -562,6 +653,18 @@ export function evaluateDebugExpr(
 		default:
 			throw new Error(`Unknown operator \`${op}\``);
 	}
+}
+
+/** IEEE CRC-32, as spasm's static `.crc32`. */
+function crc32(bytes: Uint8Array): number {
+	let crc = 0xffffffff;
+	for (const byte of bytes) {
+		crc ^= byte;
+		for (let i = 0; i < 8; i++) {
+			crc = crc & 1 ? (crc >>> 1) ^ 0xedb88320 : crc >>> 1;
+		}
+	}
+	return (crc ^ 0xffffffff) >>> 0;
 }
 
 function peek(target: DebugTarget, address: number): number {
@@ -578,8 +681,8 @@ export function formatDebugValue(value: bigint): string {
 }
 
 // Format a record's items: strings verbatim and expression values run
-// together on one line (labels are written with their own spacing); a
-// `.dump` breaks out as its own block of hex rows.
+// together on one line (labels are written with their own spacing); bytes
+// break out as their own block of hex rows, text prints inline, quoted.
 function formatItems(
 	items: readonly DebugItem[],
 	target: DebugTarget,
@@ -591,52 +694,31 @@ function formatItems(
 			current += item;
 			continue;
 		}
-		if (
-			Array.isArray(item) &&
-			(item[0] === "dump" || item[0] === "dump_text")
-		) {
-			const [kind, addressExpr, sizeExpr, untilExpr] = item;
-			const address =
-				typeof addressExpr === "string" || addressExpr === undefined
-					? 0
-					: Number(evaluateDebugExpr(addressExpr, target) & 0xffffn);
-			// `size` -1 = unbounded (a `.dump_text` with a terminator).
-			const size =
-				typeof sizeExpr === "string" || sizeExpr === undefined
-					? 0
-					: Number(evaluateDebugExpr(sizeExpr, target));
-			if (kind === "dump_text") {
-				// Inline, quoted: the bytes as text - up to `size`, stopping
-				// before the terminator byte when one is given (never more
-				// than 4096 bytes, so a missing terminator can't run away).
-				const until =
-					typeof untilExpr === "string" || untilExpr === undefined
-						? undefined
-						: Number(evaluateDebugExpr(untilExpr, target) & 0xffn);
-				const limit = size < 0 ? 4096 : Math.min(size, 4096);
-				const bytes: number[] = [];
-				for (let i = 0; i < limit; i++) {
-					const byte = peek(target, address + i);
-					if (byte === until) break;
-					bytes.push(byte);
-				}
-				current += `"${formatText(bytes, target.glyphs)}"`;
-				continue;
-			}
-			if (current) {
-				lines.push(current);
-				current = "";
-			}
-			lines.push(
-				...hexdumpLines((a) => peek(target, a), address, size, target.glyphs),
-			);
-			continue;
-		}
 		if (Array.isArray(item) && item[0] === "str") {
 			current += formatRuntimeString(item, target);
 			continue;
 		}
-		current += formatDebugValue(evaluateDebugExpr(item, target));
+		const value = evaluateDebugValue(item, target);
+		if (!isDebugBytes(value)) {
+			current += formatDebugValue(value);
+			continue;
+		}
+		if (value.text) {
+			current += `"${formatText([...value.bytes], target.glyphs)}"`;
+			continue;
+		}
+		if (current) {
+			lines.push(current);
+			current = "";
+		}
+		lines.push(
+			...hexdumpLines(
+				(a) => value.bytes[a - (value.address ?? 0)] ?? 0,
+				value.address ?? 0,
+				value.bytes.length,
+				target.glyphs,
+			),
+		);
 	}
 	if (current) lines.push(current);
 	return lines;

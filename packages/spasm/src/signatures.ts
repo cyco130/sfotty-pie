@@ -35,6 +35,9 @@ export interface ParamSpec {
 export interface SignatureSpec {
 	/** The dotted name, without the dot - or the user macro/function's name. */
 	name: string;
+	/** How the name is shown when it differs from `.name` (`.rt::byte` for
+	 * the internal `rt_byte`). */
+	display?: string;
 	/** `macro`: a user statement macro; `function`: a user expression macro. */
 	kind: "directive" | "builtin" | "block" | "form" | "macro" | "function";
 	params: readonly ParamSpec[];
@@ -494,7 +497,7 @@ const SPECS: SignatureSpec[] = [
 			p(
 				"items",
 				"items",
-				"strings, run-time expressions, `.rt::dump(...)`, `.rt::dump_text(...)`",
+				"strings, run-time expressions, `.rt::bytes(...)`, `.rt::text(...)`",
 			),
 		],
 		doc: "A trace record at this address (debug sidecar; prints under an emulator with `-g`).",
@@ -532,7 +535,7 @@ const SPECS: SignatureSpec[] = [
 		name: "rt",
 		kind: "form",
 		params: [],
-		doc: "The run-time terms, values only `.rttrace`/`.rtassert` can evaluate: registers `.rt::a/x/y/s/p/pc` (`.a`/`.x`/`.y` for short), flags `n/z/c/v/d/i/b`, conditions `eq/ne/cs/cc/mi/pl/vs/vc`, counters `cycles` (CPU cycles executed since reset, DMA halts excluded) and `clocks` (machine cycles elapsed, halts included - a8 only); memory `.rt::peek(p)`, `.rt::dpeek(p)`, `.rt::dump(p, n)`, `.rt::dump_text(p, n)`.",
+		doc: "The run-time terms, values only `.rttrace`/`.rtassert` can evaluate: registers `.rt::a/x/y/s/p/pc` (`.a`/`.x`/`.y` for short), flags `n/z/c/v/d/i/b`, conditions `eq/ne/cs/cc/mi/pl/vs/vc`, counters `cycles` (CPU cycles executed since reset, DMA halts excluded) and `clocks` (machine cycles elapsed, halts included - a8 only); memory `.rt::byte(p)`, `.rt::word(p)`, `.rt::int(p[, size])`, `.rt::uint(p[, size])`, blobs `.rt::bytes(p, n)`, `.rt::text(p, n)`.",
 	},
 	{
 		name: "target",
@@ -848,7 +851,7 @@ const SPECS: SignatureSpec[] = [
 			opt("base", "integer", "10", "2..36"),
 			opt("min_length", "integer", "0", "left zero-padding"),
 		],
-		doc: "An integer or address as text. Of a run-time value (`.str(.a)`, `.str(.rt::dpeek(p))`), a run-time string the emulator formats - a `.rttrace`/`.rtassert` item only.",
+		doc: "An integer or address as text. Of a run-time value (`.str(.a)`, `.str(.rt::word(p))`), a run-time string the emulator formats - a `.rttrace`/`.rtassert` item only.",
 		returns: "string",
 	},
 	{
@@ -934,33 +937,60 @@ const SPECS: SignatureSpec[] = [
 			returns: "integer",
 		}),
 	),
-	// Run-time terms
+	// Run-time terms - `.rt::` members; the internal names keep clear of
+	// `.byte`/`.int`.
 	{
-		name: "peek",
+		name: "rt_byte",
+		display: ".rt::byte",
 		kind: "builtin",
 		params: [p("address", "expression")],
-		doc: "The byte at an address at run time - a run-time value, for `.rttrace`/`.rtassert`.",
+		doc: "The byte at an address at run time (unsigned) - a run-time value, for `.rttrace`/`.rtassert`.",
 		returns: "integer",
 	},
 	{
-		name: "dpeek",
+		name: "rt_word",
+		display: ".rt::word",
 		kind: "builtin",
 		params: [p("address", "expression")],
-		doc: "The word at an address at run time - a run-time value, for `.rttrace`/`.rtassert`.",
+		doc: "The little-endian word at an address at run time (unsigned) - a run-time value.",
 		returns: "integer",
 	},
 	{
-		name: "dump",
+		name: "rt_int",
+		display: ".rt::int",
+		kind: "builtin",
+		params: [
+			p("address", "expression"),
+			opt("size", "integer", ".sizeof(address)", "1..8 bytes, little-endian"),
+		],
+		doc: "A signed integer read from memory at run time: `size` bytes, little-endian, the size defaulting to the address's own (`size:`, a label's run).",
+		returns: "integer",
+	},
+	{
+		name: "rt_uint",
+		display: ".rt::uint",
+		kind: "builtin",
+		params: [
+			p("address", "expression"),
+			opt("size", "integer", ".sizeof(address)", "1..8 bytes, little-endian"),
+		],
+		doc: "An unsigned integer read from memory at run time: `size` bytes, little-endian, the size defaulting to the address's own.",
+		returns: "integer",
+	},
+	{
+		name: "rt_bytes",
+		display: ".rt::bytes",
 		kind: "builtin",
 		params: [
 			p("address", "address"),
 			opt("size", "integer", ".sizeof(address)"),
 		],
-		doc: "A `.rttrace` item: a hex dump of memory at run time.",
-		returns: "item",
+		doc: "The bytes at an address at run time - a run-time blob: a hex block as a `.rttrace` item, a mark's value (a snapshot), an operand of `==`/`!=` against another blob, a byte list, or a string, or `.crc32`/`.sum`'s argument.",
+		returns: "bytes",
 	},
 	{
-		name: "dump_text",
+		name: "rt_text",
+		display: ".rt::text",
 		kind: "builtin",
 		params: [
 			p("address", "address"),
@@ -973,12 +1003,12 @@ const SPECS: SignatureSpec[] = [
 			kw(
 				"until",
 				"integer",
-				".null",
-				"a terminator byte value (0..255): the text stops before it",
+				"none",
+				"a terminator byte value: the text stops before it",
 			),
 		],
-		doc: "A `.rttrace` item: memory as quoted text at run time, up to `size` bytes and/or a terminator.",
-		returns: "item",
+		doc: "Text at an address at run time - a run-time blob that prints quoted and compares like `.rt::bytes` (against a string, encoded through the target encoding).",
+		returns: "bytes",
 	},
 ];
 
@@ -1032,12 +1062,12 @@ export function formatSignatureParts(spec: SignatureSpec): {
 	}
 	const head =
 		spec.kind === "builtin"
-			? `.${spec.name}(`
+			? `${spec.display ?? "." + spec.name}(`
 			: spec.kind === "function"
 				? `${spec.name}(`
 				: spec.kind === "macro"
 					? `${spec.name}${shown.length ? " " : ""}`
-					: `.${spec.name}${shown.length ? " " : ""}`;
+					: `${spec.display ?? "." + spec.name}${shown.length ? " " : ""}`;
 	const params: [number, number][] = [];
 	let label = head;
 	shown.forEach((text, index) => {

@@ -288,10 +288,17 @@ const RT_KEY_COMPLETIONS: CompletionCandidate[] = [
 		kind: KIND.field,
 		detail: "flag",
 	})),
-	...["peek", "dpeek", "dump", "dump_text"].map((name) => ({
+	...Object.entries({
+		byte: "a byte of memory, unsigned",
+		word: "a little-endian word of memory, unsigned",
+		int: "memory as a signed integer (size: the address's, or given)",
+		uint: "memory as an unsigned integer",
+		bytes: "bytes of memory - a blob: hex block, snapshot, ==",
+		text: "text in memory - a blob that prints quoted",
+	}).map(([name, detail]) => ({
 		label: name,
 		kind: KIND.function,
-		detail: "run-time memory",
+		detail,
 		insertText: name + "($0)",
 		snippet: true,
 	})),
@@ -393,6 +400,7 @@ function expressionCompletions(
 	// The expression builtins: operand constructors/predicates, value
 	// predicates, `.segment()`, `.pop()`.
 	for (const name of BUILTIN_NAMES) {
+		if (name.startsWith("rt_")) continue; // `.rt::` members, offered there
 		out.set("." + name, {
 			label: "." + name,
 			kind: KIND.keyword,

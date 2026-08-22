@@ -1680,18 +1680,9 @@ class Parser {
 			case "map":
 			case "filter":
 			case "reduce":
-			case "peek":
-			case "dpeek":
-			case "dump":
-			case "dump_text":
 			case "addressing_mode_name":
 			case "operand_value": {
 				this.#consume();
-				if (RT_TERMS.has(token.type)) {
-					const error = new ParseError(token, []);
-					error.message = `\`.${token.type}\` is a run-time term - write \`.rt::${token.type}(...)\``;
-					throw error;
-				}
 				return this.#builtinCall(token as Token<BuiltinName>);
 			}
 
@@ -1719,13 +1710,15 @@ class Parser {
 					throw new ParseError(member, ["a run-time term name"]);
 				}
 				this.#consume();
-				// `.rt::peek(p)` and the other run-time functions: the member
+				// `.rt::byte(p)` and the other run-time functions: the member
 				// names the builtin, parsed like `.name(` with the member as
 				// its name token.
-				if (member.type === "identifier" && RT_TERMS.has(member.text)) {
+				const internal =
+					member.type === "identifier" ? RT_TERMS.get(member.text) : undefined;
+				if (internal) {
 					return this.#builtinCall({
 						...member,
-						type: member.text as RtTerm,
+						type: internal,
 					} as Token<BuiltinName>);
 				}
 				return {
@@ -3702,27 +3695,39 @@ export const BUILTIN_NAMES = [
 	"map",
 	"filter",
 	"reduce",
-	"peek",
-	"dpeek",
-	"dump",
-	"dump_text",
+	"rt_byte",
+	"rt_word",
+	"rt_int",
+	"rt_uint",
+	"rt_bytes",
+	"rt_text",
 ] as const;
 
 export type BuiltinName = (typeof BUILTIN_NAMES)[number];
 
-/** The run-time functions, members of `.rt::` (`.rt::peek(p)`). */
-export const RT_TERMS: ReadonlySet<string> = new Set([
-	"peek",
-	"dpeek",
-	"dump",
-	"dump_text",
+/** The run-time functions, members of `.rt::` (`.rt::byte(p)`), by their
+ * member name -> the builtin's internal name (`.byte`/`.int` are taken
+ * by the data directive and the constructor). */
+export const RT_TERMS: ReadonlyMap<string, RtTerm> = new Map([
+	["byte", "rt_byte"],
+	["word", "rt_word"],
+	["int", "rt_int"],
+	["uint", "rt_uint"],
+	["bytes", "rt_bytes"],
+	["text", "rt_text"],
 ]);
-export type RtTerm = "peek" | "dpeek" | "dump" | "dump_text";
+export type RtTerm =
+	| "rt_byte"
+	| "rt_word"
+	| "rt_int"
+	| "rt_uint"
+	| "rt_bytes"
+	| "rt_text";
 
 /** The builtins that are plain functions of their argument values - the
  * ones a bare `.name` denotes as a value. The rest are special forms:
  * `.error`/`.warning` (an unevaluated anchor), `.final` (a symbol's
- * identity), the run-time terms (`.peek`, `.dpeek`, `.dump`, `.dump_text`),
+ * identity), the run-time terms (`.rt::byte` and friends),
  * and `.pop` (a side effect). */
 export const VALUE_BUILTINS: ReadonlySet<string> = new Set(
 	BUILTIN_NAMES.filter(
@@ -3731,10 +3736,12 @@ export const VALUE_BUILTINS: ReadonlySet<string> = new Set(
 				"error",
 				"warning",
 				"final",
-				"peek",
-				"dpeek",
-				"dump",
-				"dump_text",
+				"rt_byte",
+				"rt_word",
+				"rt_int",
+				"rt_uint",
+				"rt_bytes",
+				"rt_text",
 				"pop",
 			].includes(name),
 	),

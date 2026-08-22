@@ -88,12 +88,12 @@ pointers_collide(src, dst) = \
 ea_indexed(base, index) = \
 	.int(base) < $100 ? (.int(base) + index) & $FF : (.int(base) + index) & $FFFF
 ea_xptr(ptr) = \
-	.rt::peek((.int(ptr) + .rt::x) & $FF) + 256 * .rt::peek((.int(ptr) + .rt::x + 1) & $FF)
+	.rt::byte((.int(ptr) + .rt::x) & $FF) + 256 * .rt::byte((.int(ptr) + .rt::x + 1) & $FF)
 ea(op) = \
 	.is_simple_operand(op) ? .int(op) : \
 	.is_x_indexed_operand(op) ? ea_indexed(.operand_value(op), .rt::x) : \
 	.is_y_indexed_operand(op) ? ea_indexed(.operand_value(op), .rt::y) : \
-	.is_indirect_y_indexed_operand(op) ? (.rt::dpeek(.operand_value(op)) + .rt::y) & $FFFF : \
+	.is_indirect_y_indexed_operand(op) ? (.rt::word(.operand_value(op)) + .rt::y) & $FFFF : \
 	.is_x_indexed_indirect_operand(op) ? ea_xptr(.operand_value(op)) : \
 	.error("ea: not a memory operand", op)
 xptr_gap(ix, other) = (ptr_of(ix) + .rt::x - ptr_of(other)) & $FF

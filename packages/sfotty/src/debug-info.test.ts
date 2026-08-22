@@ -115,7 +115,7 @@ describe("debug-info runtime", () => {
 		m.ram[0x80] = 0x34;
 		m.ram[0x81] = 0x12;
 		m.cpu.A = 0x10;
-		expect(evaluateDebugExpr(["+", ["a"], ["dpeek", 0x80]], m)).toBe(0x1244n);
+		expect(evaluateDebugExpr(["+", ["a"], ["uint", 0x80, 2]], m)).toBe(0x1244n);
 		m.ram.set([0x41, 0x42, 0x00, 0x7f], 0x200);
 		expect(hexdumpLines(m.peek, 0x200, 4)).toEqual([
 			"0200  41 42 00 7f                                      |AB..|",
@@ -136,7 +136,7 @@ describe("debug-info runtime", () => {
 				{
 					address: 0x400,
 					kind: "trace",
-					items: ["s=", ["dump_text", 0x300, 7], " done"],
+					items: ["s=", ["text", 0x300, 7], " done"],
 					file: 0,
 					line: 1,
 					text: "",
@@ -168,7 +168,7 @@ describe("debug-info runtime", () => {
 				{
 					address: 0x400,
 					kind: "trace",
-					items: [["dump_text", 0x300, -1, 0], "|", ["dump_text", 0x300, 1, 0]],
+					items: [["text", 0x300, -1, 0], "|", ["text", 0x300, 1, 0]],
 					file: 0,
 					line: 1,
 					text: "",

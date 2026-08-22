@@ -122,7 +122,7 @@ Multi-line data tables are conventionally written as repeated `.byte` lines inst
 - Strings concatenate with `+` and compare with `=`/`!=`; `.slice(s, start, end:, count:)` takes a sub-string by _character_ (the list rules: negative counts from the end, bounds clamp) - `.slice("D1:FOO.TXT", 3)` is `"FOO.TXT"`, `.slice(name, -4) = ".TXT"` tests a suffix. `.length(s)` counts _encoded bytes_ (its job is buffer sizing), which equals characters for ASCII only.
 - Character literals use single quotes: `'A'` is the number 65. A character literal is a single byte in the target encoding (currently UTF-8), so `'ü'`, which encodes to two bytes, is an error.
 
-Integers and addresses render as text with `.str(value, base = 10, min_length = 0)`: the digits in `base` (2-36), left-padded with zeros to `min_length` (a negative integer keeps its `-`); `.hex(value, min_length?)` is base 16 with `min_length` defaulting to the even length at or above the digits - `.hex(1)` is `"01"`, `.hex($123)` is `"0123"` - and an explicit `0` drops the padding. For messages and generated names (`.error "overflow at $" + .hex(*)`); the run-time memory reader `.rt::dump_text` is a different thing. Given a run-time value (`.str(.a)`, `.hex(.rt::dpeek(ptr), 4)`) they yield a _run-time string_ - the emulator formats it when the record fires, by the same rules - which can only stand as a `.rttrace`/`.rtassert` item: `.rttrace "count = ", .str(.rt::peek(count))`. A run-time value is never joined to a string with `+` - it is its own item (items print run together).
+Integers and addresses render as text with `.str(value, base = 10, min_length = 0)`: the digits in `base` (2-36), left-padded with zeros to `min_length` (a negative integer keeps its `-`); `.hex(value, min_length?)` is base 16 with `min_length` defaulting to the even length at or above the digits - `.hex(1)` is `"01"`, `.hex($123)` is `"0123"` - and an explicit `0` drops the padding. For messages and generated names (`.error "overflow at $" + .hex(*)`); the run-time memory reader `.rt::dump_text` is a different thing. Given a run-time value (`.str(.a)`, `.hex(.rt::word(ptr), 4)`) they yield a _run-time string_ - the emulator formats it when the record fires, by the same rules - which can only stand as a `.rttrace`/`.rtassert` item: `.rttrace "count = ", .str(.rt::byte(count))`. A run-time value is never joined to a string with `+` - it is its own item (items print run together).
 
 ## Symbols: constants and labels
 
@@ -900,7 +900,7 @@ The check runs on every instruction with a memory operand, against the resolved 
 
 The `.rt*` directives emit no bytes: they become records in the sidecar `spasm -g` writes next to the artifact (`FILE.debug.json`), and an emulator loading it (the sfotty CLI with `-g`, the a8 core) fires each record when execution reaches its address - before the instruction there executes, once per execution, never perturbing the machine.
 
-- `.rttrace items...` logs its items: strings verbatim, run-time expressions as `$hex` (`.str`/`.hex` of one formats it otherwise), `.rt::dump(addr[, size])` as a hex block, `.rt::dump_text(addr[, size[, until]])` as quoted text. Items print run together; a run-time value is always its own item, never `+`-joined to a string.
+- `.rttrace items...` logs its items: strings verbatim, run-time numbers as `$hex` (`.str`/`.hex` of one formats it otherwise), run-time bytes as a hex block, run-time text quoted. Items print run together; a run-time value is always its own item, never `+`-joined to a string.
 - `.rtassert cond[, items...]` logs when `cond` is 0 - its items, or without any an announcement derived from the condition's shape (`.rtassert .a == 5` reports "`.a` must be `5`, it is $2a") - and the host decides what a failure means (the sfotty CLI exits 2; `spasm test` fails the test).
 - `.rtchannel "name"` tags the records that follow (`a:b` hierarchies; a `!` prefix pins them on); hosts enable by channel and file (`--traces=`, `--asserts=`).
 - `.rtmark name [= expr]` is a capture point: when execution passes it the host stores `expr`'s value - `.rt::cycles` by default - and `name` is a run-time value reading it later. Passing again overwrites (a mark inside a loop measures the last pass); reading a mark never reached is a host error. `name` is an ordinary symbol: hygienic inside a macro, scoped by `.if` arms and loops like any definition.
@@ -915,7 +915,12 @@ The `.rt*` directives emit no bytes: they become records in the sidecar `spasm -
 	.rtassert .rt::s == depth, "stack imbalance"
 ```
 
-Run-time terms - the `.rt::` namespace, usable only in these directives: `.rt::a/x/y/s/p/pc` (`.a`/`.x`/`.y` for short), the flags `.rt::n/z/c/v/d/i/b`, the branch conditions `.rt::eq/ne/cs/cc/mi/pl/vs/vc`, the counters `.rt::cycles` (CPU cycles executed since reset - cycles the CPU was halted for DMA excluded: the routine's own work) and `.rt::clocks` (machine cycles elapsed, halts included: what a frame or scan-line budget is measured in - a8 only, the sfotty host has no DMA and errors), `.rt::peek(addr)`/`.rt::dpeek(addr)`, and any arithmetic, comparison, or logic over them; everything static folds at assembly time. Each `.rttrace`/`.rtassert` continues across lines after the keyword and after a comma.
+Run-time terms - the `.rt::` namespace, usable only in these directives: `.rt::a/x/y/s/p/pc` (`.a`/`.x`/`.y` for short), the flags `.rt::n/z/c/v/d/i/b`, the branch conditions `.rt::eq/ne/cs/cc/mi/pl/vs/vc`, the counters `.rt::cycles` (CPU cycles executed since reset - cycles the CPU was halted for DMA excluded: the routine's own work) and `.rt::clocks` (machine cycles elapsed, halts included: what a frame or scan-line budget is measured in - a8 only, the sfotty host has no DMA and errors), and memory:
+
+- `.rt::byte(addr)` and `.rt::word(addr)` read one / two bytes, unsigned; `.rt::int(addr[, size])` and `.rt::uint(addr[, size])` read `size` bytes little-endian, signed / unsigned - the size defaults to the address's own (`size:`, a label's run, `.res 2`) and is required otherwise.
+- `.rt::bytes(addr[, size])` and `.rt::text(addr[, size[, until: b]])` read a block - _run-time bytes_, not a number: as an item they print as a hex block / quoted text; they compare with `==`/`!=` against another block, a byte list (`== { 1, 2, 3 }`), or a string (encoded through the target encoding, as `.byte "..."` would be); `.crc32`/`.sum` of them are run-time integers; and a mark can hold them - `.rtmark before = .rt::bytes(buf, 64)` is a snapshot, `.rtassert .rt::bytes(buf, 64) == before` the "left untouched" check. Nothing else applies to them (no arithmetic, no ordering).
+
+Any arithmetic, comparison, or logic over the numeric terms works; everything static folds at assembly time. Integers in the sidecar are guaranteed as signed 32-bit values; hosts may extend the range (spasm's own do, end to end), and values beyond it are host-defined. Each `.rttrace`/`.rtassert` continues across lines after the keyword and after a comma.
 
 ## Tests
 
@@ -971,7 +976,7 @@ A file can share content between its tests with the other test-only root contain
 
 .test "retries three times"
 	jsr disk::read_sector
-	.rtassert .rt::peek(calls) == 3
+	.rtassert .rt::byte(calls) == 3
 .endtest
 ```
 

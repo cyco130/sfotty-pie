@@ -2226,11 +2226,32 @@ function collect(
 			aliasGroup?: number,
 			local?: true,
 		): void => {
+			if (!live()) {
+				// Define-once holds for dead content too: two dead groups (or
+				// a dead group and the root) naming one symbol is the same
+				// clash as two live ones. The duplicate is reported and is
+				// otherwise nothing - registering it would let a pull by name
+				// light up the wrong group.
+				const prior = scopes.defineLocal(
+					labelModule,
+					name,
+					undefined,
+					"label",
+					span,
+				);
+				if (prior) {
+					report(
+						Codes.AlreadyDefined,
+						`Symbol "${name}" is already defined`,
+						span,
+						labelModule,
+						{ notes: [noteAt("First defined here", prior, labelModule)] },
+					);
+					return;
+				}
+			}
 			liveness.labelUnits.set(labelModule + SEP + name, unit());
 			rootContentAt(span, labelModule);
-			if (!live()) {
-				scopes.defineLocal(labelModule, name, undefined, "label", span);
-			}
 			current().items.push({
 				kind: "label",
 				moduleId: labelModule,

@@ -331,6 +331,12 @@ const SPECS: SignatureSpec[] = [
 		params: [
 			p("name", "string"),
 			kw("static", "integer", "0", "1: assemble and lay out only, never run"),
+			kw(
+				"cycles",
+				"integer",
+				"the runner's --max-cycles",
+				"the run's cycle budget - a decimal literal",
+			),
 		],
 		doc: 'Open a test block (`.endtest` closes): ignored by normal assembly, built and run as its own program by `spasm test`, with the module\'s scope visible. Inside, `.expect "text"` before a statement requires that statement to raise a diagnostic containing the text; `rts` from the body passes, a failed `.dbgassert` or a crash fails.',
 	},

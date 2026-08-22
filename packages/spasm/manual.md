@@ -918,11 +918,11 @@ A library can carry its own tests, next to the macros they exercise:
 .endtest
 ```
 
-A `.test "name"` ... `.endtest` block is skipped by normal assembly (parsed, so syntax errors surface, and otherwise as if absent - nothing in it reaches an importer) and built by `spasm test`, one program per block: the body becomes a routine in its module - inside a `.group`, seeing everything the module's root scope sees - and a small host-specific wrapper calls it. Blocks live at a module's root, and a name may repeat across files but not within one.
+A `.test "name"` ... `.endtest` block is skipped by normal assembly (parsed, so syntax errors surface, and otherwise as if absent - nothing in it reaches an importer, though what it mentions counts as used for the unused-import/symbol/macro lints: a library's tests are its imports' legitimate users) and built by `spasm test`, one program per block: the body becomes a routine in its module - inside a `.group`, seeing everything the module's root scope sees - and a small host-specific wrapper calls it. Blocks live at a module's root, and a name may repeat across files but not within one.
 
 A **static** test (`static: 1`) is assembled and laid out, nothing runs: it passes when its diagnostics are exactly the expected ones. `.expect "text"` stands right before the statement that must raise a diagnostic whose message contains `text` (a substring - quote the part that matters); any other error fails the test, and so does an `.expect` nothing met. Warnings are shown but don't fail a test.
 
-A **runtime** test runs the built program in the host emulator (the sfotty CLI today, `-t sfotty`; see [@sfotty-pie/cli](../cli/readme.md)). `.dbgassert` is the assertion primitive: the test passes when the routine returns (`rts`) with every assertion holding, and fails on a failed assertion, a crash (an undefined opcode, an I/O access the host rejects), or running past `--max-cycles`. Runtime tests may use `.expect` too - they are built like static ones first.
+A **runtime** test runs the built program in the host emulator (the sfotty CLI today, `-t sfotty`; see [@sfotty-pie/cli](../cli/readme.md)). `.dbgassert` is the assertion primitive: the test passes when the routine returns (`rts`) with every assertion holding, and fails on a failed assertion, a crash (an undefined opcode, an I/O access the host rejects), or running past its cycle budget - `--max-cycles` (default 10 million), or the block's own `cycles: N` (a decimal literal). After the name, `.test` takes keyword arguments only, in any order: `static:` and `cycles:`. Runtime tests may use `.expect` too - they are built like static ones first.
 
 ```sh
 spasm test                              # every .spasm file under the current directory
@@ -950,39 +950,39 @@ If the pass cap is hit without convergence (rare - it requires pathological layo
 
 ## Directive reference
 
-| Directive                                                            | Section                                                            |
-| -------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| `.byte values...`                                                    | [Data and fill directives](#data-and-fill-directives)              |
-| `.word values...`                                                    | [Data and fill directives](#data-and-fill-directives)              |
-| `.res count`                                                         | [Data and fill directives](#data-and-fill-directives)              |
-| `.fill count, value`                                                 | [Data and fill directives](#data-and-fill-directives)              |
-| `.org address`                                                       | [Segments and output layout](#segments-and-output-layout)          |
-| `.segment "NAME"`                                                    | [Segments and output layout](#segments-and-output-layout)          |
-| `.define_segment "NAME"[, addrspace: id]`                            | [Segments and output layout](#segments-and-output-layout)          |
-| `.code` `.rodata` `.data` `.bss` `.zeropage`                         | [Segments and output layout](#segments-and-output-layout)          |
-| `.emit "NAME"`                                                       | [Segments and output layout](#segments-and-output-layout)          |
-| `.emit_load "NAME"` / `.emplace_run "NAME"`                          | [Segments and output layout](#segments-and-output-layout)          |
-| `.emplace "NAME"`                                                    | [Segments and output layout](#segments-and-output-layout)          |
-| `.discard "NAME"`                                                    | [Segments and output layout](#segments-and-output-layout)          |
-| `.group` ... `.endgroup` / `.reference sym, ...`                     | [Reference-driven layout: groups](#reference-driven-layout-groups) |
-| `.segment_map dict` / `.import "m", segment_map: dict`               | [Segment maps](#segment-maps)                                      |
-| `.ignore sym, ...`                                                   | [Lints](#lints)                                                    |
-| `.var name = expr` / `.set name = expr`                              | [Settable symbols](#settable-symbols)                              |
-| `.if cond` / `.elseif cond` / `.else` / `.endif`                     | [Conditional assembly](#conditional-assembly)                      |
-| `.error message`                                                     | [Conditional assembly](#conditional-assembly)                      |
-| `.warning message`                                                   | [Conditional assembly](#conditional-assembly)                      |
-| `.import "spec"` / `.import "spec" name` / `.import "spec" { a, b }` | [Modules](#modules)                                                |
-| `.export ...`                                                        | [Modules](#modules)                                                |
-| `{ a, b: c } = expr` (destructuring)                                 | [Destructuring](#destructuring)                                    |
-| `.library` / `.library name` (namespace module)                      | [Modules](#modules)                                                |
-| `.macro name params` ... `.endmacro`                                 | [Macros](#macros)                                                  |
-| `.out` (parameter marker)                                            | [Macros](#macros)                                                  |
-| `name: contract = default` (parameter contract)                      | [Parameter contracts](#parameter-contracts)                        |
-| `.scope NAME` ... `.endscope`                                        | [Scopes](#scopes)                                                  |
-| `.outer::name` (one scope level out; chains)                         | [Scopes](#scopes)                                                  |
-| `_` (argument: take the default / discard an `.out`)                 | [Macros](#macros)                                                  |
-| `name := expr, size: n, addrsize: n, ...` (attribute tail)           | [Integers and addresses](#integers-and-addresses)                  |
-| `.test "name"[, static: 1]` ... `.endtest` / `.expect "text"`        | [Tests](#tests)                                                    |
+| Directive                                                                  | Section                                                            |
+| -------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| `.byte values...`                                                          | [Data and fill directives](#data-and-fill-directives)              |
+| `.word values...`                                                          | [Data and fill directives](#data-and-fill-directives)              |
+| `.res count`                                                               | [Data and fill directives](#data-and-fill-directives)              |
+| `.fill count, value`                                                       | [Data and fill directives](#data-and-fill-directives)              |
+| `.org address`                                                             | [Segments and output layout](#segments-and-output-layout)          |
+| `.segment "NAME"`                                                          | [Segments and output layout](#segments-and-output-layout)          |
+| `.define_segment "NAME"[, addrspace: id]`                                  | [Segments and output layout](#segments-and-output-layout)          |
+| `.code` `.rodata` `.data` `.bss` `.zeropage`                               | [Segments and output layout](#segments-and-output-layout)          |
+| `.emit "NAME"`                                                             | [Segments and output layout](#segments-and-output-layout)          |
+| `.emit_load "NAME"` / `.emplace_run "NAME"`                                | [Segments and output layout](#segments-and-output-layout)          |
+| `.emplace "NAME"`                                                          | [Segments and output layout](#segments-and-output-layout)          |
+| `.discard "NAME"`                                                          | [Segments and output layout](#segments-and-output-layout)          |
+| `.group` ... `.endgroup` / `.reference sym, ...`                           | [Reference-driven layout: groups](#reference-driven-layout-groups) |
+| `.segment_map dict` / `.import "m", segment_map: dict`                     | [Segment maps](#segment-maps)                                      |
+| `.ignore sym, ...`                                                         | [Lints](#lints)                                                    |
+| `.var name = expr` / `.set name = expr`                                    | [Settable symbols](#settable-symbols)                              |
+| `.if cond` / `.elseif cond` / `.else` / `.endif`                           | [Conditional assembly](#conditional-assembly)                      |
+| `.error message`                                                           | [Conditional assembly](#conditional-assembly)                      |
+| `.warning message`                                                         | [Conditional assembly](#conditional-assembly)                      |
+| `.import "spec"` / `.import "spec" name` / `.import "spec" { a, b }`       | [Modules](#modules)                                                |
+| `.export ...`                                                              | [Modules](#modules)                                                |
+| `{ a, b: c } = expr` (destructuring)                                       | [Destructuring](#destructuring)                                    |
+| `.library` / `.library name` (namespace module)                            | [Modules](#modules)                                                |
+| `.macro name params` ... `.endmacro`                                       | [Macros](#macros)                                                  |
+| `.out` (parameter marker)                                                  | [Macros](#macros)                                                  |
+| `name: contract = default` (parameter contract)                            | [Parameter contracts](#parameter-contracts)                        |
+| `.scope NAME` ... `.endscope`                                              | [Scopes](#scopes)                                                  |
+| `.outer::name` (one scope level out; chains)                               | [Scopes](#scopes)                                                  |
+| `_` (argument: take the default / discard an `.out`)                       | [Macros](#macros)                                                  |
+| `name := expr, size: n, addrsize: n, ...` (attribute tail)                 | [Integers and addresses](#integers-and-addresses)                  |
+| `.test "name"[, static: 1][, cycles: N]` ... `.endtest` / `.expect "text"` | [Tests](#tests)                                                    |
 
 ## Not yet implemented
 

@@ -5102,6 +5102,9 @@ function lint(
 				if (content.params) {
 					const params = new Set(content.params.map((p) => p.nameToken.text));
 					shadow.push(params);
+					for (const param of content.params) {
+						if (param.contract) mentionExpression(module, param.contract);
+					}
 					visitContentExpressions(content, (e) => mentionExpression(module, e));
 					shadow.pop();
 					continue;
@@ -5117,6 +5120,15 @@ function lint(
 					const bound = new Set(content.params.map((p) => p.nameToken.text));
 					boundIn(content.body, bound);
 					shadow.push(bound);
+					// The signature's contracts and defaults are body text too: a
+					// predicate library used only there is used.
+					for (const param of content.params) {
+						if (param.contract) mentionExpression(module, param.contract);
+						const fallback = param.defaultOperand;
+						if (fallback && fallback.type !== "accumulator-operand") {
+							mentionExpression(module, fallback.expression);
+						}
+					}
 					mentionStatements(module, content.body);
 					shadow.pop();
 					bodyStack.pop();
@@ -5182,6 +5194,18 @@ function lint(
 		}
 	};
 	for (const module of loaded) mentionStatements(module.id, module.statements);
+	// A stripped test block's mentions count too: a library's tests are its
+	// imports' and macros' legitimate users. Walked like a body - what the
+	// block itself binds is gone with it and must not record.
+	for (const module of loaded) {
+		for (const block of module.testBlocks ?? []) {
+			const bound = new Set<string>();
+			boundIn(block.body, bound);
+			shadow.push(bound);
+			mentionStatements(module.id, block.body);
+			shadow.pop();
+		}
+	}
 	const isIgnored = (module: string, name: string): boolean =>
 		collected.ignored.get(module)?.has(name) ?? false;
 	const usedIgnores = new Set<string>(); // module SEP name

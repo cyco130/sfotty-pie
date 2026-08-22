@@ -510,21 +510,46 @@ class Parser {
 				return { type: "group", groupToken: token };
 			}
 
-			// `.test "name"[, static: 1]` ... `.endtest` (see TestBlock).
+			// `.test "name"[, static: 1][, cycles: N]` ... `.endtest` (see
+			// TestBlock). After the name, keywords only, any order, once each.
 			case "test": {
 				this.#consume();
 				const nameToken = this.#expect("string");
 				let staticExpression: Expression | undefined;
-				if ((this.#token.type as TokenType) === ",") {
+				let cyclesToken: Token<"decimal"> | undefined;
+				while ((this.#token.type as TokenType) === ",") {
 					this.#consume();
-					const key = this.#expect("identifier");
-					if (key.text !== "static") {
-						const error = new ParseError(key, ['"static"']);
-						error.message = `\`.test\` takes \`static: 1\` only, not "${key.text}"`;
+					const key = this.#token;
+					if (key.type !== "identifier" || this.#lookahead.type !== ":") {
+						const error = new ParseError(key, ["static:", "cycles:"]);
+						error.message =
+							"`.test` takes keyword arguments after the name: `static: 1`, `cycles: N`";
 						throw error;
 					}
-					this.#expect(":");
-					staticExpression = this.#expression(1);
+					this.#consume();
+					this.#consume();
+					const again = (what: string): never => {
+						const error = new ParseError(key, []);
+						error.message = `\`${what}:\` is given twice`;
+						throw error;
+					};
+					if (key.text === "static") {
+						if (staticExpression) again("static");
+						staticExpression = this.#expression(1);
+					} else if (key.text === "cycles") {
+						if (cyclesToken) again("cycles");
+						if ((this.#token.type as TokenType) !== "decimal") {
+							const error = new ParseError(this.#token, ["a decimal number"]);
+							error.message =
+								"`cycles:` takes a decimal number - the test's cycle budget is decided before anything is assembled";
+							throw error;
+						}
+						cyclesToken = this.#consume() as Token<"decimal">;
+					} else {
+						const error = new ParseError(key, ['"static"', '"cycles"']);
+						error.message = `\`.test\` takes \`static:\` and \`cycles:\`, not "${key.text}"`;
+						throw error;
+					}
 				}
 				this.#expect("newline");
 				const body: Statement[] = [];
@@ -541,6 +566,7 @@ class Parser {
 					testToken: token,
 					nameToken,
 					...(staticExpression && { staticExpression }),
+					...(cyclesToken && { cyclesToken }),
 					body,
 					endtestToken,
 				};
@@ -3756,6 +3782,8 @@ export interface TestBlock {
 	nameToken: Token<"string">;
 	/** The `static:` argument, when given. */
 	staticExpression?: Expression;
+	/** The `cycles:` argument, when given: the run's cycle budget. */
+	cyclesToken?: Token<"decimal">;
 	body: Statement[];
 	endtestToken: Token<"endtest">;
 }

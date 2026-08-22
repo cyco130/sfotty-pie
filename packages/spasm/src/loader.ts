@@ -8,6 +8,7 @@ import {
 	type Message,
 	type MessageNote,
 	type Statement,
+	type TestBlock,
 } from "./parser.ts";
 import { SourceFile } from "./source-file.ts";
 import { decodeStringLiteral } from "./value.ts";
@@ -99,6 +100,8 @@ export interface LoadedModule {
 	path: string;
 	sourceFile: SourceFile;
 	statements: Statement[];
+	/** Test blocks stripped from `statements` (see testing.ts). */
+	testBlocks?: TestBlock[];
 	/** The parser's logical line breaks (see `ParsedModule.lineBreaks`). */
 	lineBreaks: readonly number[];
 	/** This module's resolved imports, in source order. */

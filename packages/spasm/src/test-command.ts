@@ -210,7 +210,8 @@ async function runOne(
 		image + ".debug.json",
 		JSON.stringify(result.debugInfo) + "\n",
 	);
-	const hostArgs = ["-g", `--max-cycles=${options.maxCycles}`, image];
+	const budget = test.cycles ?? options.maxCycles;
+	const hostArgs = ["-g", `--max-cycles=${budget}`, image];
 	const run = options.hostCommand.endsWith(".js")
 		? await spawnHost(process.execPath, [options.hostCommand, ...hostArgs])
 		: await spawnHost(options.hostCommand, hostArgs);
@@ -221,7 +222,7 @@ async function runOne(
 			`host "${options.hostCommand}" could not be run: ${run.error}`,
 		);
 	} else if (run.code === 3 && /^Cycle limit reached/m.test(text)) {
-		details.push(`did not finish within ${options.maxCycles} cycles`);
+		details.push(`did not finish within ${budget} cycles`);
 	} else if (run.code !== 2) {
 		details.push(`host exited with code ${run.code}`);
 	}

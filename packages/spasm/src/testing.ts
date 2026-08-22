@@ -41,6 +41,8 @@ export interface Expectation {
 export interface TestSummary {
 	name: string;
 	static: boolean;
+	/** The `cycles:` budget, when the block gives one. */
+	cycles?: number;
 	span: readonly [number, number];
 }
 
@@ -53,6 +55,9 @@ export function listTests(statements: readonly Statement[]): TestSummary[] {
 		out.push({
 			name: testName(content),
 			static: isStaticTest(content),
+			...(content.cyclesToken && {
+				cycles: Number(content.cyclesToken.text.replace(/_/g, "")),
+			}),
 			span: [content.testToken.start, content.endtestToken.end],
 		});
 	}
@@ -71,14 +76,24 @@ function isStaticTest(block: TestBlock): boolean {
 	return !(expr.type === "decimal" && expr.text.replace(/_/g, "") === "0");
 }
 
-/** Drop every test block (normal assembly). */
+/** Drop every test block (normal assembly). The dropped blocks stay on
+ * the module (`testBlocks`): what they mention still counts as used for
+ * the unused lints - a library's test is a legitimate user of its
+ * imports and macros. */
 export function stripTestBlocks(modules: readonly LoadedModule[]): void {
 	for (const module of modules) {
-		if (module.statements.some((s) => s.content?.type === "test-block")) {
-			module.statements = module.statements.filter(
-				(s) => s.content?.type !== "test-block",
-			);
+		if (!module.statements.some((s) => s.content?.type === "test-block")) {
+			continue;
 		}
+		const kept: Statement[] = [];
+		for (const statement of module.statements) {
+			if (statement.content?.type === "test-block") {
+				(module.testBlocks ??= []).push(statement.content);
+			} else {
+				kept.push(statement);
+			}
+		}
+		module.statements = kept;
 	}
 }
 

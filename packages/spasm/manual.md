@@ -536,6 +536,7 @@ memcpy_impl:
 - A group opened inside an `.if` arm, a `.for`/`.repeat` body, or a `.scope` must close inside it; unbalanced markers are errors.
 - **`.reference sym, ...`** is a use from where it stands that emits nothing - the way to pull in a group nothing calls by name (an interrupt handler installed by address, say), and the honest replacement for the old trick of `.word sym` in a discarded segment.
 - Liveness is decided per build and only grows across passes, so a group pulled by a reference that a later pass would not make stays in - never a flip-flop.
+- A name is defined once per module whether or not its group is live: a label in a group nothing pulls is still _defined_ (unresolved, so a reference can pull it), and two groups naming one label - or a group and the root - clash like any two definitions. Live groups are laid out in source order within their segment, so two consecutive groups that both come alive sit next to each other (the `tsrcl`/`tsrch` halves of a pointer, say); pin such an assumption with an `.assert` in the group that needs it.
 - **`.weak sym`** (a prefix operator, unary tier: `.if .weak sound_init != .null`) is `sym`'s value if the groups it depends on are live _by other references_, and `.null` if not - it never pulls. The "if the sound module got linked, call its init" idiom; a static symbol is always "live".
 - **`.library`** (top of the module) declares the module side-effect free: importing it lays out nothing. Root content of any kind (code, data, labels, `.res`, placements, debug directives, `.reference`) is then an error - "wrap this in a `.group`" - and so is importing a module that has root content. The standard library's modules are `.library`.
 
@@ -948,7 +949,7 @@ A library can carry its own tests, next to the macros they exercise:
 
 A `.test "name"` ... `.endtest` block is skipped by normal assembly (parsed, so syntax errors surface, and otherwise as if absent - nothing in it reaches an importer, though what it mentions counts as used for the unused-import/symbol/macro lints: a library's tests are its imports' legitimate users) and built by `spasm test`, one program per block: the body becomes a routine in its module - inside a `.group`, seeing everything the module's root scope sees - and a small host-specific wrapper calls it. Blocks live at a module's root, and a name may repeat across files but not within one.
 
-A **static** test (`static: 1`) is assembled and laid out, nothing runs: it passes when its diagnostics are exactly the expected ones. `.expect "text"` stands right before the statement that must raise a diagnostic whose message contains `text` (a substring - quote the part that matters); any other error fails the test, and so does an `.expect` nothing met. Warnings are shown but don't fail a test.
+A **static** test (`static: 1`) is assembled and laid out, nothing runs: it passes when its diagnostics are exactly the expected ones. `.expect "text"` stands right before the statement that must raise a diagnostic whose message contains `text` (a substring - quote the part that matters; before a block statement - an `.if`, a loop, a `.scope` - it covers everything up to the block's closer); any other error fails the test, and so does an `.expect` nothing met. Warnings are shown but don't fail a test.
 
 A file can share content between its tests with the other test-only root containers - all stripped by normal assembly exactly like `.test` blocks, all known at load time (none can come out of a macro):
 
@@ -987,12 +988,14 @@ A **runtime** test runs the built program in the host emulator (the sfotty CLI t
 spasm test                              # every .spasm file under the current directory
 spasm test lib/ src/move.spasm          # files and directories
 spasm test --name "rejects"             # only tests whose name contains the text
-spasm test --host-command ./sfotty      # the host executable (default: `sfotty` on PATH)
+spasm test --host-command ./sfotty      # the host (default: the installed @sfotty-pie/cli, else `sfotty` on PATH)
 spasm test --max-cycles 100000          # the per-test cycle budget (default 10 million)
 spasm test --json                       # one JSON report per line, for tools
 ```
 
 `-t`, `--encoding`, `--lib`, and `--no-std-lib` mean what they do for `spasm`. Exit code `0` when every test passes, `1` otherwise, `2` for a usage error.
+
+The VSCode extension builds the open files' blocks the same way, statically, after its ordinary diagnostics - so a block's own errors and unmet `.expect`s show inline while you type - and lists every block in the Test Explorer, where a run spawns `spasm test --json` and maps each failure to its line.
 
 ## The multipass model
 

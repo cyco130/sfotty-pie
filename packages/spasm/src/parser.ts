@@ -658,6 +658,40 @@ class Parser {
 				};
 			}
 
+			// `.dbgmark name [= expr]` - a run-time capture: when execution
+			// passes here the host stores `expr` (default `.cpu::cycles`)
+			// under the mark, and `name` is a run-time value reading it.
+			// Parsed as an assignment so hygiene, scoping, and definitions
+			// treat `name` like any symbol; the assembler sees `markToken`.
+			case "dbgmark": {
+				this.#consume();
+				const identifier = this.#expect("identifier");
+				let operatorToken: Token<"=">;
+				let expression: Expression;
+				if ((this.#token.type as TokenType) === "=") {
+					operatorToken = this.#consume() as Token<"=">;
+					expression = this.#expression(1);
+				} else {
+					// Synthesized `.cpu::cycles`, carrying the keyword's position.
+					operatorToken = { ...token, type: "=", text: "=" };
+					expression = {
+						type: "cpu-expression",
+						cpuToken: { ...token, type: "cpu", text: ".cpu" },
+						colonColonToken: { ...token, type: "::", text: "::" },
+						member: { ...token, type: "identifier", text: "cycles" },
+					};
+				}
+				return {
+					type: "assignment",
+					identifier,
+					operatorToken,
+					expression,
+					attributes: [],
+					params: null,
+					markToken: token,
+				};
+			}
+
 			// `.dbgchannel expr` - set the ambient debug channel (a string; ""
 			// returns to the unnamed channel). Mirrors `.segment`'s statement/
 			// expression split: the parenless statement sets, `.dbgchannel()`
@@ -3286,6 +3320,10 @@ export interface Assignment {
 	 * treats it as an ordinary definition (hygiene, arm/iteration scoping);
 	 * only the assembler cares that it can change. */
 	varToken?: Token<"var">;
+	/** Present on `.dbgmark name [= expr]`: the symbol is a run-time value
+	 * reading what the host captured when execution passed the mark (the
+	 * expression's value there); the assembler emits the mark record. */
+	markToken?: Token<"dbgmark">;
 	/** Placement attributes; only `:=` definitions may carry them. */
 	attributes: Attribute[];
 	/** Parameters of an expression macro (`DOUBLE(x) = 2 * x`); null for a

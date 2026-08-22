@@ -463,6 +463,20 @@ const SPECS: SignatureSpec[] = [
 		doc: 'A run-time assertion record at this address. Without items it announces what it wanted: `.dbgassert .cpu::cs` reports "`.cpu::c` must be set", `.dbgassert .a == 5` reports "`.a` must be `5`, it is " + the value.',
 	},
 	{
+		name: "dbgmark",
+		kind: "directive",
+		params: [
+			p("name", "symbol"),
+			opt(
+				"= expr",
+				"run-time expression",
+				".cpu::cycles",
+				"what the host captures when execution passes the mark",
+			),
+		],
+		doc: "A run-time capture point: `.dbgmark start` stores `.cpu::cycles` (or `= expr`'s value) when execution passes here, and `start` reads it in a later `.dbgtrace`/`.dbgassert` - `.dbgassert .cpu::cycles - start < 200`. Re-passing overwrites; reading an unreached mark is a host error.",
+	},
+	{
 		name: "dbgchannel",
 		kind: "directive",
 		params: [p("name", "string", "colon hierarchy; `!` prefix pins it on")],
@@ -472,7 +486,7 @@ const SPECS: SignatureSpec[] = [
 		name: "cpu",
 		kind: "form",
 		params: [],
-		doc: "Run-time CPU state, a value only `.dbgtrace`/`.dbgassert` can evaluate: `.cpu::a/x/y/s/p/pc` (`.a`/`.x`/`.y` for short), flags `n/z/c/v/d/i/b`, conditions `eq/ne/cs/cc/mi/pl/vs/vc`.",
+		doc: "Run-time CPU state, a value only `.dbgtrace`/`.dbgassert` can evaluate: `.cpu::a/x/y/s/p/pc` (`.a`/`.x`/`.y` for short), flags `n/z/c/v/d/i/b`, conditions `eq/ne/cs/cc/mi/pl/vs/vc`, counters `cycles` (CPU cycles executed since reset, DMA halts excluded) and `clocks` (machine cycles elapsed, halts included - a8 only).",
 	},
 	{
 		name: "target",

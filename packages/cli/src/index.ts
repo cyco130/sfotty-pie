@@ -31,6 +31,8 @@ async function main() {
 	}
 
 	let maxCycles = Infinity;
+	/** Completed CPU cycles, for `.cpu::cycles`. */
+	let cycles = 0;
 	let trace = false;
 	let debug = false;
 	// Debug record specs (see the sfotty core's `DebugController`): with
@@ -273,11 +275,14 @@ async function main() {
 		// Traces print to stderr; a failed assert crashes the program (a
 		// guest that broke its own invariant), with the same dump a CIM gets.
 		const controller = attachDebugInfo(
-			{ cpu: sfotty, peek, observeExecute },
+			{ cpu: sfotty, peek, observeExecute, cycles: () => cycles },
 			debugInfo,
 			(message, kind) => {
 				process.stderr.write(message + "\n");
-				if (kind === "assert") {
+				// A failed assert, or a record that could not evaluate (a
+				// malformed sidecar, a counter this host lacks, an unreached
+				// mark): both are the program failing its own checks.
+				if (kind === "assert" || kind === "disarm") {
 					dump();
 					process.exit(2);
 				}
@@ -303,6 +308,7 @@ async function main() {
 	while (!sfotty.crashed && maxCycles--) {
 		try {
 			sfotty.cycle();
+			cycles++;
 		} catch (error) {
 			if (error instanceof BreakError) {
 				sfotty.PC = (sfotty.PC + 1) & 0xffff;

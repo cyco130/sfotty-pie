@@ -48,9 +48,13 @@ export interface DebugInfo {
 export interface DebugRecord {
 	/** The run address the record binds to (the `*` at the directive). */
 	address: number;
-	kind: "trace" | "assert";
-	/** The assert condition; absent on trace records. */
+	/** `mark`: a `.dbgmark` - the host stores `expr`'s value under `id`
+	 * when execution passes; `["mark", id]` reads it. */
+	kind: "trace" | "assert" | "mark";
+	/** The assert condition, or the mark's captured expression. */
 	expr?: DebugExpr;
+	/** The mark's identity (its symbol key). */
+	id?: string;
 	/** Trace items / assert announcement items, in order. */
 	items: DebugItem[];
 	/** Index into {@link DebugInfo.files}. */
@@ -152,7 +156,8 @@ export interface PendingDebugRecord {
 	/** The segment the directive sits in - which output root it belongs
 	 * to is decided at render. */
 	segment: string;
-	kind: "trace" | "assert";
+	kind: "trace" | "assert" | "mark";
+	id?: string;
 	expr?: DebugExpr;
 	items: DebugItem[];
 	file: string;
@@ -233,6 +238,7 @@ export function finalizeDebugInfo(
 			address: Number(record.address),
 			kind: record.kind,
 			...(record.expr !== undefined && { expr: record.expr }),
+			...(record.id !== undefined && { id: record.id }),
 			items: record.items,
 			file: files.indexOf(sourceFile?.shortName ?? record.file),
 			...(record.channel !== "" && {
@@ -383,7 +389,7 @@ function foldDebugItem(expr: Expression, env: EvalEnv): DebugItem | undefined {
  * Returns a 0 placeholder on error or unresolved (the diagnostic, if any,
  * has been reported).
  */
-function foldDebugExpr(expr: Expression, env: EvalEnv): DebugExpr {
+export function foldDebugExpr(expr: Expression, env: EvalEnv): DebugExpr {
 	const value = evaluate(expr, env);
 	if (value === undefined) return 0; // unresolved; strict-reported
 	return runtimeOperand(value, expr, env) ?? 0;

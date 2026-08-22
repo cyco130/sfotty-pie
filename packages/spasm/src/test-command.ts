@@ -285,7 +285,11 @@ async function runOne(
 		// The sfotty CLI's first line says which: `assert failed FILE:LINE:
 		// <directive>` with the announcement on the next line, or `Program
 		// crashed`.
-		const assert = /^assert failed (.*):(\d+): [^\n]*\n?([^\n]*)/m.exec(text);
+		const assert =
+			/^assert failed (.*):(\d+): [^\n]*\n?([^\n]*)/m.exec(text) ??
+			/^debug record (.*):(\d+) failed to evaluate \((.*)\) - disarmed/m.exec(
+				text,
+			);
 		if (assert) {
 			const line = Number(assert[2]);
 			fail({

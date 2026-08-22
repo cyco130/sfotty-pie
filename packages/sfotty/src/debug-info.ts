@@ -23,9 +23,13 @@ export interface DebugInfo {
 export interface DebugRecord {
 	/** The run address; fired at its committed opcode fetch. */
 	address: number;
-	kind: "trace" | "assert";
-	/** The assert condition; absent on trace records. */
+	/** `mark`: stores `expr`'s value under `id` when fired; `["mark", id]`
+	 * reads it. Always armed (it costs one observer and logs nothing). */
+	kind: "trace" | "assert" | "mark";
+	/** The assert condition, or the mark's captured expression. */
 	expr?: DebugExpr;
+	/** The mark's identity. */
+	id?: string;
 	/** Trace items / assert announcement items. */
 	items: DebugItem[];
 	/** Index into {@link DebugInfo.files}. */
@@ -67,6 +71,14 @@ export interface DebugTarget {
 	/** Glyph per byte value $00-$7F for `.dump` text columns (default:
 	 * printable ASCII, `.` elsewhere). */
 	glyphs?: string;
+	/** CPU cycles executed since reset (`.cpu::cycles`); absent = the host
+	 * doesn't count, and a record reading it errors. */
+	cycles?: () => number;
+	/** Machine cycles elapsed since reset, DMA halts included
+	 * (`.cpu::clocks`); absent on hosts without DMA. */
+	clocks?: () => number;
+	/** The values `.dbgmark`s captured, by id - set up by `attachDebugInfo`. */
+	marks?: Map<string, bigint>;
 }
 
 /** What a debug log line is: a trace, a failed assert, or a record that
@@ -110,7 +122,7 @@ export function parseDebugInfo(text: string): DebugInfo {
 		const r = record as Partial<DebugRecord>;
 		if (
 			typeof r.address !== "number" ||
-			(r.kind !== "trace" && r.kind !== "assert") ||
+			(r.kind !== "trace" && r.kind !== "assert" && r.kind !== "mark") ||
 			!Array.isArray(r.items) ||
 			typeof r.file !== "number" ||
 			info.files[r.file] === undefined ||
@@ -207,9 +219,27 @@ export function attachDebugInfo(
 	let assertAtoms: SpecAtom[] = [];
 	let removed = false;
 
+	// Marks live on the target the records see: a delegating view over the
+	// given one (calls keep their receiver - a class target's private
+	// fields stay reachable), so one installation's marks never leak into
+	// another's.
+	const given = target;
+	target = {
+		get cpu() {
+			return given.cpu;
+		},
+		peek: (address) => given.peek(address),
+		observeExecute: (address, callback) =>
+			given.observeExecute(address, callback),
+		...(given.glyphs !== undefined && { glyphs: given.glyphs }),
+		...(given.cycles && { cycles: () => given.cycles!() }),
+		...(given.clocks && { clocks: () => given.clocks!() }),
+		marks: new Map<string, bigint>(),
+	};
+
 	const enabled = (entry: DebugEntry): boolean => {
 		if (entry.disarmed) return false;
-		if (entry.pinned) return true;
+		if (entry.pinned || entry.record.kind === "mark") return true;
 		const isAssert = entry.record.kind === "assert";
 		let verdict = isAssert; // the kind default
 		for (const atom of isAssert ? assertAtoms : traceAtoms) {
@@ -364,6 +394,14 @@ function fireRecord(
 	target: DebugTarget,
 	log: (message: string, kind: DebugLogKind) => void,
 ): void {
+	if (record.kind === "mark") {
+		if (record.id === undefined) throw new Error("mark without an id");
+		target.marks?.set(
+			record.id,
+			record.expr === undefined ? 0n : evaluateDebugExpr(record.expr, target),
+		);
+		return;
+	}
 	if (record.kind === "assert") {
 		const condition =
 			record.expr === undefined ? 0n : evaluateDebugExpr(record.expr, target);
@@ -404,6 +442,25 @@ export function evaluateDebugExpr(
 	switch (op) {
 		case "str":
 			throw new Error("`str` is text, not a number");
+		case "cycles":
+			if (!target.cycles) throw new Error("this host has no cycle counter");
+			return BigInt(target.cycles());
+		case "clocks":
+			if (!target.clocks) {
+				throw new Error("this host has no machine clock counter");
+			}
+			return BigInt(target.clocks());
+		case "mark": {
+			const id = args[0];
+			if (typeof id !== "string") throw new Error("`mark` takes an id");
+			const value = target.marks?.get(id);
+			if (value === undefined) {
+				throw new Error(
+					`mark ${id.slice(id.lastIndexOf("\0") + 1)} was never reached`,
+				);
+			}
+			return value;
+		}
 		case "num": {
 			const text = args[0];
 			if (typeof text !== "string") throw new Error("`num` takes a string");

@@ -34,6 +34,7 @@ For the JavaScript API and the CLI, see the [readme](./readme.md); for the assem
 - [Destructuring](#destructuring)
 - [Scopes](#scopes)
 - [Integers and addresses](#integers-and-addresses)
+- [Run-time debugging](#run-time-debugging)
 - [Tests](#tests)
 - [The multipass model](#the-multipass-model)
 - [Directive reference](#directive-reference)
@@ -895,6 +896,27 @@ On a banked machine the same bus address is several places - `$4000` in XE bank 
 
 The check runs on every instruction with a memory operand, against the resolved operand: loads, compares, `bit`, jumps and branches _read_; `sta`/`stx`/`sty` _write_; the read-modify-write group (`inc`/`dec`/`asl`/`lsr`/`rol`/`ror` on memory) does both - so `inc WSYNC` on a write-only register is reported, correctly, for the garbage read. Indexed forms are judged on their base; indirect forms on the pointer they name (the pointer is only ever read there - `sta (ptr),y` writes somewhere else). Immediates and the data directives (`.addr X`) are not accesses. The deliberate exception - the RAM-under-ROM probe that really does write to a ROM address - spells its intent: `sta .addr(OSROM, writable: 1)`.
 
+## Run-time debugging
+
+The debug directives emit no bytes: they become records in the sidecar `spasm -g` writes next to the artifact (`FILE.debug.json`), and an emulator loading it (the sfotty CLI with `-g`, the a8 core) fires each record when execution reaches its address - before the instruction there executes, once per execution, never perturbing the machine.
+
+- `.dbgtrace items...` logs its items: strings verbatim, run-time expressions as `$hex` (`.str`/`.hex` of one formats it otherwise), `.dump(addr[, size])` as a hex block, `.dump_text(addr[, size[, until]])` as quoted text. Items print run together; a run-time value is always its own item, never `+`-joined to a string.
+- `.dbgassert cond[, items...]` logs when `cond` is 0 - its items, or without any an announcement derived from the condition's shape (`.dbgassert .a == 5` reports "`.a` must be `5`, it is $2a") - and the host decides what a failure means (the sfotty CLI exits 2; `spasm test` fails the test).
+- `.dbgchannel "name"` tags the records that follow (`a:b` hierarchies; a `!` prefix pins them on); hosts enable by channel and file (`--traces=`, `--asserts=`).
+- `.dbgmark name [= expr]` is a capture point: when execution passes it the host stores `expr`'s value - `.cpu::cycles` by default - and `name` is a run-time value reading it later. Passing again overwrites (a mark inside a loop measures the last pass); reading a mark never reached is a host error. `name` is an ordinary symbol: hygienic inside a macro, scoped by `.if` arms and loops like any definition.
+
+```
+	.dbgmark start
+	jsr sort
+	.dbgassert .cpu::cycles - start < 5000, "sort took ", .str(.cpu::cycles - start)
+
+	.dbgmark depth = .cpu::s
+	jsr routine
+	.dbgassert .cpu::s == depth, "stack imbalance"
+```
+
+Run-time terms, usable only in these directives: `.cpu::a/x/y/s/p/pc` (`.a`/`.x`/`.y` for short), the flags `.cpu::n/z/c/v/d/i/b`, the branch conditions `.cpu::eq/ne/cs/cc/mi/pl/vs/vc`, the counters `.cpu::cycles` (CPU cycles executed since reset - cycles the CPU was halted for DMA excluded: the routine's own work) and `.cpu::clocks` (machine cycles elapsed, halts included: what a frame or scan-line budget is measured in - a8 only, the sfotty host has no DMA and errors), `.peek(addr)`/`.dpeek(addr)`, and any arithmetic, comparison, or logic over them; everything static folds at assembly time. Each `.dbgtrace`/`.dbgassert` continues across lines after the keyword and after a comma.
+
 ## Tests
 
 A library can carry its own tests, next to the macros they exercise:
@@ -983,6 +1005,8 @@ If the pass cap is hit without convergence (rare - it requires pathological layo
 | `.outer::name` (one scope level out; chains)                               | [Scopes](#scopes)                                                  |
 | `_` (argument: take the default / discard an `.out`)                       | [Macros](#macros)                                                  |
 | `name := expr, size: n, addrsize: n, ...` (attribute tail)                 | [Integers and addresses](#integers-and-addresses)                  |
+| `.dbgtrace items...` / `.dbgassert cond[, items...]`                       | [Run-time debugging](#run-time-debugging)                          |
+| `.dbgchannel "name"` / `.dbgmark name [= expr]`                            | [Run-time debugging](#run-time-debugging)                          |
 | `.test "name"[, static: 1][, cycles: N]` ... `.endtest` / `.expect "text"` | [Tests](#tests)                                                    |
 
 ## Not yet implemented

@@ -1,5 +1,6 @@
 import { Codes } from "./codes.ts";
 import {
+	foldDebugExpr,
 	collectDebugRecord,
 	finalizeDebugInfo,
 	type DebugInfo,
@@ -7,6 +8,7 @@ import {
 } from "./debug-info.ts";
 import { encodeInstruction } from "./encode.ts";
 import {
+	runtime,
 	aKind,
 	allLiterals,
 	checkOperandValue,
@@ -2618,6 +2620,47 @@ function collect(
 						scope,
 						statement.expansionTrail,
 					);
+					// A `.dbgmark` is a record too: zero bytes at this address,
+					// capturing its expression when execution passes.
+					if (content.markToken) {
+						const keyword = content.markToken;
+						rootContentAt(
+							[keyword.start, keyword.end],
+							keyword.origin ?? moduleId,
+						);
+						if (live()) {
+							const env = scopedEnv(
+								moduleEnv(
+									moduleId,
+									scopes,
+									locationOf(currentName),
+									report,
+									target,
+									hooks,
+								),
+								scope,
+							);
+							const name =
+								scope?.renames.get(content.identifier.text) ??
+								content.identifier.text;
+							const newline = statement.newline;
+							const end = newline
+								? (newline.before?.[0]?.start ?? newline.start)
+								: keyword.end;
+							debugRecords.push({
+								address: locationOf(currentName),
+								segment: currentName,
+								kind: "mark",
+								expr: foldDebugExpr(content.expression, env),
+								id: (content.identifier.origin ?? moduleId) + SEP + name,
+								items: [],
+								file: keyword.origin ?? moduleId,
+								channel: debugChannel,
+								start: keyword.start,
+								end: Math.max(end, keyword.end),
+							});
+						}
+					}
 					break;
 				case "destructure": {
 					// `{ a, b: c } = X` binds each name to `X::name` (a
@@ -4119,6 +4162,29 @@ function defineAssignmentInner(
 	// convergence) and written into the collect-time variable table, which
 	// is what reads consult from here on. Any value, dictionaries included -
 	// held whole, never lowered into entry symbols (they could go stale).
+	// `.dbgmark name [= expr]`: `name` is the run-time reading of the mark
+	// (`["mark", key]`); its expression is folded into the record where
+	// the statement is collected, not evaluated here.
+	if (assignment.markToken) {
+		const key = definitionModule + SEP + text;
+		const prior = scopes.defineLocal(
+			definitionModule,
+			text,
+			runtime(["mark", key]),
+			"constant",
+			span,
+		);
+		if (prior) {
+			report(
+				Codes.AlreadyDefined,
+				`Symbol "${text}" is already defined`,
+				span,
+				definitionModule,
+				{ notes: [noteAt("First defined here", prior, definitionModule)] },
+			);
+		}
+		return;
+	}
 	if (assignment.varToken) {
 		const value = evaluate(assignment.expression, env);
 		const prior = scopes.defineLocal(

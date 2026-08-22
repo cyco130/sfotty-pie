@@ -155,6 +155,7 @@ export const DOT_KEYWORDS = [
 	"dbgtrace",
 	"dbgassert",
 	"dbgchannel",
+	"dbgmark",
 	"peek",
 	"dpeek",
 	"dump",

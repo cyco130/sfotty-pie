@@ -503,7 +503,7 @@ export function evaluate(expr: Expression, env: EvalEnv): Value | undefined {
 			env.report(
 				Codes.UnknownCpuKey,
 				`Unknown CPU key "${expr.member.text}" - a register (a/x/y/s/p/pc), ` +
-					`a flag (n/z/c/v/d/i/b), or a condition (eq/ne/cs/cc/mi/pl/vs/vc)`,
+					`a flag (n/z/c/v/d/i/b), a condition (eq/ne/cs/cc/mi/pl/vs/vc), or a counter (cycles/clocks)`,
 				getExpressionLocation(expr),
 				expr.cpuToken.origin,
 			);
@@ -3956,8 +3956,13 @@ function asNumber(
 // Registers and flags share one flat key set; each serializes as its own
 // zero-arg operator. `b` is the CPU's internal B latch (the value a pushed
 // status byte would carry), not a real register bit.
+// `cycles`: CPU cycles executed since reset (DMA-halted cycles excluded);
+// `clocks`: machine clock cycles elapsed, halts included - what a frame or
+// scan-line budget counts. A host without the counter errors at the record.
 const CPU_KEYS: ReadonlySet<string> = new Set(
-	["a", "x", "y", "s", "p", "pc"].concat(["n", "z", "c", "v", "d", "i", "b"]),
+	["a", "x", "y", "s", "p", "pc"]
+		.concat(["n", "z", "c", "v", "d", "i", "b"])
+		.concat(["cycles", "clocks"]),
 );
 
 // Branch-mnemonic condition codes, as flag aliases (`.cpu::eq` is what BEQ
@@ -3974,7 +3979,7 @@ const CPU_CONDITIONS: Record<string, DebugOp> = {
 	vc: ["not", ["v"]],
 };
 
-function runtime(tree: DebugOp): RuntimeValue {
+export function runtime(tree: DebugOp): RuntimeValue {
 	return { type: "runtime", tree };
 }
 

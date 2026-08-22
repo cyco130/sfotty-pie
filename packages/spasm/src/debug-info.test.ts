@@ -169,7 +169,8 @@ describe(".dbgtrace", () => {
 		const { messages } = asm(".org $0600\n.dbgtrace .cpu::q\nrts\n");
 		expect(messages).toEqual([
 			'Unknown CPU key "q" - a register (a/x/y/s/p/pc), a flag ' +
-				"(n/z/c/v/d/i/b), or a condition (eq/ne/cs/cc/mi/pl/vs/vc)",
+				"(n/z/c/v/d/i/b), a condition (eq/ne/cs/cc/mi/pl/vs/vc), or a " +
+				"counter (cycles/clocks)",
 		]);
 	});
 

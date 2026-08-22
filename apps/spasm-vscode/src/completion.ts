@@ -291,6 +291,12 @@ const CPU_KEY_COMPLETIONS: CompletionCandidate[] = [
 		kind: KIND.field,
 		detail: "flag",
 	})),
+	{ label: "cycles", kind: KIND.variable, detail: "CPU cycles since reset" },
+	{
+		label: "clocks",
+		kind: KIND.variable,
+		detail: "machine cycles since reset, DMA halts included",
+	},
 	...Object.entries({
 		eq: "Z set",
 		ne: "Z clear",
@@ -398,6 +404,7 @@ function expressionCompletions(
 	// BUILTIN_NAMES above) and the ambient-channel reader.
 	out.set(".cpu", { label: ".cpu", kind: KIND.keyword });
 	out.set(".dbgchannel", { label: ".dbgchannel", kind: KIND.keyword });
+	out.set(".dbgmark", { label: ".dbgmark", kind: KIND.keyword });
 	if (ASSIGNMENT_RHS.test(inputs.linePrefix)) {
 		out.set(".import", { label: ".import", kind: KIND.keyword });
 	}

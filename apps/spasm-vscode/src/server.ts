@@ -584,6 +584,35 @@ connection.onNotification("spasm/files", (files: string[]) => {
 	projectFiles = files;
 });
 
+/** The `.test` blocks of a file, for the client's test controller: an open
+ * buffer reads live, anything else from disk. Parse only - no build. */
+connection.onRequest(
+	"spasm/tests",
+	async (
+		uri: string,
+	): Promise<{ name: string; static: boolean; range: Range }[]> => {
+		const path = URI.parse(uri).fsPath;
+		const open = documents.get(uri);
+		let text: string;
+		try {
+			text = open?.getText() ?? (await readFile(path, "utf8"));
+		} catch {
+			return [];
+		}
+		const doc = open ?? TextDocument.create(uri, "spasm", 0, text);
+		return listTests(parse(new SourceFile(path, text)).module.statements).map(
+			(test) => ({
+				name: test.name,
+				static: test.static,
+				range: {
+					start: doc.positionAt(test.span[0]),
+					end: doc.positionAt(test.span[1]),
+				},
+			}),
+		);
+	},
+);
+
 /** Parse-only export index, cached by mtime; open buffers read live. */
 const exportIndex = new Map<
 	string,

@@ -930,6 +930,7 @@ spasm test lib/ src/move.spasm          # files and directories
 spasm test --name "rejects"             # only tests whose name contains the text
 spasm test --host-command ./sfotty      # the host executable (default: `sfotty` on PATH)
 spasm test --max-cycles 100000          # the per-test cycle budget (default 10 million)
+spasm test --json                       # one JSON report per line, for tools
 ```
 
 `-t`, `--encoding`, `--lib`, and `--no-std-lib` mean what they do for `spasm`. Exit code `0` when every test passes, `1` otherwise, `2` for a usage error.

@@ -27,10 +27,10 @@ spasm INPUT -o OUTPUT [-o OUTPUT2]... [options]
 Exit codes: `0`, `1` for assembly errors (nothing is written), `2` for a usage error.
 
 ```sh
-spasm test [FILE_OR_DIR...] [--name TEXT] [--host-command CMD] [--max-cycles N] [-t TARGET] [--encoding ENCODING] [--lib PATH]... [--no-std-lib]
+spasm test [FILE_OR_DIR...] [--name TEXT] [--json] [--host-command CMD] [--max-cycles N] [-t TARGET] [--encoding ENCODING] [--lib PATH]... [--no-std-lib]
 ```
 
-Builds and runs the `.test` blocks found in the given files (default: every `.spasm` under the current directory) - static ones are checked against their `.expect`s, runtime ones run in the host emulator (`sfotty` on PATH, from `@sfotty-pie/cli`). See the manual's [Tests](./manual.md#tests) section. Exit codes: `0` all passed, `1` otherwise, `2` for a usage error.
+Builds and runs the `.test` blocks found in the given files (default: every `.spasm` under the current directory) - static ones are checked against their `.expect`s, runtime ones run in the host emulator (`sfotty` on PATH, from `@sfotty-pie/cli`). `--json` writes one JSON object per line instead of prose - a report per test (status, location, failures with their lines, the host's output), then a summary - for tools; the VSCode extension's test runner reads it. See the manual's [Tests](./manual.md#tests) section. Exit codes: `0` all passed, `1` otherwise, `2` for a usage error.
 
 > Contributors: see [design.md](./design.md) for how it works internally.
 

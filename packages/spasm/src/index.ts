@@ -58,4 +58,9 @@ export {
 	expectationMet,
 	matchExpectations,
 } from "./test-build.ts";
+export type {
+	TestReport,
+	TestReportSummary,
+	TestFailure,
+} from "./test-command.ts";
 export { activeParameter } from "./signature.ts";

@@ -13,9 +13,24 @@
     "vscode": "^1.104.0"
   },
   "categories": [
-    "Programming Languages"
+    "Programming Languages",
+    "Testing"
+  ],
+  "activationEvents": [
+    "onLanguage:spasm",
+    "workspaceContains:**/*.spasm"
   ],
   "contributes": {
+    "configuration": {
+      "title": "spasm",
+      "properties": {
+        "spasm.testCommand": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "The `spasm` executable the test runner spawns (`spasm test --json ...`). Empty: the nearest `node_modules/.bin/spasm` above the file, else `spasm` on PATH."
+        }
+      }
+    },
     "commands": [
       {
         "command": "spasm.restartServer",

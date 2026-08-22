@@ -6,6 +6,8 @@ import {
 	type ServerOptions,
 } from "vscode-languageclient/node";
 
+import { activateTests } from "./tests.ts";
+
 let client: LanguageClient | undefined;
 
 export function activate(context: ExtensionContext): void {
@@ -54,6 +56,8 @@ export function activate(context: ExtensionContext): void {
 	spasmWatcher.onDidDelete(() => void sendFiles());
 	context.subscriptions.push(spasmWatcher);
 	void sendFiles();
+
+	activateTests(context, () => client);
 
 	// "spasm: Restart language server" - the dev loop for a rebuilt server
 	// bundle (or a wedged server) without reloading the window.

@@ -18,7 +18,7 @@ function asm(src: string): {
 }
 
 describe(".rttrace", () => {
-	test(".peek/.dpeek take label addresses", () => {
+	test(".rt::byte/.rt::word take label addresses", () => {
 		const { messages, debug } = asm(
 			'.org $0600\nflag:\n.byte 0\n.rttrace "flag=", .rt::byte(flag), .rt::word(flag + 1)\nrts\n',
 		);
@@ -78,7 +78,7 @@ describe(".rttrace", () => {
 		]);
 	});
 
-	test(".dump is a whole item with explicit size", () => {
+	test(".rt::bytes is an item with explicit size", () => {
 		const { messages, debug } = asm(
 			"buf = $0400\n.org $0600\n.rttrace .rt::bytes(buf, 16)\nrts\n",
 		);
@@ -86,7 +86,7 @@ describe(".rttrace", () => {
 		expect(debug.records[0]!.items).toEqual([["bytes", 0x0400, 16]]);
 	});
 
-	test(".dump's size defaults to the address's own", () => {
+	test(".rt::bytes's size defaults to the address's own", () => {
 		const { messages, debug } = asm(
 			"buf := $0400, size: 16\n.org $0600\ntbl: .byte 1, 2, 3\nend:\n" +
 				".rttrace .rt::bytes(buf), .rt::bytes(tbl), .rt::bytes(buf + 2, 3)\nrts\n",
@@ -109,7 +109,7 @@ describe(".rttrace", () => {
 		]);
 	});
 
-	test(".dump_text is .dump's text twin", () => {
+	test(".rt::text is .rt::bytes's text twin", () => {
 		const { messages, debug } = asm(
 			"msg := $0400, size: 5\n.org $0600\n.rttrace .rt::text(msg), .rt::text($500, 2)\nrts\n",
 		);
@@ -125,7 +125,7 @@ describe(".rttrace", () => {
 		]);
 	});
 
-	test(".dump_text until: - a terminator; size .null only with it; not an address", () => {
+	test(".rt::text until: - a terminator; size .null only with it; not an address", () => {
 		const { messages, debug } = asm(
 			"zs := $0400, size: 6\n.org $0600\n.rttrace .rt::text(zs, until: 0), .rt::text($500, .null, until: $9B), .rt::text(zs, 2, until: 0)\nrts\n",
 		);
@@ -149,7 +149,7 @@ describe(".rttrace", () => {
 		]);
 	});
 
-	test(".dump inside an expression is rejected", () => {
+	test(".rt::bytes in arithmetic is rejected", () => {
 		const { messages } = asm(
 			".org $0600\n.rttrace .rt::bytes($400, 1) + 1\nrts\n",
 		);
@@ -247,7 +247,7 @@ describe(".rtassert", () => {
 		]);
 	});
 
-	test("a constant condition is legal (a poor man's .dbgbreak)", () => {
+	test("a constant condition is legal (a poor man's breakpoint)", () => {
 		const { messages, debug } = asm('.org $0600\n.rtassert 0, "stop"\nrts\n');
 		expect(messages).toEqual([]);
 		expect(debug.records[0]!.expr).toBe(0);

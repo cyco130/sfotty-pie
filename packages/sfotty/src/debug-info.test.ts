@@ -125,7 +125,7 @@ describe("debug-info runtime", () => {
 		]);
 	});
 
-	test("dump_text items render inline as quoted text; escapes without a glyph table", () => {
+	test("text items render inline as quoted text; escapes without a glyph table", () => {
 		const m = new FlatMachine();
 		m.ram.set([0x48, 0x69, 0x0a, 0x22, 0x5c, 0x01, 0x9b], 0x300);
 		const info: DebugInfo = {
@@ -157,7 +157,7 @@ describe("debug-info runtime", () => {
 		).toBe("-!");
 	});
 
-	test("dump_text stops before a terminator; unbounded size is capped", () => {
+	test("text stops before a terminator; unbounded size is capped", () => {
 		const m = new FlatMachine();
 		m.ram.set([0x48, 0x69, 0x00, 0x21], 0x300);
 		const info: DebugInfo = {

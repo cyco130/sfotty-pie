@@ -85,7 +85,7 @@ describe("evaluateDebugExpr", () => {
 		);
 	});
 
-	test("dpeek wraps at the address-space edge", () => {
+	test("a word read wraps at the address-space edge", () => {
 		const machine = new FakeMachine();
 		machine.ram[0xffff] = 0x34;
 		machine.ram[0x0000] = 0x12;
@@ -232,7 +232,7 @@ describe("attachDebugInfo", () => {
 		expect(lines[2]).toContain("0600"); // the CPU status line
 	});
 
-	test(".dump renders hex rows", () => {
+	test("bytes render as hex rows", () => {
 		const machine = new FakeMachine();
 		for (let i = 0; i < 20; i++) machine.ram[0x0400 + i] = i;
 		const info = debugInfoOf(

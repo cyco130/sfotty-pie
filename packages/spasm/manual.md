@@ -429,6 +429,7 @@ A module's symbols are **private by default**. `.export` publishes them, in seve
 .export MAX = 100          ; define a constant and export it
 .export EXIT := $0200      ; define a label and export it (attributes allowed)
 .export start:             ; define a label here and export it
+.export EOL: .byte $9b     ; the same, with the content on the line
 .export DOUBLE(v) = 2 * v  ; define an expression macro and export it
 .export helper             ; export a name defined elsewhere in this module
 .export .macro mva src, dest ; define a code macro and export it

@@ -152,6 +152,13 @@ class Parser {
 
 		const content = this.#statementContent();
 
+		// A statement that ends without its own newline (`.export name:` with
+		// content following on the line): what follows is the next statement.
+		if (this.#noNewline) {
+			this.#noNewline = false;
+			return { type: "statement", labels, content, newline: null };
+		}
+
 		// Newline after any other statement is mandatory
 		const possibleNewline = this.#expect("newline", "eof");
 		const newline = possibleNewline.type === "newline" ? possibleNewline : null;
@@ -398,6 +405,15 @@ class Parser {
 						const nameToken = this.#token;
 						this.#consume();
 						this.#consume();
+						// `.export name: .res 1` - content on the same line is the
+						// next statement (the label form needs no newline of its
+						// own): `.export name:` then `.res 1`, as if on two lines.
+						if (
+							(this.#token.type as TokenType) !== "newline" &&
+							(this.#token.type as TokenType) !== "eof"
+						) {
+							this.#noNewline = true;
+						}
 						return {
 							type: "export",
 							exportToken: token,
@@ -2518,6 +2534,7 @@ class Parser {
 	// operand (which decides the infix-or-prefix operators).
 	#depth = 0;
 	#lastBinary = false;
+	#noNewline = false;
 	#lastEndsOperand = false;
 }
 

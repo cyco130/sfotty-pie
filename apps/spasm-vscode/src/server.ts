@@ -3,6 +3,11 @@ import { basename, dirname, join, relative, resolve, sep } from "node:path";
 
 import {
 	assemble,
+	assembleTest,
+	listTests,
+	matchExpectations,
+	parse,
+	SourceFile,
 	isEncoding,
 	isTargetName,
 	scanExports,
@@ -103,9 +108,13 @@ connection.onDidChangeWatchedFiles(scheduleValidation);
 
 let timer: ReturnType<typeof setTimeout> | undefined;
 let queue = Promise.resolve();
+/** Bumped per scheduled validation; a long tail (the test builds) checks
+ * it between steps and stops when a newer run is due. */
+let generation = 0;
 
 function scheduleValidation(): void {
 	clearTimeout(timer);
+	generation++;
 	timer = setTimeout(() => {
 		queue = queue.then(validateAll).catch((error: unknown) => {
 			connection.console.error(
@@ -506,6 +515,65 @@ async function validateAll(): Promise<void> {
 	// Analysis changed under the client's highlighted tokens - have it
 	// re-request them.
 	void connection.languages.semanticTokens.refresh().catch(() => {});
+
+	// The tail: the open documents' `.test` blocks. Normal assembly strips
+	// them, so their bodies get no diagnostics; building each block the way
+	// `spasm test` does (assemble and lay out, never run) is bounded by what
+	// is open, so it is affordable here - after the main publish, and
+	// abandoned as soon as a newer validation is due. What gets added: the
+	// block's own diagnostics that no `.expect` claims, an unmet `.expect`,
+	// and errors elsewhere in the same file that only a test's pull reveals
+	// (deduped against the main set; other files' and warnings' views can
+	// legitimately differ between builds and stay out).
+	const running = generation;
+	for (const [path, doc] of openByPath) {
+		const tests = listTests(
+			parse(new SourceFile(path, doc.getText())).module.statements,
+		);
+		if (tests.length === 0) continue;
+		const configPath = await findConfig(dirname(path));
+		const options =
+			(configPath !== undefined
+				? projects.get(configPath)?.options
+				: undefined) ?? {};
+		let added = false;
+		for (const test of tests) {
+			if (generation !== running) return;
+			const result = await assembleTest(path, test.name, hostFor(options), {
+				target: options.target,
+				encoding: options.encoding,
+			});
+			const { unclaimed, unmet } = matchExpectations(result);
+			for (const message of unclaimed) {
+				if (message.file !== path) continue;
+				const inBlock =
+					message.start >= test.span[0] && message.end <= test.span[1];
+				if (!inBlock && message.type !== "error") continue;
+				addMessage(message, path);
+				added = true;
+			}
+			for (const expectation of unmet) {
+				addMessage(
+					{
+						type: "error",
+						code: "SP3069",
+						start: expectation.at[0],
+						end: expectation.at[1],
+						file: path,
+						message: `Expected a diagnostic containing "${expectation.text}" at the next statement, nothing matched`,
+					},
+					path,
+				);
+				added = true;
+			}
+		}
+		if (added && generation === running) {
+			await connection.sendDiagnostics({
+				uri: uriFor(path),
+				diagnostics: fileDiags.get(path) ?? [],
+			});
+		}
+	}
 }
 
 /** The workspace's .spasm inventory, pushed by the extension (findFiles

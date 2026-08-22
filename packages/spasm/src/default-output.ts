@@ -221,6 +221,7 @@ export function wrappingHost(
 	wrapperId: string,
 	source: string,
 	entryId: string,
+	label = "(default output)",
 ): Host {
 	return {
 		resolve(specifier, fromId) {
@@ -234,7 +235,7 @@ export function wrappingHost(
 			return id === wrapperId ? source : host.read(id);
 		},
 		shortName(id) {
-			if (id === wrapperId) return "(default output)";
+			if (id === wrapperId) return label;
 			return host.shortName?.(id) ?? id;
 		},
 	};

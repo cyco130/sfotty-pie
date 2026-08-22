@@ -229,6 +229,7 @@ export const Codes = {
 	TestNotAtRoot: "SP3066",
 	ExpectOutsideTest: "SP3067",
 	NoSuchTest: "SP3068",
+	ExpectationUnmet: "SP3069",
 
 	// 5xxx - modules
 	ImportCycle: "SP5001",

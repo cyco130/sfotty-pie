@@ -52,4 +52,10 @@ export {
 	type DocSection,
 } from "./docs.ts";
 export { callContextAt, type CallContext } from "./call-context.ts";
+export { listTests, type TestSummary, type Expectation } from "./testing.ts";
+export {
+	assembleTest,
+	expectationMet,
+	matchExpectations,
+} from "./test-build.ts";
 export { activeParameter } from "./signature.ts";

@@ -14,20 +14,13 @@ import {
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { assemble } from "./assemble.ts";
 import { createFileHost } from "./file-host.ts";
-import { wrappingHost } from "./default-output.ts";
+import { assembleTest, matchExpectations } from "./test-build.ts";
 import { isEncoding, ENCODINGS, type Encoding } from "./text-encoding.ts";
-import { parse, type Message } from "./parser.ts";
+import { parse } from "./parser.ts";
 import { SourceFile } from "./source-file.ts";
 import { isTargetName, TARGETS, type TargetName } from "./target.ts";
-import {
-	listTests,
-	testWrapperIdFor,
-	testWrapperSource,
-	type Expectation,
-	type TestSummary,
-} from "./testing.ts";
+import { listTests, type TestSummary } from "./testing.ts";
 
 const USAGE =
 	"usage: spasm test [FILE_OR_DIR...] [--name TEXT] [-t TARGET] [--encoding ENCODING] [--lib PATH]... [--no-std-lib] [--host-command COMMAND] [--max-cycles N]\n";
@@ -159,8 +152,9 @@ async function runOne(
 ): Promise<Outcome> {
 	const { target, shortName, useColor } = options;
 	const encoding = options.encoding as Encoding | undefined;
-	const wrapperId = testWrapperIdFor(file, test.name);
-	const host = wrappingHost(
+	const result = await assembleTest(
+		file,
+		test.name,
 		createFileHost({
 			target,
 			encoding,
@@ -168,29 +162,17 @@ async function runOne(
 			standardLibrary: options.standardLibrary,
 			shortName,
 		}),
-		wrapperId,
-		testWrapperSource(file, "sfotty"),
-		file,
+		{ target, encoding },
 	);
-	const result = await assemble(wrapperId, host, {
-		target,
-		encoding,
-		test: { module: file, name: test.name },
-	});
 
 	// Every `.expect` must be met by a diagnostic at its statement; what
 	// remains unclaimed is reported, and an unclaimed error fails the test.
 	const details: string[] = [];
-	const unclaimed = new Set(result.diagnostics);
-	for (const expectation of result.expectations) {
-		const met = [...unclaimed].find((d) => meets(d, expectation));
-		if (met) {
-			unclaimed.delete(met);
-		} else {
-			details.push(
-				`${shortName(file)}:${lineOf(source, expectation.at[0])}: expected a diagnostic containing "${expectation.text}" at the next statement, nothing matched`,
-			);
-		}
+	const { unclaimed, unmet } = matchExpectations(result);
+	for (const expectation of unmet) {
+		details.push(
+			`${shortName(file)}:${lineOf(source, expectation.at[0])}: expected a diagnostic containing "${expectation.text}" at the next statement, nothing matched`,
+		);
 	}
 	let passed = details.length === 0;
 	for (const d of unclaimed) {
@@ -239,17 +221,6 @@ function defaultHost(): string {
 	} catch {
 		return "sfotty";
 	}
-}
-
-/** A diagnostic meets an expectation when it sits in the expected
- * statement's file and span and its message contains the text. */
-function meets(d: Message, e: Expectation): boolean {
-	return (
-		d.file === e.file &&
-		d.start < e.end &&
-		d.end > e.start &&
-		d.message.includes(e.text)
-	);
 }
 
 function spawnHost(

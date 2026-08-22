@@ -788,7 +788,7 @@ const SPECS: SignatureSpec[] = [
 			opt("base", "integer", "10", "2..36"),
 			opt("min_length", "integer", "0", "left zero-padding"),
 		],
-		doc: "An integer or address as text.",
+		doc: "An integer or address as text. Of a run-time value (`.str(.a)`, `.str(.dpeek(p))`), a run-time string the emulator formats - a `.dbgtrace`/`.dbgassert` item only.",
 		returns: "string",
 	},
 	{

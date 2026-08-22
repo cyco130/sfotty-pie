@@ -119,7 +119,7 @@ describe("attachDebugInfo", () => {
 		machine.cpu.A = 0x1f;
 		machine.ram[0x80] = 7;
 		const info = debugInfoOf(
-			'vx = $80\n.org $0600\nlda #$1f\n.dbgtrace "a=", a, " vx=", .peek(vx)\nrts\n',
+			'vx = $80\n.org $0600\nlda #$1f\n.dbgtrace "a=", .a, " vx=", .peek(vx)\nrts\n',
 		);
 		const logged: string[] = [];
 		const debug = attachDebugInfo(machine, info, (m) => logged.push(m));
@@ -213,7 +213,7 @@ describe("attachDebugInfo", () => {
 		const machine = new FakeMachine();
 		machine.cpu.X = 5;
 		const info = debugInfoOf(
-			'.org $0600\n.dbgassert x = 5, "x was ", x\nrts\n',
+			'.org $0600\n.dbgassert .x = 5, "x was ", .x\nrts\n',
 		);
 		const logged: string[] = [];
 		attachDebugInfo(machine, info, (m) => logged.push(m));
@@ -225,7 +225,9 @@ describe("attachDebugInfo", () => {
 		machine.step(0x0600);
 		expect(logged).toHaveLength(1);
 		const lines = logged[0]!.split("\n");
-		expect(lines[0]).toBe('assert failed t.s:2: .dbgassert x = 5, "x was ", x');
+		expect(lines[0]).toBe(
+			'assert failed t.s:2: .dbgassert .x = 5, "x was ", .x',
+		);
 		expect(lines[1]).toBe("x was $06");
 		expect(lines[2]).toContain("0600"); // the CPU status line
 	});

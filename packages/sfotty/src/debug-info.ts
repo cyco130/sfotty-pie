@@ -402,6 +402,8 @@ export function evaluateDebugExpr(
 
 	const cpu = target.cpu;
 	switch (op) {
+		case "str":
+			throw new Error("`str` is text, not a number");
 		case "num": {
 			const text = args[0];
 			if (typeof text !== "string") throw new Error("`num` takes a string");
@@ -573,10 +575,33 @@ function formatItems(
 			);
 			continue;
 		}
+		if (Array.isArray(item) && item[0] === "str") {
+			current += formatRuntimeString(item, target);
+			continue;
+		}
 		current += formatDebugValue(evaluateDebugExpr(item, target));
 	}
 	if (current) lines.push(current);
 	return lines;
+}
+
+/** `["str", expr, base, min_length]` - spasm's `.str`/`.hex` of a run-time
+ * value, formatted by its rules: digits in `base`, zero-padded to
+ * `min_length` (-1: `.hex`'s default, the even length at or above the
+ * digits), a negative value with a leading `-`. */
+function formatRuntimeString(item: DebugOp, target: DebugTarget): string {
+	const [, expr, baseArg, minArg] = item;
+	if (expr === undefined || typeof expr === "string") {
+		throw new Error("`str` is missing its value");
+	}
+	const value = evaluateDebugExpr(expr, target);
+	const base = typeof baseArg === "number" ? baseArg : 10;
+	const min = typeof minArg === "number" ? minArg : 0;
+	const negative = value < 0n;
+	let digits = (negative ? -value : value).toString(base);
+	const pad = min < 0 ? digits.length + (digits.length % 2) : min;
+	if (digits.length < pad) digits = digits.padStart(pad, "0");
+	return (negative ? "-" : "") + digits;
 }
 
 /**

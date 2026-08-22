@@ -2317,9 +2317,11 @@ function evaluateBuiltin(
 		}
 		const value = evaluate(expr.args[0]!, env);
 		if (value === undefined) return undefined;
-		let number: bigint;
+		let number: bigint | undefined;
+		let tree: DebugOp | undefined; // a run-time value: the host formats
 		if (typeof value === "bigint") number = value;
 		else if (isAddressValue(value)) number = value.base;
+		else if (isRuntimeValue(value) && !value.text) tree = value.tree;
 		else {
 			env.report(
 				Codes.StrArgument,
@@ -2364,8 +2366,17 @@ function evaluateBuiltin(
 			65536n,
 		);
 		if (minLength === undefined) return undefined;
-		const negative = number < 0n;
-		let digits = (negative ? -number : number).toString(Number(base));
+		if (tree !== undefined) {
+			// `["str", expr, base, min_length]`; -1 = `.hex`'s even default.
+			return runtimeText([
+				"str",
+				tree,
+				Number(base),
+				minLength !== null ? Number(minLength) : name === "hex" ? -1 : 0,
+			]);
+		}
+		const negative = number! < 0n;
+		let digits = (negative ? -number! : number!).toString(Number(base));
 		let pad = 0;
 		if (minLength !== null) pad = Number(minLength);
 		else if (name === "hex") pad = digits.length + (digits.length % 2);
@@ -3891,7 +3902,11 @@ export function aKind(value: Value): string {
 	// naming it one of them misleads (`{} + "x"` is not a merge attempt).
 	if (isEmpty(value)) return "an empty `{}`";
 	if (kind === "operand") return "an operand";
-	if (kind === "runtime") return "a run-time expression";
+	if (kind === "runtime") {
+		return (value as RuntimeValue).text
+			? "a run-time string"
+			: "a run-time expression";
+	}
 	if (kind === "unique")
 		return `the unique value \`${(value as UniqueValue).name}\``;
 	if (kind === "address") return "an address";
@@ -3916,6 +3931,7 @@ function asNumber(
 	}
 	if (typeof value === "object") {
 		if (value.type === "runtime") {
+			if (value.text) return reportRuntimeText(expr, env);
 			env.report(
 				Codes.RuntimeOnlyTerm,
 				"The expression has run-time terms (a register, `.peek`) - only `.dbgtrace`/`.dbgassert` can evaluate it",
@@ -3962,6 +3978,23 @@ function runtime(tree: DebugOp): RuntimeValue {
 	return { type: "runtime", tree };
 }
 
+/** A run-time string: text the host formats when the record fires. */
+function runtimeText(tree: DebugOp): RuntimeValue {
+	return { type: "runtime", tree, text: true };
+}
+
+/** Report a run-time string used as a number (arithmetic, `.peek`,
+ * an assert condition); only an item position takes one. */
+function reportRuntimeText(expr: Expression, env: EvalEnv): undefined {
+	env.report(
+		Codes.RuntimeText,
+		"A run-time string (`.str`/`.hex` of a run-time value) is text the emulator formats - it can only be a `.dbgtrace`/`.dbgassert` item",
+		getExpressionLocation(expr),
+		getExpressionOrigin(expr),
+	);
+	return undefined;
+}
+
 export function isRuntimeValue(
 	value: Value | undefined,
 ): value is RuntimeValue {
@@ -3993,7 +4026,9 @@ export function runtimeOperand(
 	env: EvalEnv,
 ): DebugExpr | undefined {
 	if (value === undefined) return undefined;
-	if (isRuntimeValue(value)) return value.tree;
+	if (isRuntimeValue(value)) {
+		return value.text ? reportRuntimeText(expr, env) : value.tree;
+	}
 	if (isAddressValue(value)) return runtimeConstant(value.base);
 	const number = asNumber(value, expr, env);
 	return number === undefined ? undefined : runtimeConstant(number);
@@ -4358,6 +4393,16 @@ function infix(expr: InfixExpression, env: EvalEnv): Value | undefined {
 		const rv = evaluate(expr.right, env);
 		if (lv === undefined || rv === undefined) return undefined;
 		if (isRuntimeValue(lv) || isRuntimeValue(rv)) {
+			// The common slip: a message joined to a run-time value.
+			if (typeof lv === "string" || typeof rv === "string") {
+				env.report(
+					Codes.ConcatType,
+					"Cannot join a string and a run-time value with `+` - make the value its own `.dbgtrace`/`.dbgassert` item (`.str(value)` formats it)",
+					infixErrorLocation(expr),
+					infixErrorOrigin(expr),
+				);
+				return undefined;
+			}
 			return runtimeInfix(op, lv, rv, expr, env);
 		}
 		if (isOperand(lv) || isOperand(rv)) {

@@ -225,6 +225,7 @@ export const Codes = {
 	OutWithVar: "SP1010",
 	WithRequiresDict: "SP2103",
 	NoSuchMember: "SP2104",
+	RuntimeText: "SP2105",
 	TestNotAtRoot: "SP3066",
 	ExpectOutsideTest: "SP3067",
 	NoSuchTest: "SP3068",

@@ -4372,11 +4372,10 @@ describe("builtins as values", () => {
 		expect(asm("f = .final\n").messages[0]).toContain("expected");
 	});
 
-	test("a builtin through a value can't take run-time arguments in a debug expression", () => {
-		const r = asm("h = .hex\n.org $600\n.dbgtrace h(.cpu::a)\nrts\n");
-		expect(r.messages).toEqual([
-			"`.hex` takes an integer or an address, not a run-time expression",
-		]);
+	test("a builtin through a value formats a run-time argument like the builtin itself", () => {
+		const r = assemble("h = .hex\n.org $600\n.dbgtrace h(.cpu::a)\nrts\n", "t");
+		expect(r.diagnostics).toEqual([]);
+		expect(r.debugInfo.records[0]?.items).toEqual([["str", ["a"], 16, -1]]);
 	});
 });
 

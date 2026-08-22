@@ -177,6 +177,10 @@ export interface OperandValue {
 export interface RuntimeValue {
 	type: "runtime";
 	tree: DebugOp;
+	/** A run-time *string* - `.str`/`.hex` of a run-time number: the host
+	 * formats it when the record fires. An item only: not a number, not
+	 * joinable with `+`. */
+	text?: true;
 }
 
 /**

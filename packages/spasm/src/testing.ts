@@ -316,21 +316,24 @@ function routineOf(
 	const head = block.testToken;
 	const tail = block.endtestToken;
 	const body: Statement[] = [];
-	let pending: Expression | undefined;
+	// Consecutive `.expect`s stack: one statement may raise several
+	// diagnostics, each claimed by its own expectation.
+	let pending: Expression[] = [];
 	for (const statement of [...setup, ...block.body, ...teardown]) {
 		const kind = statement.content?.type;
 		if (kind === "mock-directive" || kind === "mock-block") continue;
 		if (statement.content?.type === "expect-directive") {
-			pending = statement.content.message;
+			pending.push(statement.content.message);
 			continue;
 		}
-		if (pending) {
+		if (pending.length) {
 			const [start] = statementSpan(statement);
-			const text =
-				pending.type === "string"
-					? decodeStringLiteral(pending.text, () => {})
-					: undefined;
-			if (text !== undefined) {
+			for (const message of pending) {
+				const text =
+					message.type === "string"
+						? decodeStringLiteral(message.text, () => {})
+						: undefined;
+				if (text === undefined) continue;
 				expectations.push({
 					text,
 					file: moduleId,
@@ -339,10 +342,10 @@ function routineOf(
 						blockEnd(statement) ??
 						statement.newline?.start ??
 						contentStart(statement),
-					at: getExpressionLocation(pending),
+					at: getExpressionLocation(message),
 				});
 			}
-			pending = undefined;
+			pending = [];
 		}
 		body.push(statement);
 	}

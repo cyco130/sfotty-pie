@@ -2247,14 +2247,26 @@ function evaluateBuiltin(
 	// (`.has_segment("WDATA") ? ... `); `.segment(name)` on an unknown name
 	// is an error.
 	if (name === "has_segment") {
-		if (expr.args.length !== 1) {
+		if (expr.args.length < 1 || expr.args.length > 2) {
 			env.report(
 				Codes.BuiltinArity,
-				`\`.has_segment\` takes 1 argument, got ${expr.args.length}`,
+				`\`.has_segment\` takes 1-2 arguments, got ${expr.args.length}`,
 				span,
 				origin,
 			);
 			return undefined;
+		}
+		// `declared: 1` - only a `.define_segment`ed name counts, not one
+		// merely used (a macro's own `.segment segment` would otherwise
+		// satisfy the check it guards). Keyword binding is the generic
+		// builtin normalization's; here it is simply the second argument.
+		let declaredOnly = false;
+		if (expr.args.length === 2) {
+			const flag = evaluate(expr.args[1]!, env);
+			if (flag === undefined) return undefined;
+			const number = asNumber(flag, expr.args[1]!, env);
+			if (number === undefined) return undefined;
+			declaredOnly = number !== 0n;
 		}
 		const value = evaluate(expr.args[0]!, env);
 		if (value === undefined) return undefined;
@@ -2276,7 +2288,9 @@ function evaluateBuiltin(
 			);
 			return undefined;
 		}
-		return env.segmentInfo(value) === undefined ? 0n : 1n;
+		const info = env.segmentInfo(value);
+		if (info === undefined) return 0n;
+		return declaredOnly && !info.declared ? 0n : 1n;
 	}
 
 	// `.sum(list)`: the integers of a list added up (a segment's bytes, say -
@@ -3486,6 +3500,10 @@ function anchorSite(
 /** What `.segment(name)` reads: declared attributes plus placement. */
 export interface SegmentInfo {
 	attributes: SegmentAttributes;
+	/** Whether the name was *declared* (`.define_segment`, this pass or the
+	 * previous), as opposed to merely used (`.segment "X"` creates a name).
+	 * `.has_segment(n, declared: 1)` reads it. */
+	declared: boolean;
 	/** Rendered *run* base (where labels point) and byte size; `undefined`
 	 * = not placed (yet), `null` = discarded (never placed, by decision). */
 	base: bigint | null | undefined;

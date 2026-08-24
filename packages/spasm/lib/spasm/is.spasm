@@ -1,28 +1,33 @@
-; Standard predicates for parameter contracts and `.assert`: `.import
-; "spasm/is" is` then `size: is::byte_sized`, `value: is::byte_immediate`.
-; Every predicate is a `.claim`, so a failing contract says what it wanted
-; ("`size` must be a byte-sized integer") and `!is::byte_sized(v)`
-; negates cleanly. Grown one predicate at a time, as needed.
+.library is
 
-.library
+.export byte(v) =
+	.claim("a byte (-128..255)", .is_int(v) && v >= -128 && v <= 255)
 
-; An integer the encoder accepts as one byte: `-128..255` (a byte has the
-; unsigned and the two's-complement reading both, `#-1` is `$FF`).
-.export byte_sized(v) =
-	.claim("a byte-sized integer (-128..255)",
-		.is_int(v) && v >= -128 && v <= 255)
+.export unsigned_byte(v) =
+	.claim("an unsigned byte (0..255)", .is_int(v) && v >= 0 && v <= 255)
 
-; An integer that fits a word the same way: `-32768..65535`.
-.export word_sized(v) =
-	.claim("a word-sized integer (-32768..65535)",
-		.is_int(v) && v >= -32768 && v <= 65535)
+.export signed_byte(v) =
+	.claim("a signed byte (-128..127)", .is_int(v) && v >= -128 && v <= 127)
 
-; An immediate operand (`#n`) whose value fits a byte - what `lda #n` takes.
-.export byte_immediate(op) =
+.export word(v) =
+	.claim("a word (-32768..65535)", .is_int(v) && v >= -32768 && v <= 65535)
+
+.export unsigned_word(v) =
+	.claim("an unsigned word (0..65535)", .is_int(v) && v >= 0 && v <= 65535)
+
+.export signed_word(v) =
+	.claim("a signed word (-32768..32767)", .is_int(v) && v >= -32768 && v <= 32767)
+
+.export immediate_byte(op) =
 	.claim("a byte-sized '#immediate' operand",
-		.is_immediate_operand(op) && byte_sized(.operand_value(op)))
+		.is_immediate_operand(op) && byte(.operand_value(op)))
 
-; An immediate operand whose value fits a word - what a word move takes.
-.export word_immediate(op) =
+.export immediate_word(op) =
 	.claim("a word-sized '#immediate' operand",
-		.is_immediate_operand(op) && word_sized(.operand_value(op)))
+		.is_immediate_operand(op) && word(.operand_value(op)))
+
+.export null(op) = op == .claim(".null", op == .null)
+
+.export defined_segment(n) =
+	.claim("a defined segment name",
+		.is_string(n) && .has_segment(n, declared: 1))

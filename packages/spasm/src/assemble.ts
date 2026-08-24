@@ -676,6 +676,7 @@ function assembleModules(
 	// the previous pass's segment names and discards, for `.segment(name)`
 	let previousSegments: PreviousSegments = {
 		names: new Set(),
+		declared: new Set(),
 		discards: new Set(),
 		attributes: segmentAttributes,
 		bytes: new Map(),
@@ -1164,6 +1165,7 @@ function assembleModules(
 		finalVariables = collected.variables;
 		previousSegments = {
 			names: new Set(segments.keys()),
+			declared: collected.declaredSegments,
 			discards: new Set(discards.keys()),
 			attributes: segmentAttributes,
 			bytes: result.rendered,
@@ -1588,6 +1590,7 @@ function assembleModules(
 	for (const [name, segment] of finalSegments) {
 		const discarded = finalDiscards.has(name);
 		segmentSummary.set(name, {
+			declared: previousSegments.declared.has(name),
 			attributes: segment.attributes,
 			base: discarded ? null : bases.get(name),
 			size: discarded ? null : sizes.get(name),
@@ -1788,6 +1791,8 @@ interface CollectResult {
 	firstSeen: Map<string, SegmentSite>;
 	/** Each `.discard`ed segment's (first) discard site. */
 	discards: Map<string, SegmentSite>;
+	/** Names declared with a live `.define_segment` this pass. */
+	declaredSegments: Set<string>;
 	/**
 	 * Each segment's declared inheritable attributes (`.define_segment ...,
 	 * addrspace:/readable:/writable:`), for the ones that declared any. Fed
@@ -1807,6 +1812,8 @@ interface CollectResult {
  * (`.segment(name)` before the text that defines/discards it). */
 interface PreviousSegments {
 	names: ReadonlySet<string>;
+	/** Names declared with `.define_segment` (live content) last pass. */
+	declared: ReadonlySet<string>;
 	discards: ReadonlySet<string>;
 	attributes: ReadonlyMap<string, SegmentAttributes>;
 	/** Last render's bytes per segment. */
@@ -1904,6 +1911,7 @@ function collect(
 		if (!segment && !previous.names.has(name)) return undefined;
 		const discarded = discards.has(name) || previous.discards.has(name);
 		return {
+			declared: declaredSegments.has(name) || previous.declared.has(name),
 			attributes: {
 				...previous.attributes.get(name),
 				...segment?.attributes,
@@ -1916,6 +1924,9 @@ function collect(
 	};
 	// The declaration sites (segment + key), for the conflict note.
 	const attributeDeclaredAt = new Map<string, SegmentSite>();
+	// Names declared with a live `.define_segment` this pass (previous
+	// pass's arrive via `previous.declared`) - `.has_segment(n, declared: 1)`.
+	const declaredSegments = new Set<string>();
 	// The settable symbols (`.var`/`.set`), by qualified name, as of the
 	// current point of the walk - reset per pass with everything else in
 	// collect. Shared across modules: a library macro's `.set` targets its
@@ -1961,6 +1972,7 @@ function collect(
 		const evaluateSegmentName = (
 			expr: Expression,
 			scope: ForScope | undefined,
+			trail?: readonly ExpansionSite[],
 		):
 			| { name: string; span: readonly [number, number]; file: string }
 			| undefined => {
@@ -1986,6 +1998,9 @@ function collect(
 						: "Segment name must be a string",
 					span,
 					file,
+					// A poisoned expansion's segment errors are echoes of the
+					// contract failure.
+					{ trail },
 				);
 				return undefined;
 			}
@@ -2334,8 +2349,11 @@ function collect(
 					const file = named.file;
 					const name = mapSegment(named.name, named.span, file);
 					const segment = segmentFor(name);
-					if (live() && !firstSeen.has(name)) {
-						firstSeen.set(name, { span: named.span, moduleId: file });
+					if (live()) {
+						declaredSegments.add(name);
+						if (!firstSeen.has(name)) {
+							firstSeen.set(name, { span: named.span, moduleId: file });
+						}
 					}
 					// The attribute tail: the inheritable attributes only (a
 					// segment is a place-maker, not a place - size/addrsize are
@@ -2436,6 +2454,7 @@ function collect(
 								: "Segment name must be a string",
 							span,
 							file,
+							{ trail: statement.expansionTrail },
 						);
 						break;
 					}
@@ -3600,6 +3619,7 @@ function collect(
 		segments,
 		firstSeen,
 		discards,
+		declaredSegments,
 		segmentAttributes,
 		segmentInfo,
 		attributeSites: attributeDeclaredAt,

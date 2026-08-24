@@ -867,7 +867,15 @@ const SPECS: SignatureSpec[] = [
 	{
 		name: "has_segment",
 		kind: "builtin",
-		params: [p("name", "string")],
+		params: [
+			p("name", "string"),
+			kw(
+				"declared",
+				"integer",
+				"0",
+				"1: only a `.define_segment`ed name counts, not one merely used - the honest check for a segment-name parameter",
+			),
+		],
 		doc: "1 if a segment of that name exists (through the segment maps).",
 		returns: "integer",
 	},

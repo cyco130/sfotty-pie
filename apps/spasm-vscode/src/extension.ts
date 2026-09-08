@@ -1,6 +1,7 @@
 import { commands, window, workspace, type ExtensionContext } from "vscode";
 import {
 	LanguageClient,
+	State,
 	TransportKind,
 	type LanguageClientOptions,
 	type ServerOptions,
@@ -38,7 +39,9 @@ export function activate(context: ExtensionContext): void {
 
 	// The project's .spasm inventory, for auto-import: findFiles applies the
 	// user's exclude settings (plus the explicit node_modules one), which the
-	// server has no way to do itself. Refreshed on create/delete.
+	// server has no way to do itself. Refreshed on create/delete, and re-sent
+	// whenever the client comes up: the server keeps the list in memory, so
+	// a restart (the command, or a crash relaunch) starts from nothing.
 	const sendFiles = async (): Promise<void> => {
 		const files = await workspace.findFiles("**/*.spasm", "**/node_modules/**");
 		await client?.sendNotification(
@@ -55,7 +58,11 @@ export function activate(context: ExtensionContext): void {
 	spasmWatcher.onDidCreate(() => void sendFiles());
 	spasmWatcher.onDidDelete(() => void sendFiles());
 	context.subscriptions.push(spasmWatcher);
-	void sendFiles();
+	context.subscriptions.push(
+		client.onDidChangeState((event) => {
+			if (event.newState === State.Running) void sendFiles();
+		}),
+	);
 
 	activateTests(context, () => client);
 

@@ -1,6 +1,6 @@
 import { ReadOptions, type Sfotty } from "@sfotty-pie/sfotty";
 import type { Atari } from "./machine.ts";
-import type { SioDevice } from "./sio-connector.ts";
+import { sioChecksum, type SioDevice } from "./sio-connector.ts";
 
 /** The OS SIO entry vector ($E459). */
 export const SIOV = 0xe459;
@@ -96,17 +96,36 @@ export function createSioHandler(
 		switch (response.kind) {
 			case "complete": {
 				const data = response.data;
-				if (data) {
-					const length = byteCount
-						? Math.min(byteCount, data.length)
-						: data.length;
-					for (let i = 0; i < length; i++) {
-						machine.mmu.write(
-							(buffer + i) & 0xffff,
-							data[i]!,
-							ReadOptions.NONE,
-						);
-					}
+				if (!data) return complete(STATUS_OK);
+				const store = (offset: number, value: number) =>
+					machine.mmu.write(
+						(buffer + offset) & 0xffff,
+						value,
+						ReadOptions.NONE,
+					);
+				const length = Math.min(byteCount || data.length, data.length);
+				for (let i = 0; i < length; i++) store(i, data[i]!);
+				// A DBYT that disagrees with the device's frame length goes
+				// the way the OS receive loop would take it (measured on the
+				// wire: XL OS Rev. 2, AltirraOS XL, 800 OS-B all agree).
+				if (length < data.length) {
+					// Buffer full after DBYT bytes: the OS takes the next
+					// byte off the wire as the frame checksum. Nearly always
+					// a mismatch (143), but a sector whose byte DBYT happens
+					// to equal the running sum reads "clean" - and short.
+					const checksum = data[length]!;
+					return complete(
+						checksum === sioChecksum(data.subarray(0, length))
+							? STATUS_OK
+							: STATUS_CHECKSUM,
+					);
+				}
+				if (byteCount > data.length) {
+					// Buffer bigger than the frame: every byte the device
+					// sent lands in it, the checksum too, then the OS waits
+					// for the rest until DTIMLO runs out (138).
+					store(length, sioChecksum(data));
+					return complete(STATUS_TIMEOUT);
 				}
 				return complete(STATUS_OK);
 			}
@@ -136,6 +155,7 @@ const DAUX2 = 0x030b;
 const STATUS_OK = 0x01;
 const STATUS_TIMEOUT = 0x8a; // no device responded
 const STATUS_NAK = 0x8b; // device refused the command
+const STATUS_CHECKSUM = 0x8f; // data frame checksum mismatch
 const STATUS_DEVICE_ERROR = 0x90; // controller reported an error
 
 const RTS = 0x60;

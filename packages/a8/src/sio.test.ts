@@ -226,3 +226,42 @@ test("a trapped call leaves the OS's POKEY state: serial clock + async hold", ()
 	}
 	expect(levels.size).toBeGreaterThan(1); // now it sings
 });
+
+// DBYT disagreeing with the drive's sector size: the trap answers the way
+// the OS receive loop does over the wire (measured on XL OS Rev. 2,
+// AltirraOS XL and 800 OS-B with the real serial engine).
+test("DBYT shorter than the sector: first DBYT bytes land, then 143", () => {
+	const { machine, handler } = setup(new AtrImage(makeAtr(256, 4)));
+	for (let i = 0; i < 0x100; i++) {
+		machine.mmu.write(0x2000 + i, 0xee, ReadOptions.NONE);
+	}
+	setDcb(machine, { command: 0x52, buffer: 0x2000, byteCount: 128, aux: 4 });
+	handler(SIOV);
+	expect(machine.mmu.read(DSTATS, ReadOptions.NONE)).toBe(0x8f);
+	expect(machine.mmu.read(0x2000, ReadOptions.NONE)).toBe(4);
+	expect(machine.mmu.read(0x207f, ReadOptions.NONE)).toBe(4);
+	expect(machine.mmu.read(0x2080, ReadOptions.NONE)).toBe(0xee);
+});
+
+test("DBYT shorter than the sector reads clean when byte DBYT matches the sum", () => {
+	const disk = new AtrImage(makeAtr(256, 4));
+	disk.writeSector(4, new Uint8Array(256));
+	const { machine, handler } = setup(disk);
+	setDcb(machine, { command: 0x52, buffer: 0x2000, byteCount: 128, aux: 4 });
+	handler(SIOV);
+	expect(machine.mmu.read(DSTATS, ReadOptions.NONE)).toBe(0x01);
+});
+
+test("DBYT longer than the sector: data plus checksum land, then 138", () => {
+	const { machine, handler } = setup(new AtrImage(makeAtr(128, 4)));
+	for (let i = 0; i < 0x100; i++) {
+		machine.mmu.write(0x2000 + i, 0xee, ReadOptions.NONE);
+	}
+	setDcb(machine, { command: 0x52, buffer: 0x2000, byteCount: 256, aux: 3 });
+	handler(SIOV);
+	expect(machine.mmu.read(DSTATS, ReadOptions.NONE)).toBe(0x8a);
+	expect(machine.mmu.read(0x207f, ReadOptions.NONE)).toBe(3);
+	// 128 x 3 = $180, folded end-around: $81
+	expect(machine.mmu.read(0x2080, ReadOptions.NONE)).toBe(0x81);
+	expect(machine.mmu.read(0x2081, ReadOptions.NONE)).toBe(0xee);
+});

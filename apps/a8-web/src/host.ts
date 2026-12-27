@@ -386,7 +386,7 @@ export class EmulatorHost {
 		const controller = attachDebugInfo(
 			this.#emulator.machine,
 			this.#debugSource.info,
-			// eslint-disable-next-line no-console -- debug announcements are console output by design
+			// oxlint-disable-next-line no-console -- debug announcements are console output by design
 			(message) => console.log(message),
 		);
 		if (prior) {
@@ -2839,7 +2839,7 @@ export class EmulatorHost {
 		this.rtime8Blocked.value =
 			cartridge instanceof Rtime8Cartridge && !cartridge.rtcActive;
 
-		// eslint-disable-next-line no-console -- shows which ROMs the ranking picked
+		// oxlint-disable-next-line no-console -- shows which ROMs the ranking picked
 		console.log(
 			`Firmware for ${model} ${tv.toUpperCase()}: OS "${os.user.displayName}"` +
 				(basic ? `, BASIC "${basic.user.displayName}"` : ", no BASIC"),

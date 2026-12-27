@@ -33,7 +33,7 @@
     "test": "pnpm run /^test:/",
     "test:unit": "vitest run",
     "test:typecheck": "tsc -p tsconfig.json",
-    "test:lint": "eslint . --max-warnings 0",
+    "test:lint": "oxlint --deny-warnings",
     "test:package": "publint",
     "boot": "node src/boot.ts",
     "acid800-tests": "node src/acid800-tests.ts",
@@ -44,16 +44,16 @@
     "crc-32": "^1.2.2"
   },
   "devDependencies": {
-    "@cyco130/eslint-config": "^9.0.2",
+    "@cyco130/oxlint-config": "^0.1.0",
     "@sfotty-pie/spasm": "workspace:*",
-    "@types/node": "^22.20.0",
-    "eslint": "^10.5.0",
-    "publint": "^0.3.21",
-    "tsdown": "0.22.3",
-    "typescript": "^6.0.3",
-    "vitest": "^4.1.9"
+    "@types/node": "^22.20.8",
+    "oxlint": "^1.99.0",
+    "publint": "^0.3.25",
+    "tsdown": "0.23.13",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
   },
   "engines": {
-    "node": "22 || 24 || 25 || 26"
+    "node": "22 || 24 || 26"
   }
 }

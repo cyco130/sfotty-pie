@@ -1,9 +1,12 @@
 {
+	"$schema": "./node_modules/oxfmt/configuration_schema.json",
 	"trailingComma": "all",
 	"printWidth": 80,
 	"useTabs": true,
-	"plugins": ["prettier-plugin-tailwindcss"],
-	"tailwindStylesheet": "./apps/a8-web/src/index.css",
+	"sortPackageJson": false,
+	"sortTailwindcss": {
+		"stylesheet": "./apps/a8-web/src/index.css"
+	},
 	"overrides": [
 		{
 			"files": ["**/*.md"],
@@ -19,5 +22,6 @@
 				"useTabs": false
 			}
 		}
-	]
+	],
+	"ignorePatterns": ["pnpm-lock.yaml"]
 }

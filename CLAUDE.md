@@ -39,9 +39,11 @@ These are deliberate. Don't change them without a reason.
 - **Strict TS** with `nodenext` module resolution, `noUncheckedIndexedAccess`, and `noImplicitOverride`.
 - **Relative imports use `.ts` extensions**, not `.js`. Lint enforces this; tsconfigs allow it via `allowImportingTsExtensions`. The point is that source runs natively under Node's TS support and Deno, no transpile step required.
 - **No TS constructs that emit runtime code**, because that "runs natively, no transpile" model uses Node's strip-only type support, which rejects them: no `enum` (use a `const` object + a `type` alias), no constructor parameter properties (declare the field and assign in the body), no `namespace`. These pass `tsc` but throw `ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX` at runtime.
-- **Tabs, 80 cols.** Markdown and `package.json` use 2-space indent (see [.prettierrc](.prettierrc)). Don't reformat with spaces.
+- **Tabs, 80 cols.** Markdown and `package.json` use 2-space indent (see [.oxfmtrc.json](.oxfmtrc.json)). Don't reformat with spaces.
 - **Node**: published source in `packages/*/src/` targets the lowest `engines.node` major (every LTS plus every Current Node release that's still maintained upstream). Dev tooling, build configs, and scripts (e.g. `./version`, `tsdown.config.ts`) can assume the latest minor of the most recent LTS — features that landed in recent LTS minors are fair game there; Current-only features aren't. Off-limits inside `packages/*/src/`.
-- **ESLint config** comes from `@cyco130/eslint-config/node`. Lint rules live there, not in-repo.
+- **Oxlint config** comes from `@cyco130/oxlint-config/node`. Lint rules live there, not in-repo. Every rule is a warning; `--deny-warnings` is what makes them fail. The type-aware rules run on `oxlint-tsgolint`, which is a peer dependency of the config and not listed in `package.json`: pnpm installs it automatically. The web app is the one bespoke config ([apps/a8-web/oxlint.config.ts](apps/a8-web/oxlint.config.ts)): the `/react` flavor plus the opt-in `/ssr` rules (its landing and docs pages are prerendered) and `eslint-plugin-better-tailwindcss` loaded as an Oxlint JS plugin.
+- **Oxfmt** formats everything, Tailwind class order included (`sortTailwindcss` in [.oxfmtrc.json](.oxfmtrc.json), pointed at the web app's stylesheet). Generator scripts that write committed `.ts` files format their output through oxfmt's `format()` API with the root config's style, so a build leaves the tree clean.
+- **TypeScript 7** (the native compiler) ships no JavaScript compiler API. Don't add tooling that imports `typescript` as a library (ts-morph, typedoc, api-extractor and the like).
 
 ## Commands
 
@@ -49,11 +51,11 @@ Run from the repo root unless noted.
 
 - `pnpm dev` — watch-build all packages in parallel.
 - `pnpm build` — build all packages.
-- `pnpm test` — fast, single-platform checks: lint, typecheck, unit. Runs every script matching `test:*` (pnpm's `/^test:/` pattern syntax), so a new `test:foo` auto-joins the suite — no registry to update. This is the tier CI's `quality` job runs; pre-commit approximates it for staged `packages/*` TS files (typecheck + eslint + related vitest) and just formats everything else.
+- `pnpm test` — fast, single-platform checks: lint, typecheck, unit. Runs every script matching `test:*` (pnpm's `/^test:/` pattern syntax), so a new `test:foo` auto-joins the suite — no registry to update. This is the tier CI's `quality` job runs; pre-commit approximates it for staged `packages/*` TS files (typecheck + oxlint + related vitest) and just formats everything else.
 - `pnpm conformance` — the slow, platform-independent conformance suites kept out of the fast `test` loop: CPU single-step tests (sfotty) and Acid800 (a8). Fans out to each package's `conformance` script; runs in CI and on demand. A future `e2e` tier (multi-OS/browser, the only genuinely platform-sensitive tests) will be the third bucket. Note: bare `pnpm ci` is pnpm's clean-install command — unrelated.
-- `pnpm format` — Prettier write across the repo.
+- `pnpm format` — Oxfmt write across the repo.
 
-Inside a package, `pnpm test` similarly fans out to `test:unit` (vitest), `test:typecheck` (`tsc --noEmit`), `test:lint` (eslint), and `test:package` (publint).
+Inside a package, `pnpm test` similarly fans out to `test:unit` (vitest), `test:typecheck` (`tsc --noEmit`), `test:lint` (oxlint), and `test:package` (publint).
 
 ## Versioning and publishing
 
@@ -63,7 +65,7 @@ Inside a package, `pnpm test` similarly fans out to `test:unit` (vitest), `test:
 
 ## Tooling around the edges
 
-- **husky + lint-staged** run on pre-commit, layered: the root config Prettier-formats everything staged, and each `packages/*` has its own `lint-staged.config.mjs` that additionally runs typecheck + eslint + `vitest related` on staged TS files (the app has no per-package config, so its files only get Prettier). If a commit is being blocked, fix the underlying issue rather than bypassing the hook.
+- **husky + lint-staged** run on pre-commit, layered: the root config Oxfmt-formats everything staged, and each `packages/*` has its own `lint-staged.config.mjs` that additionally runs typecheck + oxlint + `vitest related` on staged TS files (the app has no per-package config, so its files only get Oxfmt). If a commit is being blocked, fix the underlying issue rather than bypassing the hook.
 - **GitHub workflows** (`.github/workflows/`): `ci.yml` (quality + conformance jobs), `preview.yml` (per-PR Cloudflare preview deploys, cleaned up on close), `deploy.yml` (manual deploys — the only path to production on Cloudflare Pages), `cleanup.yml` (weekly prune of old production deployments), `publish.yml` (npm release).
 - **Renovate** config lives at [.github/renovate.json](.github/renovate.json).
 - **VSCode** recommended extensions and settings live in `.vscode/`.

@@ -439,7 +439,7 @@ const NOCLIK = 0x02db; // nonzero = key click disabled (XL OSes)
 // the a8-web keyboard reference (keyboard-docs.ts), first key wins.
 // Inverse-video characters have no single key and are absent (the CH
 // consumer's own inverse state decides that), as are the pseudo codes.
-// prettier-ignore
+// oxfmt-ignore
 const ATASCII_TO_KEY = new Map<number, number>([
 	[0x00, 0xa0], [0x01, 0xbf], [0x02, 0x95], [0x03, 0x92], [0x04, 0xba],
 	[0x05, 0xaa], [0x06, 0xb8], [0x07, 0xbd], [0x08, 0xb9], [0x09, 0x8d],

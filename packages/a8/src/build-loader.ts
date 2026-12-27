@@ -2,11 +2,11 @@
 // (and committed) `src/*-loader-bytes.ts` modules. Runs as part of
 // `pnpm build`; spasm must be built first - the root build orders that via
 // the workspace dependency.
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { assemble } from "@sfotty-pie/spasm";
 import { createFileHost } from "@sfotty-pie/spasm/file-host";
-import prettier from "prettier";
+import { format, type FormatConfig } from "oxfmt";
 
 // The standard filesystem host: relative imports resolve against the
 // importing file, bare ones through the standard library (generic target -
@@ -64,10 +64,25 @@ export const ${constant} = Uint8Array.from([${bytes}]);
 `;
 
 	const outPath = join(import.meta.dirname, out);
-	const config = await prettier.resolveConfig(outPath);
-	await writeFile(
-		outPath,
-		await prettier.format(output, { ...config, parser: "typescript" }),
-	);
+	await writeFile(outPath, await formatGenerated(outPath, output));
 	process.stdout.write(`Wrote src/${out} (${result.output.length} bytes).\n`);
+}
+
+/**
+ * Format generated source the way the repo's formatter would. oxfmt's API
+ * takes its options as is (it doesn't discover config files), so the style
+ * comes from the root config.
+ */
+async function formatGenerated(path: string, source: string): Promise<string> {
+	const { useTabs, printWidth, trailingComma } = JSON.parse(
+		await readFile(join(import.meta.dirname, "../../../.oxfmtrc.json"), "utf8"),
+	) as FormatConfig;
+	const { code, errors } = await format(path, source, {
+		useTabs,
+		printWidth,
+		trailingComma,
+	});
+	const error = errors[0];
+	if (error) throw new Error(`Cannot format ${path}: ${error.message}`);
+	return code;
 }

@@ -36,7 +36,7 @@ function fakeOs(
 	if (wait === "ch-poller") {
 		// Like the real OS translation, INVFLG is read *after* the $FF
 		// consume-store.
-		// prettier-ignore
+		// oxfmt-ignore
 		put(
 			0xe640,
 			0xa2, 0xff, // LDX #$FF
@@ -54,7 +54,7 @@ function fakeOs(
 			0x8d, 0xfc, 0x02, // STA CH (consume)
 			0x4c, 0x70, 0xe6, // JMP continue (skips the warm stub at $E660)
 		);
-		// prettier-ignore
+		// oxfmt-ignore
 		put(
 			0xe670,
 			0xad, 0xb6, 0x02, // LDA INVFLG ("translate")
@@ -63,7 +63,7 @@ function fakeOs(
 			0x4c, 0x4d, 0xe6, // JMP loop
 		);
 	} else {
-		// prettier-ignore
+		// oxfmt-ignore
 		put(
 			0xe640,
 			0xa2, 0xff, // LDX #$FF

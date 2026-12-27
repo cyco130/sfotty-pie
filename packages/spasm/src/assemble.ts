@@ -1361,7 +1361,7 @@ function assembleModules(
 		}
 	}
 	if (errored.size) {
-		for (let grew = true; grew; ) {
+		for (let grew = true; grew;) {
 			grew = false;
 			for (const [from, to] of liveness.dependencies) {
 				if (errored.has(from)) continue;

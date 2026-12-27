@@ -45,10 +45,8 @@ async function runSample(name: string, options: RunOptions = {}) {
 			return ram[address]!;
 		},
 		write(address: number, value: number) {
-			if (address === 0x0200)
-				exitCode = value; // EXIT
-			else if (address === 0x0202)
-				stdout += String.fromCharCode(value); // STDOUT
+			if (address === 0x0200) exitCode = value; // EXIT
+			else if (address === 0x0202) stdout += String.fromCharCode(value); // STDOUT
 			else ram[address] = value;
 		},
 	});

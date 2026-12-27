@@ -1,4 +1,4 @@
-/* eslint-disable no-console -- conformance-test runner reports to the console */
+/* oxlint-disable no-console -- conformance-test runner reports to the console */
 // Runs the Altirra Acid800 test suite (test/acid800/acid800.atr) on a 130XE
 // with the committed Altirra OS/BASIC ROMs and compares every test's result to
 // the recorded baseline (test/acid800/baseline.json). Any change - a pass

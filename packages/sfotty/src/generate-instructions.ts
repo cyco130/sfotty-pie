@@ -1,6 +1,7 @@
 import { writeFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import prettier from "prettier";
+import { format, type FormatConfig } from "oxfmt";
 import { NMOS_OPCODES } from "./nmos-opcodes.ts";
 import type { BusOp, InternalOp } from "./microcode.ts";
 
@@ -584,9 +585,9 @@ for (const [opcode, operation] of ops.entries()) {
 	const newEntry = { ...entry, code: operation };
 
 	const hex = opcode.toString(16).toUpperCase().padStart(2, "0");
-	// Indent the JSON so the first property lands on its own line: Prettier
-	// preserves an object's expanded state, so every entry stays multiline
-	// (short inner `code` arrays are still re-collapsed by Prettier).
+	// Indent the JSON so the first property lands on its own line: the
+	// formatter preserves an object's expanded state, so every entry stays
+	// multiline (short inner `code` arrays are still re-collapsed).
 	entries.push(
 		`// ${hex} ${newEntry.mnemonic} ${newEntry.mode}\n${JSON.stringify(newEntry, null, "\t")},`,
 	);
@@ -603,14 +604,9 @@ ${entries.join("\n")}
 `;
 
 const outPath = join(import.meta.dirname, "nmos-instructions.generated.ts");
-const config = await prettier.resolveConfig(outPath);
-const formatted = await prettier.format(source, {
-	...config,
-	parser: "typescript",
-});
-writeFileSync(outPath, formatted);
+writeFileSync(outPath, await formatGenerated(outPath, source));
 
-// eslint-disable-next-line no-console
+// oxlint-disable-next-line no-console
 console.log(`Wrote ${ops.length} instructions to ${outPath}`);
 
 function readZeropage(operation: InternalOp): [BusOp, ...InternalOp[]][] {
@@ -1090,4 +1086,23 @@ function storeIndirectY(operation: InternalOp): [BusOp, ...InternalOp[]][] {
 		["r-ar", "dummy", "?ah++", operation],
 		["w-ar"],
 	];
+}
+
+/**
+ * Format generated source the way the repo's formatter would. oxfmt's API
+ * takes its options as is (it doesn't discover config files), so the style
+ * comes from the root config.
+ */
+async function formatGenerated(path: string, source: string): Promise<string> {
+	const { useTabs, printWidth, trailingComma } = JSON.parse(
+		await readFile(join(import.meta.dirname, "../../../.oxfmtrc.json"), "utf8"),
+	) as FormatConfig;
+	const { code, errors } = await format(path, source, {
+		useTabs,
+		printWidth,
+		trailingComma,
+	});
+	const error = errors[0];
+	if (error) throw new Error(`Cannot format ${path}: ${error.message}`);
+	return code;
 }

@@ -59,7 +59,7 @@ const worker = globalThis as unknown as DedicatedWorkerGlobalScope;
 
 // A filename-safe display name (illegal characters -> "_"; never empty).
 function sanitize(name: string): string {
-	// eslint-disable-next-line no-control-regex
+	// oxlint-disable-next-line no-control-regex
 	return name.replace(/[/\\:*?"<>|\x00-\x1f]/g, "_").trim() || "image";
 }
 

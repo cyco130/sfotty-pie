@@ -452,7 +452,7 @@ end:
 	test("assembles the inlined-lib hello", () => {
 		const { bytes, symbols, messages } = asm(HELLO_SEGMENTED);
 		expect(messages).toEqual([]);
-		// prettier-ignore
+		// oxfmt-ignore
 		expect(bytes).toEqual([
 			0x53, 0x46, 0x4f, 0x54, 0x54, 0x59, 0x00, 0x00, 0x00, 0x00, // "SFOTTY" + padding
 			0x00, 0x00,                                                 // NMI vector
@@ -506,7 +506,7 @@ end:
 	test("assembles to the expected bytes", () => {
 		const { bytes, symbols, messages } = asm(HELLO);
 		expect(messages).toEqual([]);
-		// prettier-ignore
+		// oxfmt-ignore
 		expect(bytes).toEqual([
 			0x53, 0x46, 0x4f, 0x54, 0x54, 0x59, 0x00, 0x00, 0x00, 0x00, // "SFOTTY" + padding
 			0x00, 0x00,                                                 // NMI vector
@@ -674,7 +674,7 @@ end:
 		const host = memHost({ "hello.s": HELLO, "./lib.s": LIB });
 		const r = await assemble("hello.s", host);
 		expect(errors(r)).toEqual([]);
-		// prettier-ignore
+		// oxfmt-ignore
 		expect([...r.output]).toEqual([
 			0x53, 0x46, 0x4f, 0x54, 0x54, 0x59, 0x00, 0x00, 0x00, 0x00, // "SFOTTY" + padding
 			0x00, 0x00,                                                 // NMI

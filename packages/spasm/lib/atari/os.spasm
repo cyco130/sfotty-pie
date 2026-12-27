@@ -4,13 +4,38 @@
 
 ; Boot and initialization locations
 
-.export CASINI := $02, size: 2 ; Cassette-boot init vector
+.export CASINI := $02, size: 2 ; Cassette boot init vector
 .export WARMST := $08          ; Warm start flag: 0 on power-up, $FF once the OS has been through a start
 .export BOOTQ  := $09          ; Boot flags: bit 0 = disk booted, bit 1 = cassette booted
 .export DOSVEC := $0A, size: 2 ; DOS entry vector (the OS jumps here after booting)
-.export DOSINI := $0C, size: 2 ; DOS/cassette-boot init vector (called on every start)
+.export DOSINI := $0C, size: 2 ; DOS/cassette boot init vector (called on every start)
+
+.export PUPBT1 := $033D ; Power-up validation byte 1
+.export PUPBT2 := $033E ; Power-up validation byte 2
+.export PUPBT3 := $033F ; Power-up validation byte 3
 
 .export COLDSV := $E477 ; Cold start entry point
+
+; Memory management locations
+
+; --- INIML ($0700)
+; Non-resident drivers' (e.g. DOS) area if any
+; --- MEMLO
+; User program area (grows upwards)
+; --- APPMHI
+; Free memory between user program area and display area
+; --- MEMTOP
+; Display area (grows downwards)
+; --- RAMTOP
+; Reserved high memory area if any
+; --- RAMSIZ
+
+.export INIML  := $0700, size: .null ; Initial `MEMLO` value
+.export MEMLO  := $02E7, size: 2     ; User memory start
+.export APPMHI :=   $0E, size: 2     ; User memory end
+.export MEMTOP := $02E5, size: 2     ; Display memory start
+.export RAMTOP :=   $6A              ; Display memory end (high byte)
+.export RAMSIZ := $02E4              ; End of RAM (high byte)
 
 ; SIO locations
 
@@ -46,10 +71,10 @@
 .export ICBLLZ := $28          ; Buffer length, low byte
 .export ICBLHZ := $29          ; Buffer length, high byte
 .export ICAX1Z := $2A          ; Open mode
-.export ICAX2Z := $2B          ; Secondary open mode
+.export ICAX2Z := $2B          ; Secondary open mode (graphics mode for "S:", IRG mode for "C:")
 .export ICSPRZ := $2C, size: 2 ; Free to use within one handler invocation
-.export ICIDNO := $2E          ; Channel number
-.export CIOCHR := $2F          ; Character to be written
+.export ICIDNO := $2E          ; Channel number (`X` is saved here on entry)
+.export CIOCHR := $2F          ; Character to be written (`A` is saved here on entry)
 
 .export IOCB := $0340, size: $80 ; I/O control blocks (8 x 16 bytes)
 
@@ -64,11 +89,13 @@
 .export ICBLL   := $0348 ; Buffer length, low byte
 .export ICBLH   := $0349 ; Buffer length, high byte
 .export ICAX1   := $034A ; Auxiliary byte 1: Open mode
-.export ICAX2   := $034B ; Auxiliary byte 2: Secondary open mode
+.export ICAX2   := $034B ; Auxiliary byte 2: Secondary open mode (graphics mode for "S:", IRG mode for "C:")
 .export ICAX3   := $034C ; Auxiliary byte 3: Sector address, low byte
 .export ICAX4   := $034D ; Auxiliary byte 4: Sector address, high byte
 .export ICAX5   := $034E ; Auxiliary byte 5: Offset within sector
 .export ICAX6   := $034F ; Auxiliary byte 6
+
+.export HATABS := $031A, size: 35 ; Device handler tables (12 entries on 400/800, 11 on XL/XE)
 
 .export CIOV := $E456 ; CIO entry point
 

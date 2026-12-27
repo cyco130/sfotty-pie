@@ -2251,13 +2251,15 @@ function substituteOperand(
 	subst: Map<string, Substitution>,
 	origin: string,
 	report: Reporter,
+	shadowed?: ReadonlySet<string>,
 ): Operand {
 	if (operand.type === "accumulator-operand") {
 		return operand;
 	}
 	if (
 		operand.type === "simple-operand" &&
-		operand.expression.type === "identifier"
+		operand.expression.type === "identifier" &&
+		!shadowed?.has(operand.expression.text)
 	) {
 		const s = subst.get(operand.expression.text);
 		if (s?.kind === "operand") {
@@ -2272,7 +2274,13 @@ function substituteOperand(
 	}
 	const result = {
 		...operand,
-		expression: substituteExpr(operand.expression, subst, origin, report),
+		expression: substituteExpr(
+			operand.expression,
+			subst,
+			origin,
+			report,
+			shadowed,
+		),
 	} as Operand;
 	// A body-written shape's punctuation is stamped like literals, so
 	// diagnostics widen to the whole operand only when its tokens agree on
@@ -2487,7 +2495,15 @@ function substituteExpr(
 						...expr.operandToken,
 						origin: expr.operandToken.origin ?? origin,
 					},
-					operand: substituteOperand(expr.operand, subst, origin, report),
+					// An expression macro's own params stay shadowed inside the
+					// operand too (`mode(addr) = .operand(addr,x)` in a body).
+					operand: substituteOperand(
+						expr.operand,
+						subst,
+						origin,
+						report,
+						shadowed,
+					),
 				};
 			}
 			return expr;

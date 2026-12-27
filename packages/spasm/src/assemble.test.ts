@@ -4596,6 +4596,18 @@ describe(".operand", () => {
 			"operand in `.operand(...)` expected",
 		);
 	});
+
+	test("an expression macro defined in a macro body keeps its own params inside", () => {
+		// `addr` is the function's parameter, bound at application - not a
+		// body name to stamp, and not the macro's same-named parameter.
+		const r = asm(
+			".macro indexer .out mode\n\tmode(addr) = .operand(addr,x)\n.endmacro\n" +
+				".macro shadow .out mode, addr\n\tmode(addr) = .operand(addr,y)\n\t.byte addr\n.endmacro\n" +
+				"BUF := $0600\nindexer at\nshadow aty, 7\n\tsta at(BUF)\n\tsta aty(BUF)\n",
+		);
+		expect(r.messages).toEqual([]);
+		expect(r.bytes).toEqual([7, 0x9d, 0x00, 0x06, 0x99, 0x00, 0x06]);
+	});
 });
 
 describe("comparison aliases", () => {

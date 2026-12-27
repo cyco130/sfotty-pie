@@ -1,0 +1,82 @@
+.import "spasm/move" { mwa }
+.library
+
+; mult2.a
+; from The Merlin 128 Macro Assembler disk, via 'The Fridge': http://www.ffd2.com/fridge/math/mult-div.s
+; with an optimisation for speed (changing pha/pla to tax/txa)
+;
+; 16 bit x 16 bit unsigned multiply, 32 bit result
+; Average cycles: 578
+; 33 bytes
+
+
+;; Multiply 16-bit by 16-bit to get 32-bit result.
+;;
+;; @in:
+;; `m`: Input 1 (16-bit)
+;; `n`: Input 2 (16-bit)
+;; @out:
+;; `n`, `hi`: Result (32-bit)
+.export .macro inline_mul_16 m, n, hi
+	lda #0
+	sta hi+1
+	ldx #17
+	clc
+
+loop:
+	ror hi+1
+	ror
+	ror n+1
+	ror n
+	bcc next
+
+	clc
+	adc m
+	tay
+	lda m+1
+	adc hi+1
+	sta hi+1
+	tya
+
+next:
+	dex
+	bne loop
+
+	sta hi
+.endmacro
+
+.test "mul_16_16_32"
+
+.macro test mm: .is_int, nn: .is_int
+	mwa #mm, m
+	mwa #nn, n
+	jsr do_mul
+	.rtassert .rt::uint(n, 4) == mm * nn
+.endmacro
+
+.code
+	test 0, 0
+	test 0, 65535
+	test 65535, 0
+	test 65535, 65535
+	test 3, 4
+	test 12345, 6789
+
+	rts
+
+.endtest
+
+.fixture
+
+.zeropage
+
+	m: .res 2
+	n: .res 2
+	hi: .res 2
+
+.code
+do_mul:
+	inline_mul_16 m, n, hi
+	rts
+
+.endfixture

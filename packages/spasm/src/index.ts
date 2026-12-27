@@ -52,7 +52,13 @@ export {
 	type DocSection,
 } from "./docs.ts";
 export { callContextAt, type CallContext } from "./call-context.ts";
-export { listTests, type TestSummary, type Expectation } from "./testing.ts";
+export {
+	listTests,
+	TEST_HOSTS,
+	type TestHostName,
+	type TestSummary,
+	type Expectation,
+} from "./testing.ts";
 export {
 	assembleTest,
 	expectationMet,

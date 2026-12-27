@@ -15,18 +15,27 @@ import {
 	writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, relative, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { createFileHost } from "./file-host.ts";
+import { findConfig, readConfig, type ProjectConfig } from "./config.ts";
+import { createFileHost, type FileHostOptions } from "./file-host.ts";
 import { assembleTest, matchExpectations } from "./test-build.ts";
 import { isEncoding, ENCODINGS, type Encoding } from "./text-encoding.ts";
 import { parse, type Message } from "./parser.ts";
 import { SourceFile } from "./source-file.ts";
 import { isTargetName, TARGETS, type TargetName } from "./target.ts";
-import { listTests, type TestSummary } from "./testing.ts";
+import {
+	listTests,
+	TEST_HOSTS,
+	type TestHostName,
+	type TestSummary,
+} from "./testing.ts";
 
 const USAGE =
 	"usage: spasm test [FILE_OR_DIR...] [--name TEXT] [--json] [-t TARGET] [--encoding ENCODING] [--lib PATH]... [--no-std-lib] [--host-command COMMAND] [--max-cycles N]\n";
+
+/** The machine every test runs on today. */
+const TEST_HOST: TestHostName = "sfotty";
 
 /** Why a test failed - one entry per cause. `file`/`line` locate it when
  * it has a place (a diagnostic, an `.expect`, a failed `.rtassert`). */
@@ -78,16 +87,10 @@ export async function testCommand(args: readonly string[]): Promise<void> {
 		},
 		allowPositionals: true,
 	});
-	const target = values.target ?? "sfotty";
-	if (!isTargetName(target)) {
+	const target = values.target;
+	if (target !== undefined && !isTargetName(target)) {
 		process.stderr.write(
 			`unknown target "${target}" - one of: ${Object.keys(TARGETS).join(", ")}\n`,
-		);
-		process.exit(2);
-	}
-	if (target !== "sfotty") {
-		process.stderr.write(
-			`spasm test runs on the sfotty host only for now (target "${target}" has no test host)\n`,
 		);
 		process.exit(2);
 	}
@@ -98,6 +101,12 @@ export async function testCommand(args: readonly string[]): Promise<void> {
 		);
 		process.exit(2);
 	}
+	const flags: TestFlags = {
+		target,
+		encoding,
+		libraryPaths: values.lib ?? [],
+		standardLibrary: values["no-std-lib"] ? false : undefined,
+	};
 	const maxCycles = Number(values["max-cycles"] ?? "10000000");
 	if (!Number.isInteger(maxCycles) || maxCycles <= 0) {
 		process.stderr.write("--max-cycles takes a positive integer\n");
@@ -111,6 +120,38 @@ export async function testCommand(args: readonly string[]): Promise<void> {
 		const rel = relative(process.cwd(), id);
 		return rel.length < id.length ? rel : id;
 	};
+	// Each file builds under its project's spasm.jsonc - the nearest one
+	// above it, the way the language server finds it - with the flags
+	// overriding. A config that can't be read, or names something it
+	// shouldn't, stops the run before any test builds on it.
+	const configs = new Map<string, ProjectConfig>();
+	const projectOf = new Map<string, ProjectConfig | undefined>();
+	for (const file of files) {
+		const configPath = await findConfig(dirname(file));
+		if (configPath === undefined) {
+			projectOf.set(file, undefined);
+			continue;
+		}
+		let config = configs.get(configPath);
+		if (!config) {
+			try {
+				config = await readConfig(configPath);
+			} catch (error) {
+				process.stderr.write(
+					`${error instanceof Error ? error.message : String(error)}\n`,
+				);
+				process.exit(2);
+			}
+			if (config.problems.length) {
+				process.stderr.write(
+					`${shortName(configPath)}: ${config.problems.join("; ")}\n`,
+				);
+				process.exit(2);
+			}
+			configs.set(configPath, config);
+		}
+		projectOf.set(file, config);
+	}
 	const useColor =
 		!json && Boolean(process.stdout.isTTY) && !process.env.NO_COLOR;
 	const paint = (code: string, text: string) =>
@@ -130,10 +171,11 @@ export async function testCommand(args: readonly string[]): Promise<void> {
 			);
 			for (const test of tests) {
 				const report = await runOne(file, source, test, {
-					target,
-					encoding,
-					libraryPaths: values.lib ?? [],
-					standardLibrary: !values["no-std-lib"],
+					build: testBuildOptions(
+						flags,
+						projectOf.get(file)?.options,
+						TEST_HOST,
+					),
 					shortName,
 					hostCommand,
 					maxCycles,
@@ -179,11 +221,39 @@ export async function testCommand(args: readonly string[]): Promise<void> {
 	if (failed > 0) process.exit(1);
 }
 
+/** The command line's build flags; undefined = not given. */
+export interface TestFlags {
+	target?: TargetName | undefined;
+	encoding?: Encoding | undefined;
+	/** `--lib` paths, in order (relative ones resolve against cwd). */
+	libraryPaths: readonly string[];
+	/** false for `--no-std-lib`. */
+	standardLibrary?: boolean | undefined;
+}
+
+/**
+ * The build options a test file assembles under: the flags over the
+ * project's spasm.jsonc over the defaults (target sfotty, the standard
+ * library, no library paths); `--lib` paths search ahead of the project's.
+ * The test host's own library prefix is always visible - the wrapper's
+ * output module lives there.
+ */
+export function testBuildOptions(
+	flags: TestFlags,
+	project: FileHostOptions | undefined,
+	testHost: TestHostName,
+): FileHostOptions {
+	return {
+		target: flags.target ?? project?.target ?? "sfotty",
+		encoding: flags.encoding ?? project?.encoding,
+		libraryPaths: [...flags.libraryPaths, ...(project?.libraryPaths ?? [])],
+		standardLibrary: flags.standardLibrary ?? project?.standardLibrary ?? true,
+		extraLibraries: [TEST_HOSTS[testHost].library],
+	};
+}
+
 interface RunOptions {
-	target: TargetName;
-	encoding: string | undefined;
-	libraryPaths: string[];
-	standardLibrary: boolean;
+	build: FileHostOptions;
 	shortName: (id: string) => string;
 	hostCommand: string;
 	maxCycles: number;
@@ -196,19 +266,13 @@ async function runOne(
 	test: TestSummary,
 	options: RunOptions,
 ): Promise<TestReport> {
-	const { target } = options;
-	const encoding = options.encoding as Encoding | undefined;
+	const { build } = options;
 	const result = await assembleTest(
 		file,
 		test.name,
-		createFileHost({
-			target,
-			encoding,
-			libraryPaths: options.libraryPaths,
-			standardLibrary: options.standardLibrary,
-			shortName: options.shortName,
-		}),
-		{ target, encoding },
+		createFileHost({ ...build, shortName: options.shortName }),
+		{ target: build.target, encoding: build.encoding },
+		TEST_HOST,
 	);
 
 	const report: TestReport = {
@@ -257,7 +321,10 @@ async function runOne(
 
 	// A runtime test: the image plus its sidecar go to the scratch
 	// directory, and the host's exit code says what happened.
-	const image = join(options.scratch, `${safeName(test.name)}.sp65`);
+	const image = join(
+		options.scratch,
+		`${safeName(test.name)}.${TEST_HOSTS[TEST_HOST].extension}`,
+	);
 	await writeFile(image, result.output);
 	await writeFile(
 		image + ".debug.json",

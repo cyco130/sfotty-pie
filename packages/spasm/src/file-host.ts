@@ -10,6 +10,15 @@ import { fileURLToPath } from "node:url";
 import type { Host } from "./loader.ts";
 import { resolveTarget, type AssembleOptions } from "./target.ts";
 
+export {
+	CONFIG_FILE_NAME,
+	defaultEntryName,
+	findConfig,
+	readConfig,
+	type EntrySpec,
+	type ProjectConfig,
+} from "./config.ts";
+
 /**
  * The shipped standard-library root (`lib/` beside `dist/`). In the normal
  * ESM install it sits relative to this module; in a CJS *bundle* (the
@@ -39,6 +48,13 @@ export interface FileHostOptions extends AssembleOptions {
 	libraryPaths?: readonly string[];
 	/** Search the shipped standard library (default true). */
 	standardLibrary?: boolean;
+	/**
+	 * Standard-library prefixes visible beyond the target's own. A test
+	 * build adds its host's (`sfotty/...` under an atari target) so the
+	 * wrapper's output module resolves and a test can reach the host's
+	 * library deliberately.
+	 */
+	extraLibraries?: readonly string[];
 	/** What relative `libraryPaths` resolve against (default: cwd). */
 	baseDir?: string;
 	/** Override the shipped standard-library location - for bundlers that
@@ -75,9 +91,13 @@ function standardLibrary(
 	options: FileHostOptions,
 ): { root: string; prefixes: readonly string[] } | null {
 	if (options.standardLibrary === false) return null;
+	const prefixes = [...resolveTarget(options).libraries];
+	for (const extra of options.extraLibraries ?? []) {
+		if (!prefixes.includes(extra)) prefixes.push(extra);
+	}
 	return {
 		root: options.standardLibraryRoot ?? standardLibraryRoot(),
-		prefixes: resolveTarget(options).libraries,
+		prefixes,
 	};
 }
 

@@ -410,19 +410,48 @@ export function testWrapperIdFor(moduleId: string, name: string): string {
 	return `${moduleId}\0test:${name}`;
 }
 
+/**
+ * The machines a test can run on. A test host is separate from the target
+ * the code under test assembles for (encoding, `.target::name`, library
+ * prefixes - the project's, from spasm.jsonc or `-t`): the host decides
+ * the wrapper, the output format, and one more library prefix the build
+ * can see. Only the Sfotty Pie CLI today.
+ */
+export const TEST_HOSTS = {
+	sfotty: {
+		/** The standard-library prefix the host's modules live under. */
+		library: "sfotty",
+		/** The output module and macro laying a program out for the host. */
+		output: "sfotty/output/sp65",
+		macro: "output_sp65",
+		/** The image's file extension. */
+		extension: "sp65",
+	},
+} as const;
+
+export type TestHostName = keyof typeof TEST_HOSTS;
+
 /** The wrapper for the sfotty CLI host: `rts` from the routine is a pass,
- * reported by writing 0 to the host's EXIT port. */
-export function testWrapperSource(moduleId: string, host: "sfotty"): string {
+ * reported by writing 0 to the host's EXIT port. The wrapper lays itself
+ * out with the host's output macro, so the target's default output (an
+ * xex under atari, say) never enters into it. */
+export function testWrapperSource(
+	moduleId: string,
+	host: TestHostName,
+): string {
 	const quoted = JSON.stringify(moduleId);
+	const { output, macro } = TEST_HOSTS[host];
 	switch (host) {
 		case "sfotty":
 			return [
 				`.import ${quoted} t`,
+				`.import ${JSON.stringify(output)}`,
 				".code",
-				".export start:",
+				"start:",
 				`\tjsr t::${TEST_ROUTINE}`,
 				"\tlda #0",
 				"\tsta $0200",
+				`${macro} start`,
 				"",
 			].join("\n");
 	}

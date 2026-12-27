@@ -17,19 +17,25 @@ import {
 	testWrapperSource,
 	type Expectation,
 	type MockSpec,
+	type TestHostName,
 } from "./testing.ts";
 
 /**
  * Assemble the test block `name` of the module `file` (an id the host
- * resolves) as its own program: the host wrapper is the entry, the block
- * is the module's exported routine. `result.expectations` are the block's
- * `.expect`s, for `expectationMet`.
+ * resolves) as its own program: the test host's wrapper is the entry, the
+ * block is the module's exported routine. `options.target` is the code's
+ * target (its encoding, `.target::name`, library prefixes); `testHost` is
+ * the machine the program is laid out for and run on - `host` must let
+ * the wrapper reach that machine's output module (`FileHostOptions.
+ * extraLibraries` with `TEST_HOSTS[testHost].library`). `result.
+ * expectations` are the block's `.expect`s, for `expectationMet`.
  */
 export async function assembleTest(
 	file: string,
 	name: string,
 	host: Host,
 	options: Omit<AssembleOptions, "test"> = {},
+	testHost: TestHostName = "sfotty",
 ): Promise<AssembleResult> {
 	// The mocks come from the parse alone, ahead of loading: the loader
 	// resolves imports, and a mock is a resolution.
@@ -49,11 +55,18 @@ export async function assembleTest(
 		wrappingHost(
 			mocked,
 			wrapperId,
-			testWrapperSource(file, "sfotty"),
+			testWrapperSource(file, testHost),
 			file,
 			"(test wrapper)",
 		),
-		{ ...options, test: { module: file, name } },
+		// The project's default-output format (spasm.jsonc's `format`) is
+		// for its entries; the wrapper lays itself out for the test host.
+		{
+			...options,
+			format: undefined,
+			explicitFormat: false,
+			test: { module: file, name },
+		},
 	);
 	// A mock nothing imported replaced nothing - say so, it is usually a
 	// misspelt specifier.

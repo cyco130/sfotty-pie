@@ -214,3 +214,21 @@ test("a binding re-export does not splat the bound module's names", async () => 
 	const result = await messages(entry, { libraryPaths: ["libg"] });
 	expect(result.messages).toEqual(['Undefined symbol "ns::OPEN"']);
 });
+
+test("extraLibraries expose standard prefixes beyond the target's", async () => {
+	const entry = write(
+		"extra/main.spasm",
+		'.import "sfotty/output/sp65"\n.code\nstart:\n\trts\noutput_sp65 start\n',
+	);
+	// Under atari, `sfotty/...` is invisible.
+	const { messages: hidden } = await messages(entry, { target: "atari" });
+	expect(hidden[0]).toContain(
+		'"sfotty/output/sp65.spasm" is not in the library paths',
+	);
+	// The extra prefix makes it resolve; the target's own still do.
+	const { messages: shown } = await messages(entry, {
+		target: "atari",
+		extraLibraries: ["sfotty"],
+	});
+	expect(shown).toEqual([]);
+});

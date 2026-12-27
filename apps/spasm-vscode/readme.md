@@ -20,7 +20,7 @@ A lone module often can't assemble standalone - a library that fills segments th
 }
 ```
 
-Multiple entries assemble independently and their analyses merge: navigation, rename, and unused detection are entry-invariant (same sources, same spans), while converged values are per-program - a shared module's label can land at different addresses per entry, and hover then shows each value labeled with its entry's name (`= $3D22 (adfs-boot-stub) | $20F8 (adfs-boot)`). Entry objects will grow build-context members over time (injected defines, target, CPU type).
+Multiple entries assemble independently and their analyses merge: navigation, rename, and unused detection are entry-invariant (same sources, same spans), while converged values are per-program - a shared module's label can land at different addresses per entry, and hover then shows each value labeled with its entry's name (`= $3D22 (adfs-boot-stub) | $20F8 (adfs-boot)`). Entry objects will grow build-context members over time (injected defines, target, CPU type). The same file carries the build context the server assembles with (`target`, `encoding`, `libraryPaths`, `standardLibrary`, `format`), and `spasm test` reads it too, so the Test Explorer builds a project's blocks the way the editor does.
 
 Open files not reached from any configured entry (or with no config anywhere up to the workspace folder) fall back to standalone assembly, with the nearest config's build context (`target`, `encoding`, `libraryPaths`) and the target's default output applied leniently - a helper module's segments still land somewhere, so its addresses resolve. Entries get the default output like the CLI's (`"format": "xex"` in the config is `--format xex`). The config is read from disk, so edits to it apply on save.
 

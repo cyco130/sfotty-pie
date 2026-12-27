@@ -1,15 +1,14 @@
-import { access, readdir, readFile, stat } from "node:fs/promises";
-import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { readdir, readFile, stat } from "node:fs/promises";
+import { basename, dirname, relative, resolve, sep } from "node:path";
 
 import {
 	assemble,
 	assembleTest,
 	listTests,
+	TEST_HOSTS,
 	matchExpectations,
 	parse,
 	SourceFile,
-	isEncoding,
-	isTargetName,
 	scanExports,
 	SIGNATURES,
 	formatSignature,
@@ -29,8 +28,13 @@ import {
 } from "@sfotty-pie/spasm";
 import {
 	createFileHost,
+	defaultEntryName,
+	findConfig as findConfigIn,
 	libraryModules,
+	readConfig as readConfigFrom,
+	type EntrySpec,
 	type FileHostOptions,
+	type ProjectConfig,
 } from "@sfotty-pie/spasm/file-host";
 
 import {
@@ -44,7 +48,6 @@ import {
 	TOKEN_MODIFIERS,
 	TOKEN_TYPES,
 } from "./semantic-tokens.ts";
-import { parse as parseJsonc } from "jsonc-parser";
 import {
 	createConnection,
 	DiagnosticSeverity,
@@ -539,10 +542,18 @@ async function validateAll(): Promise<void> {
 		let added = false;
 		for (const test of tests) {
 			if (generation !== running) return;
-			const result = await assembleTest(path, test.name, hostFor(options), {
-				target: options.target,
-				encoding: options.encoding,
-			});
+			// Built the way `spasm test` does: the project's target, laid out
+			// for the test host - whose library the wrapper needs to see.
+			const result = await assembleTest(
+				path,
+				test.name,
+				hostFor({
+					...options,
+					extraLibraries: [TEST_HOSTS.sfotty.library],
+				}),
+				{ target: options.target, encoding: options.encoding },
+				"sfotty",
+			);
 			const { unclaimed, unmet } = matchExpectations(result);
 			for (const message of unclaimed) {
 				if (message.file !== path) continue;
@@ -1571,111 +1582,28 @@ function definitionExcerpt(
  * Walk up from `dir` looking for a spasm.jsonc, stopping at the containing
  * workspace folder (or the filesystem root for out-of-workspace files).
  */
-async function findConfig(dir: string): Promise<string | undefined> {
+function findConfig(dir: string): Promise<string | undefined> {
 	const stopAt = workspaceRoots.find(
 		(root) => dir === root || dir.startsWith(root + sep),
 	);
-
-	for (let current = dir; ; current = dirname(current)) {
-		const candidate = join(current, "spasm.jsonc");
-		if (await exists(candidate)) return candidate;
-		if (current === stopAt || dirname(current) === current) return undefined;
-	}
+	return findConfigIn(dir, stopAt);
 }
 
-async function exists(path: string): Promise<boolean> {
-	try {
-		await access(path);
-		return true;
-	} catch {
-		return false;
-	}
-}
-
-/** A project's spasm.jsonc: its entries plus assembly and resolution
- * options (the same set the CLI takes - editor diagnostics must match the
- * build). */
-interface ProjectConfig {
-	entries: EntrySpec[];
-	options: FileHostOptions;
-}
-
-/** Read a spasm.jsonc's `entries` (resolved relative to the config file)
- *  and build context (`target`, `encoding`, `format` - invalid values are ignored;
- *  the CLI is where they error loudly). */
-/**
- * An entry from spasm.jsonc: a plain module path, or an object
- * (`{ "module": "src/dos.spasm", "name": "dos" }`) whose future members will
- * grow build context (injected defines, target, CPU type). The name labels
- * the entry in multi-entry displays; it defaults to the module's basename.
- */
-interface EntrySpec {
-	module: string;
-	name: string;
-}
-
+/** Read a project's spasm.jsonc (the shared reader, so `spasm test` and
+ * the editor see the same options); a member that can't be used is
+ * logged and skipped, an unreadable file is logged and treated as empty -
+ * the CLI is where they error loudly. */
 async function readConfig(configPath: string): Promise<ProjectConfig> {
 	try {
-		const parsed: unknown = parseJsonc(await readFile(configPath, "utf8"));
-		const config = parsed as
-			| {
-					entries?: unknown;
-					target?: unknown;
-					encoding?: unknown;
-					format?: unknown;
-					libraryPaths?: unknown;
-					standardLibrary?: unknown;
-			  }
-			| null
-			| undefined;
-		const options: FileHostOptions = {};
-		if (typeof config?.target === "string" && isTargetName(config.target)) {
-			options.target = config.target;
+		const config = await readConfigFrom(configPath);
+		for (const problem of config.problems) {
+			connection.console.warn(`${configPath}: ${problem}`);
 		}
-		if (typeof config?.encoding === "string" && isEncoding(config.encoding)) {
-			options.encoding = config.encoding;
-		}
-		// The default output's format (the CLI's `--format`); explicit here
-		// as there, so an entry that lays itself out reports the conflict.
-		if (typeof config?.format === "string") {
-			options.format = config.format;
-			options.explicitFormat = true;
-		}
-		if (Array.isArray(config?.libraryPaths)) {
-			// Project-relative, like entries.
-			options.libraryPaths = config.libraryPaths
-				.filter((p): p is string => typeof p === "string")
-				.map((p) => resolve(dirname(configPath), p));
-		}
-		if (typeof config?.standardLibrary === "boolean") {
-			options.standardLibrary = config.standardLibrary;
-		}
-		const entries = config?.entries;
-		if (!Array.isArray(entries)) return { entries: [], options };
-
-		const out: EntrySpec[] = [];
-		for (const entry of entries) {
-			const spec =
-				typeof entry === "string"
-					? { module: entry, name: undefined }
-					: (entry as { module?: unknown; name?: unknown } | null);
-			if (typeof spec?.module !== "string") continue;
-			const module = resolve(dirname(configPath), spec.module);
-			out.push({
-				module,
-				name:
-					typeof spec.name === "string" ? spec.name : defaultEntryName(module),
-			});
-		}
-		return { entries: out, options };
+		return config;
 	} catch (error) {
 		connection.console.warn(`Failed to read ${configPath}: ${String(error)}`);
-		return { entries: [], options: {} };
+		return { path: configPath, entries: [], options: {}, problems: [] };
 	}
-}
-
-function defaultEntryName(module: string): string {
-	return basename(module).replace(/\.spasm$/, "");
 }
 
 documents.listen(connection);

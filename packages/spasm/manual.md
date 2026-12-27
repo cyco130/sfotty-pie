@@ -983,7 +983,7 @@ A file can share content between its tests with the other test-only root contain
 .endtest
 ```
 
-A **runtime** test runs the built program in the host emulator (the sfotty CLI today, `-t sfotty`; see [@sfotty-pie/cli](../cli/readme.md)). `.rtassert` is the assertion primitive: the test passes when the routine returns (`rts`) with every assertion holding, and fails on a failed assertion, a crash (an undefined opcode, an I/O access the host rejects), or running past its cycle budget - `--max-cycles` (default 10 million), or the block's own `cycles: N` (a decimal literal). After the name, `.test` takes keyword arguments only, in any order: `static:` and `cycles:`. Runtime tests may use `.expect` too - they are built like static ones first.
+A **runtime** test runs the built program in the host emulator (the sfotty CLI today; see [@sfotty-pie/cli](../cli/readme.md)). The host is not the target: the code under test assembles for _its_ target - the project's spasm.jsonc `target`, or `-t` - with that target's encoding, `.target::name`, and libraries (an atari library's tests see `atari/cio` and mock it), and the host only decides how the program is laid out and run (its own library prefix, `sfotty/...`, is visible to the build too). `.rtassert` is the assertion primitive: the test passes when the routine returns (`rts`) with every assertion holding, and fails on a failed assertion, a crash (an undefined opcode, an I/O access the host rejects), or running past its cycle budget - `--max-cycles` (default 10 million), or the block's own `cycles: N` (a decimal literal). After the name, `.test` takes keyword arguments only, in any order: `static:` and `cycles:`. Runtime tests may use `.expect` too - they are built like static ones first.
 
 ```sh
 spasm test                              # every .spasm file under the current directory
@@ -994,7 +994,7 @@ spasm test --max-cycles 100000          # the per-test cycle budget (default 10 
 spasm test --json                       # one JSON report per line, for tools
 ```
 
-`-t`, `--encoding`, `--lib`, and `--no-std-lib` mean what they do for `spasm`. Exit code `0` when every test passes, `1` otherwise, `2` for a usage error.
+Each file builds under the nearest `spasm.jsonc` above it (`target`, `encoding`, `libraryPaths`, `standardLibrary` - the same file the editor reads, so both see the same build), falling back to the sfotty target with the standard library. `-t`, `--encoding`, `--lib`, and `--no-std-lib` mean what they do for `spasm` and override the project's; `--lib` paths search ahead of the project's. Exit code `0` when every test passes, `1` otherwise, `2` for a usage error or an unusable `spasm.jsonc`.
 
 The VSCode extension builds the open files' blocks the same way, statically, after its ordinary diagnostics - so a block's own errors and unmet `.expect`s show inline while you type - and lists every block in the Test Explorer, where a run spawns `spasm test --json` and maps each failure to its line.
 

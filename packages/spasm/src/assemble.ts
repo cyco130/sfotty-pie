@@ -1038,6 +1038,9 @@ function assembleModules(
 				`Segment "${name}" is never placed - \`.emit\`, \`.emplace\`, or \`.discard\` it`,
 				seen?.span ?? [0, 0],
 				seen?.moduleId,
+				// A segment introduced by a contract-poisoned expansion is an
+				// echo of the contract failure, like its other diagnostics.
+				{ trail: seen?.trail },
 			);
 		}
 
@@ -1678,6 +1681,10 @@ function outputsEqual(
 interface SegmentSite {
 	span: readonly [number, number];
 	moduleId: string;
+	/** The expansion trail of the statement that introduced the name, so
+	 * segment lints raised later in the pass (never placed, say) are
+	 * suppressed with the rest of a contract-poisoned expansion. */
+	trail?: readonly ExpansionSite[];
 }
 
 /**
@@ -2352,7 +2359,11 @@ function collect(
 					if (live()) {
 						declaredSegments.add(name);
 						if (!firstSeen.has(name)) {
-							firstSeen.set(name, { span: named.span, moduleId: file });
+							firstSeen.set(name, {
+								span: named.span,
+								moduleId: file,
+								trail: statement.expansionTrail,
+							});
 						}
 					}
 					// The attribute tail: the inheritable attributes only (a
@@ -2467,7 +2478,11 @@ function collect(
 					logicalName = value;
 					currentName = mappedName;
 					if (live() && !firstSeen.has(mappedName)) {
-						firstSeen.set(mappedName, { span, moduleId: file });
+						firstSeen.set(mappedName, {
+							span,
+							moduleId: file,
+							trail: statement.expansionTrail,
+						});
 					}
 					break;
 				}
@@ -2509,6 +2524,7 @@ function collect(
 						firstSeen.set(name, {
 							span: [content.keyword.start, content.keyword.end],
 							moduleId,
+							trail: statement.expansionTrail,
 						});
 					}
 					break;

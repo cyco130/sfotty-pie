@@ -782,3 +782,105 @@ test("spasm/fits: one predicate per mnemonic, over the opcode table", async () =
 		"`branch`: `t` must be an operand usable with 'bne'",
 	]);
 });
+
+test("spasm/emit: bytes emits into RODATA and yields the label", async () => {
+	const { messages, bytes } = await build(
+		'.import "spasm/emit" emit\n.org $0600\n\tlda msg\n\trts\n' +
+			'\temit::bytes msg, bytes: "Hi"\n',
+	);
+	expect(messages).toEqual([]);
+	// lda msg (RODATA sits at $0200 in the default output), rts, the data.
+	expect(bytes).toEqual([0xad, 0x00, 0x02, 0x60, 0x48, 0x69]);
+});
+
+test("spasm/emit: words, addrs, and the split_words tables", async () => {
+	const { messages, bytes } = await build(
+		'.import "spasm/emit" emit\n.org $0600\nmain:\n\trts\n' +
+			"\temit::words wtab, words: { $1234, 40000 }\n" +
+			"\temit::addrs atab, addrs: { main, main + 1 }\n" +
+			"\temit::split_words lo_t, hi_t, words: { main, $1234 }\n",
+	);
+	expect(messages).toEqual([]);
+	expect(bytes).toEqual([
+		0x60, // rts
+		0x34,
+		0x12,
+		0x40,
+		0x9c, // wtab: $1234, 40000
+		0x00,
+		0x06,
+		0x01,
+		0x06, // atab: main, main + 1
+		0x00,
+		0x34, // lo_t
+		0x06,
+		0x12, // hi_t
+	]);
+});
+
+test("spasm/emit: the instruction flow continues around an emit", async () => {
+	const { messages, bytes } = await build(
+		'.import "spasm/emit" emit\n.org $0600\n\tlda #1\n' +
+			'\temit::bytes t, bytes: { 9 }, segment: "DATA"\n\tlda #2\n\trts\n',
+	);
+	expect(messages).toEqual([]);
+	expect(bytes).toEqual([0xa9, 0x01, 0xa9, 0x02, 0x60, 0x09]);
+});
+
+test("spasm/emit: sources settle through forward references", async () => {
+	const { messages, bytes } = await build(
+		'.import "spasm/emit" emit\n.org $0600\n\trts\n' +
+			"\temit::words w, words: { main }\nmain = $10\n",
+	);
+	expect(messages).toEqual([]);
+	expect(bytes).toEqual([0x60, 0x10, 0x00]);
+});
+
+test("spasm/emit: contracts reject bad sources at the call", async () => {
+	const overflow = await build(
+		'.import "spasm/emit" emit\n.org $0600\n' +
+			"\temit::bytes t, bytes: { 1, 300 }\n\trts\n",
+	);
+	expect(overflow.messages).toEqual([
+		"`bytes`: `bytes` must be a string or a list of bytes",
+	]);
+	// `words` is integer words only - an address table is `addrs`'s job.
+	const addressed = await build(
+		'.import "spasm/emit" emit\n.org $0600\nmain:\n\trts\n' +
+			"\temit::words w, words: { main }\n",
+	);
+	expect(addressed.messages).toEqual([
+		"`words`: `words` must be a list of words",
+	]);
+	// And `addrs` is addresses only - a list element has no literal form
+	// to adopt, so an integer stays an integer.
+	const literal = await build(
+		'.import "spasm/emit" emit\n.org $0600\n' +
+			"\temit::addrs t, addrs: { $0600 }\n\trts\n",
+	);
+	expect(literal.messages).toEqual([
+		"`addrs`: `addrs` must be a list of addresses",
+	]);
+});
+
+test("spasm/emit: the current segment is rejected as a target", async () => {
+	const { messages } = await build(
+		'.import "spasm/emit" emit\n.org $0600\n\trts\n.rodata\n' +
+			"\temit::bytes t, bytes: { 1 }\n",
+	);
+	expect(messages).toEqual([
+		"`bytes`: `segment` must be a valid segment name other than the current segment",
+	]);
+});
+
+test("spasm/emit: an unknown target segment fails the contract alone", async () => {
+	// The never-placed lint on the poisoned name is an echo of the contract
+	// failure and stays suppressed with the rest of the expansion.
+	const { messages } = await build(
+		'.import "spasm/emit" emit\n.org $0600\n' +
+			'\temit::bytes t, bytes: { 1 }, segment: "NOPE"\n\trts\n',
+	);
+	expect(messages).toEqual([
+		"`bytes`: `segment` must be a valid segment name other than the current segment",
+	]);
+});

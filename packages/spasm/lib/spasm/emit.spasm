@@ -1,0 +1,100 @@
+.import "spasm/is" is
+.library emit
+
+.export is_bytes_source(src) = .claim(
+	"a string or a list of bytes",
+	.is_string(src) ||
+	.is_list(src) && .every(src, is::byte)
+)
+
+is_words_source(src) = .claim(
+	"a list of words",
+	.is_list(src) && .every(src, is::word)
+)
+
+is_word_element(v) = .claim(
+	"a word or an address",
+	.is_addr(v) || is::word(v)
+)
+
+is_word_table_source(src) = .claim(
+	"a list of words or addresses",
+	.is_list(src) && .every(src, is_word_element)
+)
+
+is_addrs_source(src) = .claim(
+	"a list of addresses",
+	.is_list(src) && .every(src, .is_addr)
+)
+
+is_valid_emit_target(name) = .claim(
+	"a valid segment name other than the current segment",
+	is::defined_segment(name) && name != .segment()
+)
+
+;; Emit a sequence of bytes into another segment without disrupting the current
+;; instruction flow.
+.export .macro bytes (
+		.out label,
+		bytes: is_bytes_source(bytes),
+		.kwonly
+		segment: is_valid_emit_target = "RODATA"
+	)
+	.push .segment()
+	.segment segment
+	label:
+		.byte bytes
+	.segment .pop()
+.endmacro
+
+;; Emit a sequence of words into another segment without disrupting the current
+;; instruction flow.
+.export .macro words (
+		.out label,
+		words: is_words_source(words),
+		.kwonly
+		segment: is_valid_emit_target = "RODATA"
+	)
+	.push .segment()
+	.segment segment
+	label:
+		.word words
+	.segment .pop()
+.endmacro
+
+;; Emit a sequence of addresses into another segment without disrupting the
+;; current instruction flow.
+.export .macro addrs (
+		.out label,
+		addrs: is_addrs_source(addrs),
+		.kwonly
+		segment: is_valid_emit_target = "RODATA"
+	)
+	.push .segment()
+	.segment segment
+	label:
+		.addr addrs
+	.segment .pop()
+.endmacro
+
+lo(word) = <word
+hi(word) = >word
+
+;; Emit a sequence of words or addresses into another segment without
+;; disrupting the current instruction flow, with the low and high bytes of each
+;; entry in separate tables.
+.export .macro split_words (
+		.out lo_label,
+		.out hi_label,
+		words: is_word_table_source(words),
+		.kwonly
+		segment: is_valid_emit_target = "RODATA"
+	)
+	.push .segment()
+	.segment segment
+	lo_label:
+		.byte .map(words, lo)
+	hi_label:
+		.byte .map(words, hi)
+	.segment .pop()
+.endmacro

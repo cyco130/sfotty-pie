@@ -1,7 +1,7 @@
 /* eslint-disable no-console -- this module's whole job is to print to the console */
-import { canonicalize } from "@sfotty-pie/a8";
-import { disassemble, ReadOptions } from "@sfotty-pie/sfotty";
-import { setCommandTrace } from "./commands.ts";
+import { canonicalize, hexdumpLines } from "@sfotty-pie/a8";
+import { disassemble, ReadOptions, traceLine } from "@sfotty-pie/sfotty";
+import { commands, setCommandTrace, type Command } from "./commands.ts";
 import { PALETTE_PRESETS, type PaletteSettings } from "./display-settings.ts";
 import {
 	type CalibrationSample,
@@ -57,6 +57,16 @@ export function installDevConsole(host: EmulatorHost): void {
 		get cpu() {
 			return host.emulator.cpu;
 		},
+		// The application host itself - the full command surface lives here
+		// (host.press/release for sustained holds, plus everything else).
+		get host() {
+			return host;
+		},
+		// Dispatch a command by name, like a palette pick or a key binding's
+		// tap: press plus timed release (a8.command("POWER_CYCLE")). The
+		// names: a8.commandNames.
+		command: (name: Command) => host.dispatch(name),
+		commandNames: Object.keys(commands) as Command[],
 		peek,
 		poke: (address: number, value: number) =>
 			host.emulator.machine.mmu.write(
@@ -64,9 +74,48 @@ export function installDevConsole(host: EmulatorHost): void {
 				value & 0xff,
 				ReadOptions.NONE,
 			),
+		dpeek: (address: number) =>
+			peek(address & 0xffff) | (peek((address + 1) & 0xffff) << 8),
+		dpoke: (address: number, value: number) => {
+			host.emulator.machine.mmu.write(
+				address & 0xffff,
+				value & 0xff,
+				ReadOptions.NONE,
+			);
+			host.emulator.machine.mmu.write(
+				(address + 1) & 0xffff,
+				(value >> 8) & 0xff,
+				ReadOptions.NONE,
+			);
+		},
+		// Hex-dump `count` bytes (default 128) in 16-byte rows, with the
+		// glyph column showing what an Atari would display (spift hexdump
+		// style; high-bit/inverse bytes show as their base glyph - reverse
+		// video isn't portable across browser consoles).
+		dump: (address: number, count = 128) => {
+			console.log(hexdumpLines(peek, address, count).join("\n"));
+		},
 		// Type text into the machine through the OS K: trap (a8.paste("LIST\n")).
 		paste: (text: string) =>
 			host.emulator.machine.paste(text, GLYPH_TO_ATASCII),
+		// Recover from a CIM jam and continue with the next instruction - so a
+		// CIM (e.g. $02) planted in guest code is a poor man's breakpoint:
+		// jam, inspect, a8.uncrash() to resume.
+		uncrash: () => {
+			const cpu = host.emulator.cpu;
+			if (!cpu.crashed) {
+				console.log("CPU is not crashed");
+				return;
+			}
+			cpu.uncrash();
+			// Resync the crashed signal now rather than waiting for the next
+			// frame present to sample it: if the guest jams again within the
+			// same frame, the signal would go true -> true without ever seeing
+			// the false in between, and the dedup would swallow the new
+			// crash's announcement.
+			host.crashed.value = false;
+			console.log(`resumed at ${hex(cpu.PC, 4)}`);
+		},
 		disasm: (address: number, count = 16) => {
 			let pc = address & 0xffff;
 			const lines: string[] = [];
@@ -80,6 +129,30 @@ export function installDevConsole(host: EmulatorHost): void {
 		// The built-in image library (merged committed + local folders).
 		get library() {
 			return builtinLibrary;
+		},
+		// The spasm debug-info sidecar (`<artifact>.debug.json`): load via a
+		// picker (drag-and-drop works too), detach to disarm. Records announce
+		// here on the console. The attachment survives reboots and config
+		// changes (same image, respec'd fresh machine); booting a different
+		// image clears it.
+		// Selective enabling is spec-driven (debug-npm style, last-match-wins,
+		// `-` negates, `@file[:line]` atoms): a8.debug.traces("sio:*,-sio:hot")
+		// / a8.debug.asserts("-flaky"). Traces default off, asserts on;
+		// a8.debug.list() shows every record's state.
+		debug: {
+			load: async () => {
+				const { name, bytes } = await pickFile();
+				host.attachDebugText(new TextDecoder().decode(bytes), name);
+			},
+			detach: () => host.detachDebugInfo(),
+			traces: (spec?: string) => withDebug(host, (c) => c.traces(spec)),
+			asserts: (spec?: string) => withDebug(host, (c) => c.asserts(spec)),
+			list: () => {
+				withDebug(host, (c) => {
+					console.log(c.list().join("\n"));
+					return "";
+				});
+			},
 		},
 		// The image-library harness (uploads/canonicalization/blob store).
 		images,
@@ -191,12 +264,39 @@ export function installDevConsole(host: EmulatorHost): void {
 		},
 	};
 
+	// Announce a jam on the console with the jammed instruction's status line.
+	// The crashed signal is refreshed once per presented frame and dedup'd, so
+	// this fires once per crash; PC has already advanced past the CIM opcode.
+	host.crashed.subscribe((crashed) => {
+		if (!crashed) return;
+		const cpu = host.emulator.cpu;
+		const pc = (cpu.PC - 1) & 0xffff;
+		console.log(
+			`CPU crashed (CIM) at ${hex(pc, 4)} - a8.uncrash() to resume\n` +
+				traceLine(cpu, peek, pc),
+		);
+	});
+
 	Object.assign(window, { a8 });
 	console.log("Dev console ready: window.a8 (try a8.trace.cpu(true))");
 }
 
 function hex(value: number, width: number): string {
 	return value.toString(16).padStart(width, "0");
+}
+
+// Run a controller call when a sidecar is attached; returning the result for
+// the spec getters (echoed by the console REPL itself).
+function withDebug(
+	host: EmulatorHost,
+	fn: (controller: NonNullable<EmulatorHost["debugController"]>) => string,
+): string | undefined {
+	const controller = host.debugController;
+	if (!controller) {
+		console.log("no debug info attached (a8.debug.load() or drag a sidecar)");
+		return undefined;
+	}
+	return fn(controller);
 }
 
 function bytesToHex(bytes: Uint8Array): string {

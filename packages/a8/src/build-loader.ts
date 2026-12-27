@@ -2,27 +2,26 @@
 // (and committed) `src/*-loader-bytes.ts` modules. Runs as part of
 // `pnpm build`; spasm must be built first - the root build orders that via
 // the workspace dependency.
-import { readFile, writeFile } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
-import { assemble, type Host } from "@sfotty-pie/spasm";
+import { writeFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import { assemble } from "@sfotty-pie/spasm";
+import { createFileHost } from "@sfotty-pie/spasm/file-host";
 import prettier from "prettier";
 
-// Node-like resolution: ids are absolute paths; relative specifiers resolve
-// against the importing file's directory.
-const host: Host = {
-	resolve: (specifier, fromId) => resolve(dirname(fromId), specifier),
-	read: (id) => readFile(id, "utf8"),
-};
+// The standard filesystem host: relative imports resolve against the
+// importing file, bare ones through the standard library (generic target -
+// the same view the CLI has without `-t`).
+const host = createFileHost();
 
 const LOADERS = [
 	{
-		source: "xex-loader.s",
+		source: "xex-loader.spasm",
 		out: "xex-loader-bytes.ts",
 		constant: "XEX_LOADER",
 		doc: "The assembled XEX boot loader: three single-density boot sectors.",
 	},
 	{
-		source: "bas-loader.s",
+		source: "bas-loader.spasm",
 		out: "bas-loader-bytes.ts",
 		constant: "BAS_LOADER",
 		doc: "The assembled BASIC boot loader: three single-density boot sectors.",

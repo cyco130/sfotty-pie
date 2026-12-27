@@ -162,6 +162,7 @@ function kindOf(definition: Definition, isDictEntry: boolean): OutlineKind {
 		case "macro":
 			return KIND.method;
 		case "parameter":
+		case "variable":
 			return KIND.variable;
 		default:
 			return isDictEntry ? KIND.enumMember : KIND.constant;
@@ -250,13 +251,44 @@ export function formatValue(value: Value | undefined): string | undefined {
 	if (value.type === "dict") {
 		return `{ ${[...value.entries.keys()].join(", ")} }`;
 	}
+	if (value.type === "list") {
+		return `{ ${value.entries.map((e) => formatValue(e) ?? "?").join(", ")} }`;
+	}
 	if (value.type === "null") return ".null";
+	if (value.type === "address") {
+		const hex = value.base.toString(16).toUpperCase();
+		const padded = hex.padStart(hex.length <= 2 ? 2 : 4, "0");
+		const size = value.size === null ? "?" : value.size.toString(10);
+		const mark =
+			value.addrsize === 1
+				? ", zeropage"
+				: value.addrsize === 2
+					? ", absolute"
+					: value.addrsize === 3
+						? ", far"
+						: "";
+		// The conventional space (0) goes unsaid; a banked place names its
+		// space, an unknown one says so.
+		const space =
+			value.addrspace === null
+				? ", space ?"
+				: value.addrspace === 0n
+					? ""
+					: `, space $${value.addrspace.toString(16).toUpperCase()}`;
+		const access =
+			value.readable === 0 && value.writable === 0
+				? ", no access"
+				: value.readable === 0
+					? ", write-only"
+					: value.writable === 0
+						? ", read-only"
+						: "";
+		return `$${padded} (address, size ${size}${mark}${space}${access})`;
+	}
 	if (value.type === "operand") {
 		const inner = formatValue(value.value) ?? "?";
 		switch (value.shape) {
 			case "a":
-			case "x":
-			case "y":
 				return value.shape;
 			case "immediate":
 				return `#${inner}`;
@@ -272,5 +304,10 @@ export function formatValue(value: Value | undefined): string | undefined {
 				return `(${inner}),y`;
 		}
 	}
+	if (value.type === "unique") return `.unique("${value.name}")`;
+	if (value.type === "runtime") {
+		return `${JSON.stringify(value.tree)} - run-time expression`;
+	}
+	if (value.builtin !== undefined) return `.${value.builtin} - builtin`;
 	return `(${value.params.join(", ")}) - expression macro`;
 }

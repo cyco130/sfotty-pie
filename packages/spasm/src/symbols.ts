@@ -14,14 +14,18 @@ export const SEP = "\0";
  * itself - its entries are ordinary constants under qualified names); a
  * function is an expression macro (`DOUBLE(x) = 2 * x`); a parameter is an
  * expression macro's param, defined under the function's qualified name
- * (`DOUBLE SEP x`) so tooling sees its site and uses.
+ * (`DOUBLE SEP x`) so tooling sees its site and uses; a variable is a
+ * settable symbol (`.var` / `.set`), whose table value is the pass's last.
  */
 export type SymbolKind =
 	| "label"
 	| "constant"
 	| "namespace"
 	| "function"
-	| "parameter";
+	| "parameter"
+	| "variable"
+	/** An `.if` arm's placeholder for a name another arm defines. */
+	| "sentinel";
 
 interface Entry {
 	value: Value | undefined;
@@ -45,6 +49,10 @@ export interface Definition {
 	file: string;
 	start: number;
 	end: number;
+	/** Where the defining statement's logical line ends: the offset of its
+	 * terminating newline (past any continued lines), or the text length.
+	 * A hover shows `[line start, statementEnd)`. Zero for a module. */
+	statementEnd: number;
 	kind: SymbolKind | "module" | "macro" | "parameter";
 	/** The converged value; `undefined` when it never resolved. */
 	value: Value | undefined;
@@ -83,6 +91,12 @@ export class SymbolTable {
 
 	resolve(name: string): Value | undefined {
 		return this.#entries.get(name)?.value;
+	}
+
+	/** Update a defined symbol's value in place (a `.set` on a variable). */
+	assign(name: string, value: Value | undefined): void {
+		const entry = this.#entries.get(name);
+		if (entry) entry.value = value;
 	}
 
 	/** Whether `name` is defined (in any prior pass), regardless of its value. */

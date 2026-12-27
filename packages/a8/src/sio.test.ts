@@ -197,3 +197,71 @@ test("the built-in trap only fires while the OS ROM is mapped", () => {
 	machine.mmu.write(0xd301, 0xff, ReadOptions.NONE);
 	expect(machine.mmu.read(SIOV, ReadOptions.SYNC)).toBe(0x60);
 });
+
+test("a trapped call leaves the OS's POKEY state: serial clock + async hold", () => {
+	const { machine, handler } = setup(new AtrImage(makeAtr(128, 4)));
+	setDcb(machine, { command: 0x52, buffer: 0x2000, byteCount: 128, aux: 1 });
+	handler(SIOV);
+
+	// The serial-clock programming and the armed async receive, as the real
+	// OS leaves them (captured over the wire from OS-B).
+	expect(machine.mmu.read(0x0232, ReadOptions.NONE)).toBe(0x13); // SSKCTL
+
+	// The armed async mode holds timers 3+4 in reset: a pure tone on
+	// channel 4 stays flat until SKCTL bit 4 is cleared.
+	machine.mmu.write(0xd206, 10, ReadOptions.NONE); // AUDF4
+	machine.mmu.write(0xd208, 0, ReadOptions.NONE); // AUDCTL: plain 64kHz
+	machine.mmu.write(0xd207, 0xa8, ReadOptions.NONE); // AUDC4: tone, vol 8
+	const levels = new Set<number>();
+	for (let i = 0; i < 20000; i++) {
+		machine.pokey.cycle();
+		levels.add(machine.pokey.audio);
+	}
+	expect(levels.size).toBe(1); // held - no oscillation
+
+	machine.mmu.write(0xd20f, 0x03, ReadOptions.NONE); // the classic reset
+	for (let i = 0; i < 20000; i++) {
+		machine.pokey.cycle();
+		levels.add(machine.pokey.audio);
+	}
+	expect(levels.size).toBeGreaterThan(1); // now it sings
+});
+
+// DBYT disagreeing with the drive's sector size: the trap answers the way
+// the OS receive loop does over the wire (measured on XL OS Rev. 2,
+// AltirraOS XL and 800 OS-B with the real serial engine).
+test("DBYT shorter than the sector: first DBYT bytes land, then 143", () => {
+	const { machine, handler } = setup(new AtrImage(makeAtr(256, 4)));
+	for (let i = 0; i < 0x100; i++) {
+		machine.mmu.write(0x2000 + i, 0xee, ReadOptions.NONE);
+	}
+	setDcb(machine, { command: 0x52, buffer: 0x2000, byteCount: 128, aux: 4 });
+	handler(SIOV);
+	expect(machine.mmu.read(DSTATS, ReadOptions.NONE)).toBe(0x8f);
+	expect(machine.mmu.read(0x2000, ReadOptions.NONE)).toBe(4);
+	expect(machine.mmu.read(0x207f, ReadOptions.NONE)).toBe(4);
+	expect(machine.mmu.read(0x2080, ReadOptions.NONE)).toBe(0xee);
+});
+
+test("DBYT shorter than the sector reads clean when byte DBYT matches the sum", () => {
+	const disk = new AtrImage(makeAtr(256, 4));
+	disk.writeSector(4, new Uint8Array(256));
+	const { machine, handler } = setup(disk);
+	setDcb(machine, { command: 0x52, buffer: 0x2000, byteCount: 128, aux: 4 });
+	handler(SIOV);
+	expect(machine.mmu.read(DSTATS, ReadOptions.NONE)).toBe(0x01);
+});
+
+test("DBYT longer than the sector: data plus checksum land, then 138", () => {
+	const { machine, handler } = setup(new AtrImage(makeAtr(128, 4)));
+	for (let i = 0; i < 0x100; i++) {
+		machine.mmu.write(0x2000 + i, 0xee, ReadOptions.NONE);
+	}
+	setDcb(machine, { command: 0x52, buffer: 0x2000, byteCount: 256, aux: 3 });
+	handler(SIOV);
+	expect(machine.mmu.read(DSTATS, ReadOptions.NONE)).toBe(0x8a);
+	expect(machine.mmu.read(0x207f, ReadOptions.NONE)).toBe(3);
+	// 128 x 3 = $180, folded end-around: $81
+	expect(machine.mmu.read(0x2080, ReadOptions.NONE)).toBe(0x81);
+	expect(machine.mmu.read(0x2081, ReadOptions.NONE)).toBe(0xee);
+});

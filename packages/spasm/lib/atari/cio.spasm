@@ -1,0 +1,599 @@
+; Central I/O subsystem
+
+.import "spasm/move"
+.import "spasm/fits" fits
+.import "atari/os"
+.import "atari/_buffer"
+.import "spasm/is" is
+.import "spasm/emit" emit
+
+.library cio
+
+; OS equate re-exports
+
+.export ZIOCB
+.export ICHIDZ
+.export ICDNOZ
+.export ICCOMZ
+.export ICSTAZ
+.export ICBALZ
+.export ICBAHZ
+.export ICPTLZ
+.export ICPTHZ
+.export ICBLLZ
+.export ICBLHZ
+.export ICAX1Z
+.export ICAX2Z
+.export ICSPRZ
+.export ICIDNO
+.export CIOCHR
+.export IOCB
+.export ICHID
+.export ICDNO
+.export ICCOM
+.export ICSTA
+.export ICBAL
+.export ICBAH
+.export ICPTL
+.export ICPTH
+.export ICBLL
+.export ICBLH
+.export ICAX1
+.export ICAX2
+.export ICAX3
+.export ICAX4
+.export ICAX5
+.export ICAX6
+.export HATABS
+.export CIOV
+
+;; Zero page IOCB copy, handler work area.
+;;
+;; CIO copies part of the IOCB (`ICHID`..`ICAX2`) for the current operation
+;; here for the device handler convenience and copied back on exit.
+.export .scope ziocb
+	self_ := ZIOCB
+	handler_id := ICHIDZ ; `HATABS` index
+	device_no := ICDNOZ ; Device (drive) unit number
+	command := ICCOMZ ; Command code
+	status := ICSTAZ ; Status code (Y is saved here)
+	buffer := ICBALZ, size: 2 ; Buffer address
+	put_byte_routine := ICPTLZ, size: 2 ; Put byte routine address - 1
+	buffer_size := ICBLLZ, size: 2; Buffer length
+	open_mode := ICAX1Z ; Open mode
+	secondary_open_mode := ICAX2Z ; Secondary open mode
+	spare := ICSPRZ ; Free for use within one handler invocation
+	channel_no := ICIDNO ; Channel number (`X` is saved here on entry)
+	character := CIOCHR ; Character to be written (`A` is saved here on entry)
+.endscope
+
+make_iocb(base: .is_addr) = {
+	handler_id: base + (ICHID - IOCB),
+	device_no: base + (ICDNO - IOCB),
+	command: base + (ICCOM - IOCB),
+	status: base + (ICSTA - IOCB),
+	buffer: .addr(base + (ICBAL - IOCB), size: 2),
+	put_byte_routine: .addr(base + (ICPTL - IOCB), size: 2),
+	buffer_size: .addr(base + (ICBLL - IOCB), size: 2),
+	open_mode: base + (ICAX1 - IOCB),
+	secondary_open_mode: base + (ICAX2 - IOCB),
+	aux3: base + (ICAX3 - IOCB),
+	aux4: base + (ICAX4 - IOCB),
+	aux5: base + (ICAX5 - IOCB),
+	aux6: base + (ICAX6 - IOCB),
+}
+
+.export iocbs = {
+	make_iocb(IOCB + $00),
+	make_iocb(IOCB + $10),
+	make_iocb(IOCB + $20),
+	make_iocb(IOCB + $30),
+	make_iocb(IOCB + $40),
+	make_iocb(IOCB + $50),
+	make_iocb(IOCB + $60),
+	make_iocb(IOCB + $70),
+}
+
+.export .scope iocb
+	;; Handler ID. `HATABS` index or $FF if closed.
+	handler_id := ICHID
+	;; Device (drive) unit number
+	device_no := ICDNO
+	;; Command code, see `Command`.
+	command := ICCOM
+	;; Status code (`Y` is saved here), see `Status`.
+	status := ICSTA
+	;; Buffer address
+	buffer := ICBAL, size: 2
+	;; Put byte routine address minus 1
+	put_byte_routine := ICPTL, size: 2
+	;; Buffer size
+	buffer_size := ICBLL, size: 2
+	;; Open mode, see `OpenMode`.
+	open_mode := ICAX1
+	;; Secondary open mode
+	secondary_open_mode := ICAX2
+	aux3 := ICAX3
+	aux4 := ICAX4
+	aux5 := ICAX5
+	aux6 := ICAX6
+
+	;; (DOS) Sector address for `Command::POINT` and `Command::NOTE`.
+	sector_address := ICAX3, size: 2
+	;; (DOS) Offset within sector for `Command::POINT` and `Command::NOTE`.
+	sector_offset := ICAX5
+
+	;; (SpartaDOS) File position for `Command::POINT` and `Command::NOTE`.
+	file_offset := ICAX3, size: 3
+.endscope
+
+;; Command codes
+.export .scope Command
+	OPEN        = $03
+	GET_LINE    = $05
+	GET_BYTES   = $07
+	PUT_LINE    = $09
+	PUT_BYTES   = $0B
+	CLOSE       = $0C
+	GET_STATUS  = $0D
+
+	SPECIAL     = $0E
+
+	; DOS commands
+
+	RENAME      = $20
+	DELETE      = $21
+	LOCK        = $23
+	UNLOCK      = $24
+	POINT       = $25
+	NOTE        = $26
+	FORMAT      = $FE
+
+	; MyDOS and SpartaDOS commands
+
+	GET_FILE_LENGTH = $27
+	CHDIR_MYDOS     = $29
+	MKDIR           = $2A
+	RMDIR           = $2B
+	CHDIR_SPDOS     = $2C
+	GETCWD          = $30
+.endscope
+
+.export .scope OpenMode
+	APPEND       = $01 ; (DOS) Open for append (in combination with `OUTPUT`)
+	DIRECTORY    = $02 ; (DOS) Open a directory (in combination with `INPUT`)
+	INPUT        = $04 ; Open for input (read)
+	OUTPUT       = $08 ; Open for output (write)
+	SPLIT_SCREEN = $10 ; ("S:") Open with 4-line text window at the bottom
+	NO_CLEAR     = $20 ; ("S:") Do not clear the screen when opening
+.endscope
+
+.export .scope GraphicsMode
+	TEXT_40x24_HIRES = 0
+	TEXT_20x24x4 = 1
+	TEXT_20x12x4 = 2
+	BITMAP_40x24x4 = 3
+	BITMAP_80x48x2 = 4
+	BITMAP_80x48x4 = 5
+	BITMAP_160x96_HIRES = 6
+	BITMAP_160x96x4 = 7
+	BITMAP_320x192x2 = 8
+	BITMAP_80x192x16_LUMINANCES = 9
+	BITMAP_80x192x10 = 10
+	BITMAP_80x192x16_HUES = 11
+	TEXT_40x24_MULTICOLOR = 12
+	TEXT_20x24_MULTICOLOR = 13
+	BITMAP_160x192x2 = 14
+	BITMAP_160x192x4 = 15
+.endscope
+
+;; Find a free IOCB channel.
+;;
+;; @out:
+;; `X`: The free channel number ($00..$70) if found.
+;; `C`: Set if no free channel was found, clear otherwise.
+;;
+;; @clobbers: `A`, `X`, `Y`
+.export .macro inline_find_free_channel
+		clc
+		lda #0
+	search:
+		tax
+		ldy ICHID,x
+		bmi found ; A free channel will have $FF here and no other negative value is a valid HATABS offset.
+		adc #$10
+		bpl search
+		sec
+	found:
+.endmacro
+
+.group
+.code
+
+	;; Find a free IOCB channel.
+	;;
+	;; @out:
+	;; `X`: The free channel number ($00..$70) if found.
+	;; `C`: Set if no free channel was found, clear otherwise.
+	;;
+	;; @clobbers: `A`, `X`, `Y`
+	.export find_free_channel:
+		inline_find_free_channel
+		rts
+
+.endgroup
+
+.export is_valid_channel_no_value(ch) = ch & $f == 0 && ch < $80
+.export is_valid_channel_no(ch) = .claim(
+	"valid CIO channel no",
+	fits::ldx(ch) && (
+		!.is_immediate_operand(ch) ||
+		is_valid_channel_no_value(.operand_value(ch))
+	)
+)
+.export is_optional_channel_no(ch) = is_valid_channel_no(ch) || is::null(ch)
+
+;; Open a channel. On return `Y` holds the status and `N` is set on an error.
+;;
+;; @example:
+;; ```
+;; ; Immediate values require a `#`
+;; open #$10, #OpenMode::INPUT, #0, spec_label
+;;
+;; ; Device/file specifier accepts most addressing modes
+;; open #$10, #OpenMode::INPUT, #0, (spec_pointer)
+;;
+;; ; Device/file specifier can be a string literal, written plain.
+;; ; An EOL will be appended to it if it lacks one, unless `append_eol: 0` is given.
+;; open #$10, #OpenMode::OUTPUT, #0, "D1:MYFILE.TXT"
+;;
+;; ; If the channel index is already in X, pass _ as the channel argument
+;; open _, #OpenMode::OUTPUT, #0, "D1:MYFILE.TXT"
+;; ```
+.export .macro open (
+		;; Pass `_` if the channel is already in X
+		channel: is_optional_channel_no = .null,
+		;; Pass `_` if the mode is already in `iocb::open_mode,X`
+		mode: fits::lda(mode) || is::null(mode) = .null,
+		;; Pass `_` if the secondary mode is already in `iocb::secondary_open_mode,X`
+		secondary_mode: fits::lda(secondary_mode) || is::null(secondary_mode) = .null,
+		;; An address or a string literal. Pass `_` if `iocb::buffer,X` already points at it
+		spec: is_lea_src(spec) || emit::is_bytes_source(spec) || is::null(spec) = .null,
+		.kwonly
+		;; Append EOL if `spec` is a string literal without one at the end
+		append_eol = .null,
+		;; Pass 0 to omit the JSR to CIOV (useful when you want to jump with JMP, for example)
+		jsr = 1
+	)
+	get_channel store_mode, channel
+
+	mva #Command::OPEN, store_mode(iocb::command)
+
+	.if mode != .null
+		mva mode, store_mode(iocb::open_mode)
+	.endif
+
+	.if secondary_mode != .null
+		mva secondary_mode, store_mode(iocb::secondary_open_mode)
+	.endif
+
+	.if spec != .null
+		emit_with_eol spec_with_eol, spec, append_eol
+		lea spec_with_eol, store_mode(iocb::buffer)
+	.endif
+
+	.if jsr
+		jsr CIOV
+	.endif
+.endmacro
+
+;; Close channel in `X` (or in `channel` if specified)
+.export .macro close (
+		;; Pass `_` if the channel is already in X
+		channel: is_optional_channel_no = .null,
+		.kwonly
+		;; Pass 0 to omit the JSR to CIOV (useful when you want to jump with JMP, for example)
+		jsr = 1,
+	)
+	get_channel store_mode, channel
+
+	mva #Command::CLOSE, store_mode(iocb::command)
+
+	.if jsr
+		jsr CIOV
+	.endif
+.endmacro
+
+;; Read a single byte from the channel in `X` (or in `channel` if specified)
+;; and return it in `A`.
+.export .macro get_byte (
+		;; Pass `_` if the channel is already in `X`
+		channel: is_optional_channel_no = .null,
+		.kwonly
+		;; Pass 0 to omit the JSR to CIOV (useful when you want to jump with JMP, for example)
+		jsr = 1,
+	)
+	get_channel store_mode, channel
+
+	; A zero length is the single byte form: the byte comes back in A.
+	mva #Command::GET_BYTES, store_mode(iocb::command)
+	mwa #0, store_mode(iocb::buffer_size)
+
+	.if jsr
+		jsr CIOV
+	.endif
+.endmacro
+
+;; Read `length` bytes into `buffer` from the channel in `X` (or in `channel`
+;; if specified). On return `Y` holds the status and `iocb::buffer_size,X` the
+;; number of bytes read.
+.export .macro get_bytes (
+		;; Pass `_` if the channel is already in `X`
+		channel: is_optional_channel_no = .null,
+		;; Pass `_` if `iocb::buffer,X` already points at it
+		buffer: is_lea_src(buffer) && is_writable(buffer) || is::null(buffer) = .null,
+		;; By default the buffer's own size when it is a plain address that
+		;; has one; otherwise `iocb::buffer_size,X` is left alone
+		length: is_word_src(length) || is::null(length) = .null,
+		.kwonly
+		;; Pass 0 to omit the JSR to CIOV (useful when you want to jump with JMP, for example)
+		jsr = 1
+	)
+	get_channel store_mode, channel
+
+	mva #Command::GET_BYTES, store_mode(iocb::command)
+
+	.if buffer != .null
+		lea buffer, store_mode(iocb::buffer)
+	.endif
+
+	effective_length = buffer_size(buffer, length)
+
+	.if effective_length != .null
+		mwa effective_length, store_mode(iocb::buffer_size)
+	.endif
+
+	.if jsr
+		jsr CIOV
+	.endif
+.endmacro
+
+;; Write `buffer` until its first EOL, up to `max_len` bytes (default is
+;; #$FFFF), to the channel in `X` (or in `channel` if specified). On return `Y`
+;; holds the status.
+;;
+;; @example:
+;; ```
+;; put_line #0, "Hello, world!"
+;; put_line #0, message_label
+;; ```
+.export .macro put_line (
+		;; Pass `_` if the channel is already in `X`
+		channel: is_optional_channel_no = .null,
+		;; An address or a string literal. Pass `_` if `iocb::buffer,X` already points at it
+		buffer: is_lea_src(buffer) || emit::is_bytes_source(buffer) || is::null(buffer) = .null,
+		;; Pass `.null` if `iocb::buffer_size,X` is already set
+		max_len: is_word_src(max_len) || is::null(max_len) = .operand(#$FFFF),
+		.kwonly
+		;; Append EOL if `buffer` is a string literal without one at the end
+		append_eol = .null,
+		;; Pass 0 to omit the JSR to CIOV (useful when you want to jump with JMP, for example)
+		jsr = 1
+	)
+	get_channel store_mode, channel
+
+	mva #Command::PUT_LINE, store_mode(iocb::command)
+
+	.if buffer != .null
+		emit_with_eol buffer_with_eol, buffer, append_eol
+		lea buffer_with_eol, store_mode(iocb::buffer)
+	.endif
+
+	.if max_len != .null
+		mwa max_len, store_mode(iocb::buffer_size)
+	.endif
+
+	.if jsr
+		jsr CIOV
+	.endif
+.endmacro
+
+.macro get_channel .out mode, channel
+	.if .is_immediate_operand(channel)
+		value = .operand_value(channel)
+		mode(addr) = addr + value
+		ldx #value
+	.else
+		mode(addr) = .operand(addr,x)
+		.if channel != .null
+			ldx channel
+			.rtassert is_valid_channel_no_value(.x), "Invalid channel number ", .x
+		.endif
+	.endif
+.endmacro
+
+ends_with_eol(str) = .length(str) && (
+	.is_string(str) && .encode(str)[.length(str) - 1] == $9B ||
+	.is_list(str) && str[.length(str) - 1] == $9B
+)
+
+.macro emit_with_eol .out out, in, append_eol
+	.if .is_string(in)
+		with_eol = append_eol == 0 || ends_with_eol(in) ? in : in + "\n"
+		emit::bytes out, with_eol
+	.elseif .is_list(in)
+		with_eol = append_eol == 0 || ends_with_eol(in) ? in : in + {$9B}
+		emit::bytes out, with_eol
+	.else
+		.assert append_eol != 1, "cannot append EOL to a non-string/list literal"
+		out = in
+	.endif
+.endmacro
+
+.export .macro emit_handler_table .out table, .kwonly default = .null, open = default, close = default, get = default, put = default, status = default, special = default
+	_self:
+	.scope _table
+		open: .rtsaddr .outer::open
+		close: .rtsaddr .outer::close
+		get: .rtsaddr .outer::get
+		put: .rtsaddr .outer::put
+		status: .rtsaddr .outer::status
+		special: .rtsaddr .outer::special
+	.endscope
+
+	table = { _self: _self } + _table
+.endmacro
+
+.fixture
+	.zeropage
+	pointer: .res 2
+	.bss
+	line: .res 40
+	spec_label: .res 16
+	rom := $A000, size: 16, writable: 0
+	.code
+	do_open: rts
+	do_get: rts
+	not_implemented: rts
+.endfixture
+
+.test "open fills the IOCB and points it at the emitted spec"
+	open #$10, #OpenMode::INPUT, #0, "D:FOO.TXT", jsr: 0
+	.rtassert .x == $10
+	.rtassert .rt::byte(iocbs[1]::command) == Command::OPEN
+	.rtassert .rt::byte(iocbs[1]::open_mode) == OpenMode::INPUT
+	.rtassert .rt::byte(iocbs[1]::secondary_open_mode) == 0
+	.rtassert .rt::text(.rt::word(iocbs[1]::buffer), 10) == "D:FOO.TXT\n"
+.endtest
+
+.test "a channel already in X indexes the IOCB, and skipped fields keep their values"
+	lda #$AA
+	sta ICAX2 + $20
+	ldx #$20
+	open _, #OpenMode::(INPUT | DIRECTORY), _, spec_label, jsr: 0
+	.rtassert .x == $20
+	.rtassert .rt::byte(ICCOM + $20) == Command::OPEN
+	.rtassert .rt::byte(ICAX1 + $20) == 6
+	.rtassert .rt::byte(ICAX2 + $20) == $AA
+	.rtassert .rt::word(ICBAL + $20) == .int(spec_label)
+.endtest
+
+.test "a string gets its EOL once, and only when asked"
+	; Four strings emitted back to back: each one's length is the distance
+	; to the next.
+	put_line #$00, "one", jsr: 0
+	put_line #$10, "two\n", jsr: 0
+	put_line #$20, "raw", append_eol: 0, jsr: 0
+	put_line #$30, "end", jsr: 0
+	.rtassert .rt::text(.rt::word(iocbs[0]::buffer), 4) == "one\n"
+	.rtassert .rt::word(iocbs[1]::buffer) - .rt::word(iocbs[0]::buffer) == 4
+	.rtassert .rt::text(.rt::word(iocbs[1]::buffer), 4) == "two\n"
+	.rtassert .rt::word(iocbs[2]::buffer) - .rt::word(iocbs[1]::buffer) == 4
+	.rtassert .rt::text(.rt::word(iocbs[2]::buffer), 3) == "raw"
+	.rtassert .rt::word(iocbs[3]::buffer) - .rt::word(iocbs[2]::buffer) == 3
+.endtest
+
+.test "put_line writes a record of up to max_len bytes"
+	put_line #$30, line, jsr: 0
+	.rtassert .x == $30
+	.rtassert .rt::byte(iocbs[3]::command) == Command::PUT_LINE
+	.rtassert .rt::word(iocbs[3]::buffer) == .int(line)
+	.rtassert .rt::word(iocbs[3]::buffer_size) == $FFFF
+	put_line #$30, line, #40, jsr: 0
+	.rtassert .rt::word(iocbs[3]::buffer_size) == 40
+.endtest
+
+.test "get_bytes sizes the read from the buffer unless told"
+	get_bytes #$40, line, jsr: 0
+	.rtassert .rt::byte(iocbs[4]::command) == Command::GET_BYTES
+	.rtassert .rt::word(iocbs[4]::buffer) == .int(line)
+	.rtassert .rt::word(iocbs[4]::buffer_size) == 40
+	get_bytes #$40, line, #8, jsr: 0
+	.rtassert .rt::word(iocbs[4]::buffer_size) == 8
+	; A pointer has no size to offer: the length stays as it was.
+	lda #<line
+	sta pointer
+	lda #>line
+	sta pointer + 1
+	get_bytes #$40, (pointer), jsr: 0
+	.rtassert .rt::word(iocbs[4]::buffer) == .int(line)
+	.rtassert .rt::word(iocbs[4]::buffer_size) == 8
+.endtest
+
+.test "get_byte asks for a zero-length read; close just closes"
+	lda #$AA
+	sta ICBLL + $50
+	sta ICBLH + $50
+	get_byte #$50, jsr: 0
+	.rtassert .rt::byte(iocbs[5]::command) == Command::GET_BYTES
+	.rtassert .rt::word(iocbs[5]::buffer_size) == 0
+	close #$50, jsr: 0
+	.rtassert .rt::byte(iocbs[5]::command) == Command::CLOSE
+	; A channel number kept in memory is loaded into X.
+	lda #$60
+	sta line
+	close line, jsr: 0
+	.rtassert .x == $60 && .rt::byte(iocbs[6]::command) == Command::CLOSE
+.endtest
+
+.test "the calls end in a JSR to CIOV unless told otherwise", static: 1
+	.assert (with_jsr - without_jsr) - (without_jsr - start) == 3
+	.code
+start:
+	close #0, jsr: 0
+without_jsr:
+	close #0
+with_jsr:
+.endtest
+
+.test "find_free_channel returns the first closed channel"
+	.macro mark_channels in_use
+		ldx #$70
+	next:
+		lda #in_use
+		sta ICHID,x
+		txa
+		sec
+		sbc #$10
+		tax
+		bpl next
+	.endmacro
+
+	mark_channels 3
+	lda #$FF
+	sta ICHID + $40
+	sta ICHID + $60
+	jsr find_free_channel
+	.rtassert .rt::cc && .x == $40
+
+	mark_channels 3
+	jsr find_free_channel
+	.rtassert .rt::cs
+.endtest
+
+.test "emit_handler_table lays the six vectors out as RTS addresses"
+	.rodata
+	emit_handler_table handlers, default: not_implemented, open: do_open, get: do_get
+	.code
+	.rtassert .rt::word(handlers::_self) == .int(do_open) - 1
+	.rtassert .rt::word(handlers::open) == .int(do_open) - 1
+	.rtassert .rt::word(handlers::close) == .int(not_implemented) - 1
+	.rtassert .rt::word(handlers::get) == .int(do_get) - 1
+	.rtassert .rt::word(handlers::put) == .int(not_implemented) - 1
+	.rtassert .rt::word(handlers::status) == .int(not_implemented) - 1
+	.rtassert .rt::word(handlers::special) == .int(not_implemented) - 1
+	.rtassert handlers::special - handlers::_self == 10
+.endtest
+
+.test "the contracts reject what CIO could not use", static: 1
+	.expect "`channel` must be valid CIO channel no"
+	open #$18, #OpenMode::INPUT, #0, spec_label, jsr: 0
+	.expect "`channel` must be valid CIO channel no"
+	close #$80, jsr: 0
+	.expect "`mode` must be an operand usable with 'lda'"
+	open #0, OpenMode::INPUT, #0, spec_label, jsr: 0
+	.expect "`buffer` must be a writable buffer"
+	get_bytes #0, rom, jsr: 0
+	.expect "`max_len` must be"
+	put_line #0, line, 40, jsr: 0
+.endtest

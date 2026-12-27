@@ -1,0 +1,595 @@
+; The 6502 opcode table as data - generated from the OPCODES table by
+; generate-library.ts, do not edit. Documented NMOS opcodes only.
+;
+; One dictionary per mnemonic, keyed by addressing mode: `lda::immediate` is
+; $A9. Mode names follow the `is_..._operand` builtins where the operand's
+; shape decides the mode (immediate, indirect, x_indexed_indirect,
+; indirect_y_indexed) and split by width where a simple or indexed operand
+; can go either way (zeropage/absolute, zeropage_x_indexed/absolute_x_indexed,
+; zeropage_y_indexed/absolute_y_indexed); the shapeless modes are implied,
+; accumulator, and relative. `.has_key(lda, "immediate")` asks whether a
+; form exists.
+;
+; `opcodes` is the inverse: a 256-entry list where `opcodes[$A9]` is
+; `{ mnemonic: "lda", mode: "immediate" }`, and `.null` where no documented
+; opcode exists (undocumented opcodes will fill in later).
+
+.library
+
+.export adc = {
+	x_indexed_indirect: $61,
+	zeropage: $65,
+	immediate: $69,
+	absolute: $6D,
+	indirect_y_indexed: $71,
+	zeropage_x_indexed: $75,
+	absolute_y_indexed: $79,
+	absolute_x_indexed: $7D,
+}
+
+.export and = {
+	x_indexed_indirect: $21,
+	zeropage: $25,
+	immediate: $29,
+	absolute: $2D,
+	indirect_y_indexed: $31,
+	zeropage_x_indexed: $35,
+	absolute_y_indexed: $39,
+	absolute_x_indexed: $3D,
+}
+
+.export asl = {
+	zeropage: $06,
+	accumulator: $0A,
+	absolute: $0E,
+	zeropage_x_indexed: $16,
+	absolute_x_indexed: $1E,
+}
+
+.export bcc = {
+	relative: $90,
+}
+
+.export bcs = {
+	relative: $B0,
+}
+
+.export beq = {
+	relative: $F0,
+}
+
+.export bit = {
+	zeropage: $24,
+	absolute: $2C,
+}
+
+.export bmi = {
+	relative: $30,
+}
+
+.export bne = {
+	relative: $D0,
+}
+
+.export bpl = {
+	relative: $10,
+}
+
+.export brk = {
+	implied: $00,
+}
+
+.export bvc = {
+	relative: $50,
+}
+
+.export bvs = {
+	relative: $70,
+}
+
+.export clc = {
+	implied: $18,
+}
+
+.export cld = {
+	implied: $D8,
+}
+
+.export cli = {
+	implied: $58,
+}
+
+.export clv = {
+	implied: $B8,
+}
+
+.export cmp = {
+	x_indexed_indirect: $C1,
+	zeropage: $C5,
+	immediate: $C9,
+	absolute: $CD,
+	indirect_y_indexed: $D1,
+	zeropage_x_indexed: $D5,
+	absolute_y_indexed: $D9,
+	absolute_x_indexed: $DD,
+}
+
+.export cpx = {
+	immediate: $E0,
+	zeropage: $E4,
+	absolute: $EC,
+}
+
+.export cpy = {
+	immediate: $C0,
+	zeropage: $C4,
+	absolute: $CC,
+}
+
+.export dec = {
+	zeropage: $C6,
+	absolute: $CE,
+	zeropage_x_indexed: $D6,
+	absolute_x_indexed: $DE,
+}
+
+.export dex = {
+	implied: $CA,
+}
+
+.export dey = {
+	implied: $88,
+}
+
+.export eor = {
+	x_indexed_indirect: $41,
+	zeropage: $45,
+	immediate: $49,
+	absolute: $4D,
+	indirect_y_indexed: $51,
+	zeropage_x_indexed: $55,
+	absolute_y_indexed: $59,
+	absolute_x_indexed: $5D,
+}
+
+.export inc = {
+	zeropage: $E6,
+	absolute: $EE,
+	zeropage_x_indexed: $F6,
+	absolute_x_indexed: $FE,
+}
+
+.export inx = {
+	implied: $E8,
+}
+
+.export iny = {
+	implied: $C8,
+}
+
+.export jmp = {
+	absolute: $4C,
+	indirect: $6C,
+}
+
+.export jsr = {
+	absolute: $20,
+}
+
+.export lda = {
+	x_indexed_indirect: $A1,
+	zeropage: $A5,
+	immediate: $A9,
+	absolute: $AD,
+	indirect_y_indexed: $B1,
+	zeropage_x_indexed: $B5,
+	absolute_y_indexed: $B9,
+	absolute_x_indexed: $BD,
+}
+
+.export ldx = {
+	immediate: $A2,
+	zeropage: $A6,
+	absolute: $AE,
+	zeropage_y_indexed: $B6,
+	absolute_y_indexed: $BE,
+}
+
+.export ldy = {
+	immediate: $A0,
+	zeropage: $A4,
+	absolute: $AC,
+	zeropage_x_indexed: $B4,
+	absolute_x_indexed: $BC,
+}
+
+.export lsr = {
+	zeropage: $46,
+	accumulator: $4A,
+	absolute: $4E,
+	zeropage_x_indexed: $56,
+	absolute_x_indexed: $5E,
+}
+
+.export nop = {
+	implied: $EA,
+}
+
+.export ora = {
+	x_indexed_indirect: $01,
+	zeropage: $05,
+	immediate: $09,
+	absolute: $0D,
+	indirect_y_indexed: $11,
+	zeropage_x_indexed: $15,
+	absolute_y_indexed: $19,
+	absolute_x_indexed: $1D,
+}
+
+.export pha = {
+	implied: $48,
+}
+
+.export php = {
+	implied: $08,
+}
+
+.export pla = {
+	implied: $68,
+}
+
+.export plp = {
+	implied: $28,
+}
+
+.export rol = {
+	zeropage: $26,
+	accumulator: $2A,
+	absolute: $2E,
+	zeropage_x_indexed: $36,
+	absolute_x_indexed: $3E,
+}
+
+.export ror = {
+	zeropage: $66,
+	accumulator: $6A,
+	absolute: $6E,
+	zeropage_x_indexed: $76,
+	absolute_x_indexed: $7E,
+}
+
+.export rti = {
+	implied: $40,
+}
+
+.export rts = {
+	implied: $60,
+}
+
+.export sbc = {
+	x_indexed_indirect: $E1,
+	zeropage: $E5,
+	immediate: $E9,
+	absolute: $ED,
+	indirect_y_indexed: $F1,
+	zeropage_x_indexed: $F5,
+	absolute_y_indexed: $F9,
+	absolute_x_indexed: $FD,
+}
+
+.export sec = {
+	implied: $38,
+}
+
+.export sed = {
+	implied: $F8,
+}
+
+.export sei = {
+	implied: $78,
+}
+
+.export sta = {
+	x_indexed_indirect: $81,
+	zeropage: $85,
+	absolute: $8D,
+	indirect_y_indexed: $91,
+	zeropage_x_indexed: $95,
+	absolute_y_indexed: $99,
+	absolute_x_indexed: $9D,
+}
+
+.export stx = {
+	zeropage: $86,
+	absolute: $8E,
+	zeropage_y_indexed: $96,
+}
+
+.export sty = {
+	zeropage: $84,
+	absolute: $8C,
+	zeropage_x_indexed: $94,
+}
+
+.export tax = {
+	implied: $AA,
+}
+
+.export tay = {
+	implied: $A8,
+}
+
+.export tsx = {
+	implied: $BA,
+}
+
+.export txa = {
+	implied: $8A,
+}
+
+.export txs = {
+	implied: $9A,
+}
+
+.export tya = {
+	implied: $98,
+}
+
+.export opcodes = {
+	{ mnemonic: "brk", mode: "implied" }, ; $00
+	{ mnemonic: "ora", mode: "x_indexed_indirect" }, ; $01
+	.null, ; $02
+	.null, ; $03
+	.null, ; $04
+	{ mnemonic: "ora", mode: "zeropage" }, ; $05
+	{ mnemonic: "asl", mode: "zeropage" }, ; $06
+	.null, ; $07
+	{ mnemonic: "php", mode: "implied" }, ; $08
+	{ mnemonic: "ora", mode: "immediate" }, ; $09
+	{ mnemonic: "asl", mode: "accumulator" }, ; $0A
+	.null, ; $0B
+	.null, ; $0C
+	{ mnemonic: "ora", mode: "absolute" }, ; $0D
+	{ mnemonic: "asl", mode: "absolute" }, ; $0E
+	.null, ; $0F
+	{ mnemonic: "bpl", mode: "relative" }, ; $10
+	{ mnemonic: "ora", mode: "indirect_y_indexed" }, ; $11
+	.null, ; $12
+	.null, ; $13
+	.null, ; $14
+	{ mnemonic: "ora", mode: "zeropage_x_indexed" }, ; $15
+	{ mnemonic: "asl", mode: "zeropage_x_indexed" }, ; $16
+	.null, ; $17
+	{ mnemonic: "clc", mode: "implied" }, ; $18
+	{ mnemonic: "ora", mode: "absolute_y_indexed" }, ; $19
+	.null, ; $1A
+	.null, ; $1B
+	.null, ; $1C
+	{ mnemonic: "ora", mode: "absolute_x_indexed" }, ; $1D
+	{ mnemonic: "asl", mode: "absolute_x_indexed" }, ; $1E
+	.null, ; $1F
+	{ mnemonic: "jsr", mode: "absolute" }, ; $20
+	{ mnemonic: "and", mode: "x_indexed_indirect" }, ; $21
+	.null, ; $22
+	.null, ; $23
+	{ mnemonic: "bit", mode: "zeropage" }, ; $24
+	{ mnemonic: "and", mode: "zeropage" }, ; $25
+	{ mnemonic: "rol", mode: "zeropage" }, ; $26
+	.null, ; $27
+	{ mnemonic: "plp", mode: "implied" }, ; $28
+	{ mnemonic: "and", mode: "immediate" }, ; $29
+	{ mnemonic: "rol", mode: "accumulator" }, ; $2A
+	.null, ; $2B
+	{ mnemonic: "bit", mode: "absolute" }, ; $2C
+	{ mnemonic: "and", mode: "absolute" }, ; $2D
+	{ mnemonic: "rol", mode: "absolute" }, ; $2E
+	.null, ; $2F
+	{ mnemonic: "bmi", mode: "relative" }, ; $30
+	{ mnemonic: "and", mode: "indirect_y_indexed" }, ; $31
+	.null, ; $32
+	.null, ; $33
+	.null, ; $34
+	{ mnemonic: "and", mode: "zeropage_x_indexed" }, ; $35
+	{ mnemonic: "rol", mode: "zeropage_x_indexed" }, ; $36
+	.null, ; $37
+	{ mnemonic: "sec", mode: "implied" }, ; $38
+	{ mnemonic: "and", mode: "absolute_y_indexed" }, ; $39
+	.null, ; $3A
+	.null, ; $3B
+	.null, ; $3C
+	{ mnemonic: "and", mode: "absolute_x_indexed" }, ; $3D
+	{ mnemonic: "rol", mode: "absolute_x_indexed" }, ; $3E
+	.null, ; $3F
+	{ mnemonic: "rti", mode: "implied" }, ; $40
+	{ mnemonic: "eor", mode: "x_indexed_indirect" }, ; $41
+	.null, ; $42
+	.null, ; $43
+	.null, ; $44
+	{ mnemonic: "eor", mode: "zeropage" }, ; $45
+	{ mnemonic: "lsr", mode: "zeropage" }, ; $46
+	.null, ; $47
+	{ mnemonic: "pha", mode: "implied" }, ; $48
+	{ mnemonic: "eor", mode: "immediate" }, ; $49
+	{ mnemonic: "lsr", mode: "accumulator" }, ; $4A
+	.null, ; $4B
+	{ mnemonic: "jmp", mode: "absolute" }, ; $4C
+	{ mnemonic: "eor", mode: "absolute" }, ; $4D
+	{ mnemonic: "lsr", mode: "absolute" }, ; $4E
+	.null, ; $4F
+	{ mnemonic: "bvc", mode: "relative" }, ; $50
+	{ mnemonic: "eor", mode: "indirect_y_indexed" }, ; $51
+	.null, ; $52
+	.null, ; $53
+	.null, ; $54
+	{ mnemonic: "eor", mode: "zeropage_x_indexed" }, ; $55
+	{ mnemonic: "lsr", mode: "zeropage_x_indexed" }, ; $56
+	.null, ; $57
+	{ mnemonic: "cli", mode: "implied" }, ; $58
+	{ mnemonic: "eor", mode: "absolute_y_indexed" }, ; $59
+	.null, ; $5A
+	.null, ; $5B
+	.null, ; $5C
+	{ mnemonic: "eor", mode: "absolute_x_indexed" }, ; $5D
+	{ mnemonic: "lsr", mode: "absolute_x_indexed" }, ; $5E
+	.null, ; $5F
+	{ mnemonic: "rts", mode: "implied" }, ; $60
+	{ mnemonic: "adc", mode: "x_indexed_indirect" }, ; $61
+	.null, ; $62
+	.null, ; $63
+	.null, ; $64
+	{ mnemonic: "adc", mode: "zeropage" }, ; $65
+	{ mnemonic: "ror", mode: "zeropage" }, ; $66
+	.null, ; $67
+	{ mnemonic: "pla", mode: "implied" }, ; $68
+	{ mnemonic: "adc", mode: "immediate" }, ; $69
+	{ mnemonic: "ror", mode: "accumulator" }, ; $6A
+	.null, ; $6B
+	{ mnemonic: "jmp", mode: "indirect" }, ; $6C
+	{ mnemonic: "adc", mode: "absolute" }, ; $6D
+	{ mnemonic: "ror", mode: "absolute" }, ; $6E
+	.null, ; $6F
+	{ mnemonic: "bvs", mode: "relative" }, ; $70
+	{ mnemonic: "adc", mode: "indirect_y_indexed" }, ; $71
+	.null, ; $72
+	.null, ; $73
+	.null, ; $74
+	{ mnemonic: "adc", mode: "zeropage_x_indexed" }, ; $75
+	{ mnemonic: "ror", mode: "zeropage_x_indexed" }, ; $76
+	.null, ; $77
+	{ mnemonic: "sei", mode: "implied" }, ; $78
+	{ mnemonic: "adc", mode: "absolute_y_indexed" }, ; $79
+	.null, ; $7A
+	.null, ; $7B
+	.null, ; $7C
+	{ mnemonic: "adc", mode: "absolute_x_indexed" }, ; $7D
+	{ mnemonic: "ror", mode: "absolute_x_indexed" }, ; $7E
+	.null, ; $7F
+	.null, ; $80
+	{ mnemonic: "sta", mode: "x_indexed_indirect" }, ; $81
+	.null, ; $82
+	.null, ; $83
+	{ mnemonic: "sty", mode: "zeropage" }, ; $84
+	{ mnemonic: "sta", mode: "zeropage" }, ; $85
+	{ mnemonic: "stx", mode: "zeropage" }, ; $86
+	.null, ; $87
+	{ mnemonic: "dey", mode: "implied" }, ; $88
+	.null, ; $89
+	{ mnemonic: "txa", mode: "implied" }, ; $8A
+	.null, ; $8B
+	{ mnemonic: "sty", mode: "absolute" }, ; $8C
+	{ mnemonic: "sta", mode: "absolute" }, ; $8D
+	{ mnemonic: "stx", mode: "absolute" }, ; $8E
+	.null, ; $8F
+	{ mnemonic: "bcc", mode: "relative" }, ; $90
+	{ mnemonic: "sta", mode: "indirect_y_indexed" }, ; $91
+	.null, ; $92
+	.null, ; $93
+	{ mnemonic: "sty", mode: "zeropage_x_indexed" }, ; $94
+	{ mnemonic: "sta", mode: "zeropage_x_indexed" }, ; $95
+	{ mnemonic: "stx", mode: "zeropage_y_indexed" }, ; $96
+	.null, ; $97
+	{ mnemonic: "tya", mode: "implied" }, ; $98
+	{ mnemonic: "sta", mode: "absolute_y_indexed" }, ; $99
+	{ mnemonic: "txs", mode: "implied" }, ; $9A
+	.null, ; $9B
+	.null, ; $9C
+	{ mnemonic: "sta", mode: "absolute_x_indexed" }, ; $9D
+	.null, ; $9E
+	.null, ; $9F
+	{ mnemonic: "ldy", mode: "immediate" }, ; $A0
+	{ mnemonic: "lda", mode: "x_indexed_indirect" }, ; $A1
+	{ mnemonic: "ldx", mode: "immediate" }, ; $A2
+	.null, ; $A3
+	{ mnemonic: "ldy", mode: "zeropage" }, ; $A4
+	{ mnemonic: "lda", mode: "zeropage" }, ; $A5
+	{ mnemonic: "ldx", mode: "zeropage" }, ; $A6
+	.null, ; $A7
+	{ mnemonic: "tay", mode: "implied" }, ; $A8
+	{ mnemonic: "lda", mode: "immediate" }, ; $A9
+	{ mnemonic: "tax", mode: "implied" }, ; $AA
+	.null, ; $AB
+	{ mnemonic: "ldy", mode: "absolute" }, ; $AC
+	{ mnemonic: "lda", mode: "absolute" }, ; $AD
+	{ mnemonic: "ldx", mode: "absolute" }, ; $AE
+	.null, ; $AF
+	{ mnemonic: "bcs", mode: "relative" }, ; $B0
+	{ mnemonic: "lda", mode: "indirect_y_indexed" }, ; $B1
+	.null, ; $B2
+	.null, ; $B3
+	{ mnemonic: "ldy", mode: "zeropage_x_indexed" }, ; $B4
+	{ mnemonic: "lda", mode: "zeropage_x_indexed" }, ; $B5
+	{ mnemonic: "ldx", mode: "zeropage_y_indexed" }, ; $B6
+	.null, ; $B7
+	{ mnemonic: "clv", mode: "implied" }, ; $B8
+	{ mnemonic: "lda", mode: "absolute_y_indexed" }, ; $B9
+	{ mnemonic: "tsx", mode: "implied" }, ; $BA
+	.null, ; $BB
+	{ mnemonic: "ldy", mode: "absolute_x_indexed" }, ; $BC
+	{ mnemonic: "lda", mode: "absolute_x_indexed" }, ; $BD
+	{ mnemonic: "ldx", mode: "absolute_y_indexed" }, ; $BE
+	.null, ; $BF
+	{ mnemonic: "cpy", mode: "immediate" }, ; $C0
+	{ mnemonic: "cmp", mode: "x_indexed_indirect" }, ; $C1
+	.null, ; $C2
+	.null, ; $C3
+	{ mnemonic: "cpy", mode: "zeropage" }, ; $C4
+	{ mnemonic: "cmp", mode: "zeropage" }, ; $C5
+	{ mnemonic: "dec", mode: "zeropage" }, ; $C6
+	.null, ; $C7
+	{ mnemonic: "iny", mode: "implied" }, ; $C8
+	{ mnemonic: "cmp", mode: "immediate" }, ; $C9
+	{ mnemonic: "dex", mode: "implied" }, ; $CA
+	.null, ; $CB
+	{ mnemonic: "cpy", mode: "absolute" }, ; $CC
+	{ mnemonic: "cmp", mode: "absolute" }, ; $CD
+	{ mnemonic: "dec", mode: "absolute" }, ; $CE
+	.null, ; $CF
+	{ mnemonic: "bne", mode: "relative" }, ; $D0
+	{ mnemonic: "cmp", mode: "indirect_y_indexed" }, ; $D1
+	.null, ; $D2
+	.null, ; $D3
+	.null, ; $D4
+	{ mnemonic: "cmp", mode: "zeropage_x_indexed" }, ; $D5
+	{ mnemonic: "dec", mode: "zeropage_x_indexed" }, ; $D6
+	.null, ; $D7
+	{ mnemonic: "cld", mode: "implied" }, ; $D8
+	{ mnemonic: "cmp", mode: "absolute_y_indexed" }, ; $D9
+	.null, ; $DA
+	.null, ; $DB
+	.null, ; $DC
+	{ mnemonic: "cmp", mode: "absolute_x_indexed" }, ; $DD
+	{ mnemonic: "dec", mode: "absolute_x_indexed" }, ; $DE
+	.null, ; $DF
+	{ mnemonic: "cpx", mode: "immediate" }, ; $E0
+	{ mnemonic: "sbc", mode: "x_indexed_indirect" }, ; $E1
+	.null, ; $E2
+	.null, ; $E3
+	{ mnemonic: "cpx", mode: "zeropage" }, ; $E4
+	{ mnemonic: "sbc", mode: "zeropage" }, ; $E5
+	{ mnemonic: "inc", mode: "zeropage" }, ; $E6
+	.null, ; $E7
+	{ mnemonic: "inx", mode: "implied" }, ; $E8
+	{ mnemonic: "sbc", mode: "immediate" }, ; $E9
+	{ mnemonic: "nop", mode: "implied" }, ; $EA
+	.null, ; $EB
+	{ mnemonic: "cpx", mode: "absolute" }, ; $EC
+	{ mnemonic: "sbc", mode: "absolute" }, ; $ED
+	{ mnemonic: "inc", mode: "absolute" }, ; $EE
+	.null, ; $EF
+	{ mnemonic: "beq", mode: "relative" }, ; $F0
+	{ mnemonic: "sbc", mode: "indirect_y_indexed" }, ; $F1
+	.null, ; $F2
+	.null, ; $F3
+	.null, ; $F4
+	{ mnemonic: "sbc", mode: "zeropage_x_indexed" }, ; $F5
+	{ mnemonic: "inc", mode: "zeropage_x_indexed" }, ; $F6
+	.null, ; $F7
+	{ mnemonic: "sed", mode: "implied" }, ; $F8
+	{ mnemonic: "sbc", mode: "absolute_y_indexed" }, ; $F9
+	.null, ; $FA
+	.null, ; $FB
+	.null, ; $FC
+	{ mnemonic: "sbc", mode: "absolute_x_indexed" }, ; $FD
+	{ mnemonic: "inc", mode: "absolute_x_indexed" }, ; $FE
+	.null, ; $FF
+}

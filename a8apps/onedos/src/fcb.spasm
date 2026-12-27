@@ -1,0 +1,14 @@
+
+.bss
+
+; File Control Blocks
+.export base
+
+base:
+	.res 8 * 16
+
+.export status := base + 0, size: 1
+
+.export spec        := base + 1, size: 11 ; File specification (name + type) for directory reading
+.export line_offset := base + 12, size: 1 ; Offset in directory reading line buffer (ICAX6)
+

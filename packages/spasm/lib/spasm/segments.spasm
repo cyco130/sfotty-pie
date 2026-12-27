@@ -1,0 +1,137 @@
+; Segment initialization for the standard segment set: the copies from where
+; an output format stored a segment (`.segment(name)::load` - ROM, or a
+; loaded image) to where it runs (`::run`), and the clears - the work an
+; `init` routine does, split by *when*:
+;
+; - `init_cold_segments`: the cold-start set - copies DATA, RWCODE, ZPDATA,
+;   ZPCODE; zeroes BSS, ZPBSS.
+; - `init_warm_segments`: the every-start set - copies WDATA, WZPDATA;
+;   zeroes WBSS, WZPBSS. (Formats keep a stored twin of the W segments even
+;   in RAM-loaded programs; that is what makes them restorable.)
+; - `init_segments`: both at once, for a program that doesn't tell the two
+;   apart - one copy and one clear per group, smaller than the pair.
+; - `copy_segments`, `zero_segments`: the building blocks, exported for a
+;   program's own segments - a list of names, contiguous runs merged.
+;
+; A segment the format doesn't lay out is skipped, one whose bytes are loaded
+; in place (`::load` = `::run`, xex's DATA) needs no copy, an empty one costs
+; nothing: the macros expand to exactly the work there is. Contiguous runs
+; (DATA+RWCODE, ZPDATA+ZPCODE - formats place them adjacent in both load and
+; run) copy as one block. The copies are `copy_block`/`zero_block` from
+; `spasm/mem`: `unroll:` and `ptr:` pass through (code in ROM needs one of
+; them for multi-page copies).
+;
+; An Atari cartridge's or program's init, cold and warm apart:
+; ```
+; .import "atari/os"
+; .import "spasm/branch"
+; .import "spasm/segments"
+;
+; init:
+;	lda WARMST
+;	jne warm
+;	init_cold_segments unroll: 1
+; warm:
+;	init_warm_segments unroll: 1
+;	rts
+; ```
+; Under a segment map (a multi-stage xex's `segment_map: xex_segment_map("INIT_")`)
+; the names resolve through the map like everything else in the instance, so
+; nothing extra is needed there; `prefix:` is for the odd case of initializing
+; a *different* prefixed set from outside its instance.
+
+.library
+
+.import "spasm/mem"
+
+; Whether `name` is a laid-out segment whose bytes sit somewhere other than
+; where they run - i.e. it needs the copy.
+needs_copy(name) = .has_segment(name) && \
+	!.is_null(.segment(name)::load) && \
+	.segment(name)::load != .segment(name)::run && \
+	.sizeof(.segment(name)::run) > 0
+
+; Whether `name` is laid out with room to clear.
+needs_zero(name) = .has_segment(name) && \
+	!.is_null(.segment(name)::run) && \
+	.sizeof(.segment(name)::run) > 0
+
+; Copy the segments of `names` (a list of segment names) that need it - laid
+; out, with stored bytes somewhere other than their home - merging each run
+; of segments whose stored bytes and run homes are both contiguous (formats
+; place the standard set that way) into one block copy. The building block
+; of the init macros below; on its own, for a program with its own segments:
+; `copy_segments { "MUSIC", "SPRITES" }, unroll: 1`.
+.export .macro copy_segments names, unroll = 0, ptr = .null
+	.var from = .null   ; the open run: where its bytes are ...
+	.var to = .null     ; ... where they go ...
+	.var size = 0       ; ... how many
+	.for name : names
+		.if needs_copy(name)
+			.if from != .null && \
+					.segment(name)::load = from + size && \
+					.segment(name)::run = to + size
+				.set size = size + .sizeof(.segment(name)::run)
+			.else
+				.if from != .null
+					copy_block from, to, size, unroll: unroll, ptr: ptr
+				.endif
+				.set from = .segment(name)::load
+				.set to = .segment(name)::run
+				.set size = .sizeof(.segment(name)::run)
+			.endif
+		.endif
+	.endfor
+	.if from != .null
+		copy_block from, to, size, unroll: unroll, ptr: ptr
+	.endif
+.endmacro
+
+; Zero the segments of `names` that are laid out with room, merging
+; contiguous runs into one clear.
+.export .macro zero_segments names, unroll = 0, ptr = .null
+	.var at = .null
+	.var size = 0
+	.for name : names
+		.if needs_zero(name)
+			.if at != .null && .segment(name)::run = at + size
+				.set size = size + .sizeof(.segment(name)::run)
+			.else
+				.if at != .null
+					zero_block at, size, unroll: unroll, ptr: ptr
+				.endif
+				.set at = .segment(name)::run
+				.set size = .sizeof(.segment(name)::run)
+			.endif
+		.endif
+	.endfor
+	.if at != .null
+		zero_block at, size, unroll: unroll, ptr: ptr
+	.endif
+.endmacro
+
+; The cold-start set: DATA, RWCODE, ZPDATA, ZPCODE copied; BSS, ZPBSS zeroed.
+.export .macro init_cold_segments prefix = "", unroll = 0, ptr = .null
+	copy_segments { prefix + "DATA", prefix + "RWCODE" }, unroll, ptr
+	copy_segments { prefix + "ZPDATA", prefix + "ZPCODE" }, unroll, ptr
+	zero_segments { prefix + "BSS" }, unroll, ptr
+	zero_segments { prefix + "ZPBSS" }, unroll, ptr
+.endmacro
+
+; The every-start set: WDATA, WZPDATA copied; WBSS, WZPBSS zeroed.
+.export .macro init_warm_segments prefix = "", unroll = 0, ptr = .null
+	copy_segments { prefix + "WDATA" }, unroll, ptr
+	copy_segments { prefix + "WZPDATA" }, unroll, ptr
+	zero_segments { prefix + "WBSS" }, unroll, ptr
+	zero_segments { prefix + "WZPBSS" }, unroll, ptr
+.endmacro
+
+; Both sets at once, for a program that doesn't tell cold from warm start:
+; the runs merge across the two (DATA+RWCODE+WDATA is one copy, BSS+WBSS one
+; clear), so this is smaller than the pair.
+.export .macro init_segments prefix = "", unroll = 0, ptr = .null
+	copy_segments { prefix + "DATA", prefix + "RWCODE", prefix + "WDATA" }, unroll, ptr
+	copy_segments { prefix + "ZPDATA", prefix + "ZPCODE", prefix + "WZPDATA" }, unroll, ptr
+	zero_segments { prefix + "BSS", prefix + "WBSS" }, unroll, ptr
+	zero_segments { prefix + "ZPBSS", prefix + "WZPBSS" }, unroll, ptr
+.endmacro

@@ -1,0 +1,2 @@
+.export .import "./open.spasm"
+.export .import "./read.spasm"

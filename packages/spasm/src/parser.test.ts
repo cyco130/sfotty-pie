@@ -37,6 +37,32 @@ function expr(e: Expression): string {
 			return `.${e.nameToken.type}(${e.args.map(expr).join(", ")})`;
 		case "operand-literal":
 			return `<${operand(e.operand)}>`;
+		case "rt-expression":
+			return `.rt::${e.member.text}`;
+		case "outer-expression":
+			return `${".outer::".repeat(e.levels)}${e.name.text}`;
+		case "rtchannel-expression":
+			return ".rtchannel()";
+		case "conditional-expression":
+			return `(${expr(e.condition)} ? ${expr(e.thenExpression)} : ${expr(e.elseExpression)})`;
+		case "list-literal":
+			return `{${e.items.map(([item]) => expr(item)).join(", ")}}`;
+		case "index-expression":
+			return `${expr(e.object)}[${expr(e.index)}]`;
+		case "target-expression":
+			return `.target::${e.member.text}`;
+		case "weak-expression":
+			return `.weak ${expr(e.expression)}`;
+		case "builtin-reference":
+			return `.${e.nameToken.type}`;
+		case "spread-expression":
+			return `...${expr(e.expression)}`;
+		case "value-literal":
+			return "<value>";
+		case "argument":
+			return `cell(${expr(e.expression)})`;
+		case "with-expression":
+			return `${expr(e.object)}::(${expr(e.body)})`;
 		default:
 			return e.text;
 	}
@@ -46,8 +72,6 @@ function operand(o: Operand): string {
 	switch (o.type) {
 		case "accumulator-operand":
 			return o.accumulatorToken.text;
-		case "register-operand":
-			return o.registerToken.text;
 		case "immediate-operand":
 			return `#${expr(o.expression)}`;
 		case "simple-operand":
@@ -69,6 +93,31 @@ function list(items: Byte["list"]): string {
 
 function content(c: StatementContent): string {
 	switch (c.type) {
+		case "contract-check": // synthesized at expansion, never parsed
+			return "<contract-check>";
+		case "argument-touch": // synthesized at expansion, never parsed
+			return "<argument-touch>";
+		case "test-block":
+			return `.test ${c.nameToken.text}${c.staticExpression ? ", static: " + expr(c.staticExpression) : ""} / ${c.body.length} statements`;
+		case "expect-directive":
+			return `.expect ${expr(c.message)}`;
+		case "fixture-block":
+			return `.fixture / ${c.body.length} statements`;
+		case "hook-block":
+			return `.${c.keywordToken.type} / ${c.body.length} statements`;
+		case "mock-directive":
+			return `.mock ${c.specToken.text}, ${c.replacementToken.text}`;
+		case "mock-block":
+			return `.mock ${c.specToken.text} / ${c.body.length} statements`;
+		case "destructure":
+			return `{ ${c.names
+				.map(
+					(n) =>
+						n.nameToken.text +
+						(n.localToken ? `: ${n.localToken.text}` : "") +
+						(n.defaultExpression ? ` = ${expr(n.defaultExpression)}` : ""),
+				)
+				.join(", ")} } = ${expr(c.expression)}`;
 		case "instruction": {
 			const head = [c.mnemonic, ...(c.memberTokens ?? [])]
 				.map((t) => t.text)
@@ -77,11 +126,28 @@ function content(c: StatementContent): string {
 				? `${head} ${c.operands.map(operand).join(", ")}`
 				: head;
 		}
+		case "set":
+			return `.set ${c.identifier.text} = ${expr(c.expression)}`;
+		case "reference":
+		case "ignore":
+			return `.${c.type} ${list(c.list)}`;
+		case "group":
+			return ".group";
+		case "endgroup":
+			return ".endgroup";
+		case "arm-sentinel":
+			return `<sentinel ${c.names.map((n) => n.text).join(", ")}>`;
+		case "library":
+			return ".library";
+		case "segment-map":
+			return `.segment_map ${expr(c.expression)}`;
 		case "assignment":
-			return `${c.identifier.text}${
+			return `${c.varToken ? ".var " : ""}${c.identifier.text}${
 				c.params ? `(${c.params.map((p) => p.nameToken.text).join(", ")})` : ""
 			} ${c.operatorToken.text} ${expr(c.expression)}${c.attributes
-				.map((a) => `, ${a.key.text}: ${expr(a.value)}`)
+				.map((a) =>
+					a.key ? `, ${a.key.text}: ${expr(a.value)}` : `, ${expr(a.value)}`,
+				)
 				.join("")}`;
 		case "org":
 			return `.org ${expr(c.expression)}`;
@@ -91,18 +157,32 @@ function content(c: StatementContent): string {
 			return `.byte ${list(c.list)}`;
 		case "word":
 			return `.word ${list(c.list)}`;
+		case "addr-data":
+			return `.${c.keywordToken.type} ${list(c.list)}`;
 		case "define-segment":
-			return `.define_segment ${c.nameToken.text}`;
+			return `.define_segment ${expr(c.name)}`;
 		case "segment":
 			return `.segment ${expr(c.expression)}`;
 		case "emit":
-			return `.emit ${c.nameToken.text}`;
+			return `.emit ${expr(c.name)}`;
 		case "emplace":
-			return `.emplace ${c.nameToken.text}`;
+			return `.emplace ${expr(c.name)}`;
 		case "discard":
-			return `.discard ${c.nameToken.text}`;
+			return `.discard ${expr(c.name)}`;
 		case "import":
-			return `${c.binding ? `${c.binding.text} = ` : ""}.import ${c.specToken.text}`;
+			return (
+				`.import ${c.specToken.text}` +
+				(c.binding ? ` ${c.binding.text}` : "") +
+				(c.names
+					? ` { ${c.names
+							.map(
+								(n) =>
+									n.nameToken.text +
+									(n.localToken ? `: ${n.localToken.text}` : ""),
+							)
+							.join(", ")} }`
+					: "")
+			);
 		case "export":
 			return c.nameToken
 				? `.export ${c.nameToken.text}${c.definesLabel ? ":" : ""}`
@@ -128,6 +208,26 @@ function content(c: StatementContent): string {
 			);
 		case "error-directive":
 			return `.error ${expr(c.message)}`;
+		case "assert-directive":
+			return `.assert ${expr(c.condition)}${c.message ? `, ${expr(c.message)}` : ""}${c.anchor ? `, ${expr(c.anchor)}` : ""}`;
+		case "rttrace":
+			return `.rttrace ${list(c.list)}`;
+		case "rtassert":
+			return `.rtassert ${list(c.list)}`;
+		case "rtchannel":
+			return `.rtchannel ${expr(c.expression)}`;
+		case "for-block":
+			return `.for ${c.nameToken.text} : ${expr(c.iterable)} [${c.body
+				.map(stmt)
+				.join("; ")}] .endfor`;
+		case "repeat-block":
+			return `.repeat ${expr(c.count)} [${c.body
+				.map(stmt)
+				.join("; ")}] .endrepeat`;
+		case "scope-block":
+			return `.scope${c.nameToken ? ` ${c.nameToken.text}` : ""} [${c.body
+				.map(stmt)
+				.join("; ")}] .endscope`;
 	}
 }
 
@@ -283,9 +383,7 @@ describe("directives", () => {
 
 	test("module directives", () => {
 		expect(dump('.import "./lib.s"')).toEqual(['.import "./lib.s"']);
-		expect(dump('lib = .import "./lib.s"')).toEqual([
-			'lib = .import "./lib.s"',
-		]);
+		expect(dump('.import "./lib.s" lib')).toEqual(['.import "./lib.s" lib']);
 		expect(dump("gfx::draw 1, 2")).toEqual(["gfx::draw 1, 2"]);
 		expect(dump(".export EXIT := $0200")).toEqual([".export EXIT := $0200"]);
 		expect(dump(".export start")).toEqual([".export start"]);
@@ -328,8 +426,9 @@ describe("directives", () => {
 			"N = {OPEN: 0, CLOSE: 2}",
 		]);
 		expect(dump("lda #NOTES::A4")).toEqual(["lda #NOTES::A4"]);
-		// Newlines separate entries inside braces; trailing comma accepted.
-		expect(dump("N = {\nC4: 1 ; comment\nB: 2,\n}")).toEqual([
+		// Braces continue across lines; entries need commas (a trailing one
+		// is accepted).
+		expect(dump("N = {\nC4: 1, ; comment\nB: 2,\n}")).toEqual([
 			"N = {C4: 1, B: 2}",
 		]);
 		// Register names are reserved as keys, like everywhere else - a future
@@ -359,13 +458,24 @@ describe("directives", () => {
 		}
 	});
 
-	test("macro params separate with optional commas", () => {
+	test("macro params separate with commas (juxtaposition is an error)", () => {
 		const [s] = parseOk(".macro mva src, dest\n.endmacro\n");
 		const m = s!.content;
 		expect(m?.type).toBe("macro");
 		if (m?.type === "macro") {
 			expect(m.params.map((p) => p.nameToken.text)).toEqual(["src", "dest"]);
 		}
+		const { errors } = parse(
+			new SourceFile("t", ".macro mva src dest\n.endmacro\n"),
+		);
+		expect(errors.length).toBeGreaterThan(0);
+	});
+
+	test("expression lists require commas between items", () => {
+		// Juxtaposition was never planned; it must not silently parse.
+		const { errors } = parse(new SourceFile("t", ".byte 1 2\n"));
+		expect(errors.length).toBeGreaterThan(0);
+		expect(errors[0]!.message).toContain("Newline");
 	});
 
 	test(".out marks a parameter", () => {
@@ -434,10 +544,21 @@ describe(".if blocks and .error", () => {
 
 describe("error recovery", () => {
 	test("a bad line is reported and parsing recovers on the next", () => {
-		const { module, errors } = parse(new SourceFile("t", "lda (\nnop\n"));
+		// A trailing `#` is a prefix, not a binary operator, so the line ends
+		// there and the error lands on it - not one line downstream.
+		const { module, errors } = parse(new SourceFile("t", "lda #\nnop\n"));
 		expect(errors).toHaveLength(1);
 		expect(errors[0]!.message).toBe("Expression expected");
 		expect(module.statements.map(stmt)).toEqual(["nop"]);
+	});
+
+	test("an unclosed bracket continues the statement (the bracket rule)", () => {
+		// Deliberate: inside `(` the next line is part of the statement, so
+		// `nop` is read as the operand and the missing `)` is what's reported.
+		const { module, errors } = parse(new SourceFile("t", "lda (\nnop\n"));
+		expect(errors).toHaveLength(1);
+		expect(errors[0]!.message).toBe(") expected");
+		expect(module.statements).toEqual([]);
 	});
 
 	test("recovery can run to EOF (final line, no newline)", () => {
@@ -458,5 +579,212 @@ describe("trivia (formatter raw material)", () => {
 				after.some((t) => t.type === "comment" && t.text === "; trailing"),
 			).toBe(true);
 		}
+	});
+});
+
+describe("error recovery inside blocks", () => {
+	test("a bad line inside .if/.macro is skipped; the block structure survives", () => {
+		const { errors, module } = parse(
+			new SourceFile(
+				"t",
+				".macro m\n\t.if 1\n\t\t.set v = v + x, x\n\t.endif\n.endmacro\nK = 1\n",
+			),
+		);
+		expect(errors.map((e) => e.message)).toEqual([
+			"`x` is a register, not a value - `.x` is its run-time value in a debug expression; as a name write `x_`",
+		]);
+		// The macro parsed as one statement, followed by the assignment.
+		expect(module.statements.map((s) => s.content?.type)).toEqual([
+			"macro",
+			"assignment",
+		]);
+	});
+
+	test("a register name where a name goes is named as such", () => {
+		const { errors } = parse(
+			new SourceFile("t", ".macro m p, x\nnop\n.endmacro\n"),
+		);
+		expect(errors.map((e) => e.message)).toEqual([
+			"`x` is a register name and cannot be used as a name - write `x_` or a longer name",
+		]);
+		expect(
+			parse(new SourceFile("t", ".for a : { 1 }\n")).errors.map(
+				(e) => e.message,
+			),
+		).toEqual([
+			"`a` is a register name and cannot be used as a name - write `a_` or a longer name",
+		]);
+	});
+
+	test("a broken macro header skips the body - one error, not the body at top level", () => {
+		const { errors, module } = parse(
+			new SourceFile(
+				"t",
+				".macro m .out p, y\n\txcoord: .word y\n.endmacro\nK = 1\n",
+			),
+		);
+		expect(errors.map((e) => e.message)).toEqual([
+			"`y` is a register name and cannot be used as a name - write `y_` or a longer name",
+		]);
+		expect(module.statements.map((s) => s.content?.type)).toEqual([
+			"assignment",
+		]);
+	});
+});
+
+describe("automatic line continuation", () => {
+	test("a line ending with a binary operator continues", () => {
+		expect(dump("V = 1 +\n\t2\nnop")).toEqual(["V = (1 + 2)", "nop"]);
+		expect(dump("V = B &&\n\tC ||\n\tD")).toEqual(["V = ((B && C) || D)"]);
+		expect(dump("V = B <<\n\t2")).toEqual(["V = (B << 2)"]);
+		expect(dump("lda #FOO::\n\tBAR")).toEqual(["lda #FOO::BAR"]);
+	});
+
+	test("`=` counts even though it is a definition, not an expression", () => {
+		expect(dump("sum =\n\tfirst +\n\tsecond")).toEqual([
+			"sum = (first + second)",
+		]);
+	});
+
+	test("the ternary continues after both `?` and its infix `:`", () => {
+		expect(dump("V = C ?\n\t1 :\n\t2")).toEqual(["V = (C ? 1 : 2)"]);
+	});
+
+	test("inside ( and [ newlines are blanks", () => {
+		expect(dump("V = (1\n\t+ 2\n)")).toEqual(["V = [(1 + 2)]"]);
+		expect(dump("V = L[\n\t1\n]")).toEqual(["V = L[1]"]);
+		expect(dump("lda (\n\t$80\n), y")).toEqual(["lda ($80),y"]);
+	});
+
+	test("inside {} too - entries need commas, trailing or leading", () => {
+		expect(dump("V = .sum({\n\t1,\n\t2,\n})")).toEqual(["V = .sum({1, 2})"]);
+		expect(dump("V = { 1\n\t, 2\n}")).toEqual(["V = {1, 2}"]);
+		const { errors } = parse(new SourceFile("t", "V = {\n\t1\n\t2\n}\n"));
+		expect(errors.map((e) => e.message)).toEqual(['"," or "}" expected']);
+	});
+
+	test("a trailing comma terminates: it is a separator, not an operator", () => {
+		expect(dump(".byte 1,\n.byte 2")).toEqual([".byte 1,", ".byte 2"]);
+		expect(dump(".word 1, 2,\nnop")).toEqual([".word 1, 2,", "nop"]);
+	});
+
+	test("a label's colon terminates", () => {
+		expect(dump("end:\nnop")).toEqual(["end:", "nop"]);
+		const [m] = parseOk(".macro m\nend:\n.endmacro\n");
+		expect(m!.content?.type).toBe("macro");
+	});
+
+	test("prefix-position operators terminate: `jmp *`, `bne :-`, `lda #<`", () => {
+		expect(dump("jmp *\nnop")).toEqual(["jmp *", "nop"]);
+		expect(dump("bne :-\nnop")).toEqual(["bne :-", "nop"]);
+		expect(parse(new SourceFile("t", "V = -\nnop\n")).errors).toHaveLength(1);
+		expect(dump("lda #5\njmp *\nnop")).toEqual(["lda #5", "jmp *", "nop"]);
+	});
+
+	test("`*` as the program counter versus multiplication", () => {
+		expect(dump("V = 2 *\n\t3")).toEqual(["V = (2 * 3)"]);
+		expect(dump("V = * +\n\t1")).toEqual(["V = (* + 1)"]);
+	});
+
+	test("an unclassified trailing token terminates (fails in place)", () => {
+		const { errors } = parse(new SourceFile("t", ".byte\n.byte 1\n"));
+		expect(errors).toHaveLength(1);
+		expect(errors[0]!.start).toBeLessThan(6);
+		const r = parse(new SourceFile("t", "lda #~\nnop\n"));
+		expect(r.errors).toHaveLength(1);
+		expect(r.module.statements.map(stmt)).toEqual(["nop"]);
+	});
+
+	test("the absorbed newline is kept as trivia", () => {
+		const [s] = parseOk("V = 1 +\n\t2\n");
+		const c = s!.content;
+		expect(c?.type).toBe("assignment");
+		if (c?.type === "assignment" && c.expression.type === "infix-expression") {
+			const after = c.expression.operator.after ?? [];
+			expect(after.some((t) => t.type === "newline")).toBe(true);
+		}
+	});
+
+	test("backslash continuation still works", () => {
+		expect(dump(".byte 1, \\ ; six\n\t2")).toEqual([".byte 1, 2"]);
+	});
+});
+
+describe("parenthesized macro parameter lists", () => {
+	function params(src: string) {
+		const [m] = parseOk(src);
+		const c = m!.content?.type === "export" ? m!.content.content : m!.content;
+		if (c?.type !== "macro") throw new Error("expected a macro definition");
+		return c;
+	}
+
+	test("a multi-line list with contracts, defaults, .kwonly and a trailing comma", () => {
+		const m = params(
+			".export .macro open (\n" +
+				"\t\tchannel: is_channel = .null,\n" +
+				"\t\tmode: fits::lda,\n" +
+				"\t\tsecondary_mode: fits::lda = .operand(#0),\n" +
+				"\t\tspec,\n" +
+				"\t\t.kwonly append_eol = .null,\n" +
+				"\t)\n" +
+				"\tnop\n" +
+				".endmacro\n",
+		);
+		expect(m.params.map((p) => p.nameToken.text)).toEqual([
+			"channel",
+			"mode",
+			"secondary_mode",
+			"spec",
+			"append_eol",
+		]);
+		expect(m.params.map((p) => !!p.contract)).toEqual([
+			true,
+			true,
+			true,
+			false,
+			false,
+		]);
+		expect(m.params.map((p) => !!p.defaultOperand)).toEqual([
+			true,
+			false,
+			true,
+			false,
+			true,
+		]);
+		expect(m.params[4]!.keywordOnly).toBe(true);
+		expect(m.parens?.[0].type).toBe("(");
+		expect(m.parens?.[1].type).toBe(")");
+		expect(m.body.map(stmt)).toEqual(["nop"]);
+	});
+
+	test("the bare form is unchanged", () => {
+		const m = params(".macro mva src, dest\n\tnop\n.endmacro\n");
+		expect(m.params.map((p) => p.nameToken.text)).toEqual(["src", "dest"]);
+		expect(m.parens).toBeUndefined();
+	});
+
+	test("an empty list and a one-line list", () => {
+		expect(params(".macro m ()\n.endmacro\n").params).toEqual([]);
+		expect(
+			params(".macro m (a_, ...rest)\n.endmacro\n").params.map((p) => [
+				p.nameToken.text,
+				!!p.spread,
+			]),
+		).toEqual([
+			["a_", false],
+			["rest", true],
+		]);
+	});
+
+	test("a missing `)` is reported on the header and the body is skipped", () => {
+		const { errors, module } = parse(
+			new SourceFile("t", ".macro m (a_, b_\n\tnop\n.endmacro\nnop\n"),
+		);
+		expect(errors.map((e) => e.message)).toEqual([") expected"]);
+		expect(module.statements.map(stmt)).toEqual(["nop"]);
+	});
+
+	test("call sites are untouched: `m (1)` is a grouped argument", () => {
+		expect(dump("m (1)\nm (1), y")).toEqual(["m (1)", "m (1),y"]);
 	});
 });

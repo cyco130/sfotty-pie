@@ -54,6 +54,7 @@ export const DOT_KEYWORDS = [
 	"import",
 	"export",
 	"out",
+	"kwonly",
 	"res",
 	"code",
 	"rodata",
@@ -65,8 +66,6 @@ export const DOT_KEYWORDS = [
 	"push",
 	"pop",
 	"a_operand",
-	"x_operand",
-	"y_operand",
 	"immediate_operand",
 	"x_indexed_operand",
 	"y_indexed_operand",
@@ -74,8 +73,6 @@ export const DOT_KEYWORDS = [
 	"x_indexed_indirect_operand",
 	"indirect_y_indexed_operand",
 	"is_a_operand",
-	"is_x_operand",
-	"is_y_operand",
 	"is_immediate_operand",
 	"is_x_indexed_operand",
 	"is_y_indexed_operand",
@@ -83,19 +80,101 @@ export const DOT_KEYWORDS = [
 	"is_x_indexed_indirect_operand",
 	"is_indirect_y_indexed_operand",
 	"is_simple_operand",
-	"is_integer",
+	"is_int",
 	"is_string",
+	"is_addr",
+	"is_zeropage",
+	"is_absolute",
+	"zeropage",
+	"absolute",
+	"int",
+	"sizeof",
+	"attributes",
 	"is_dictionary",
+	"is_list",
 	"is_function",
 	"is_operand",
+	"length",
+	"encode",
+	"has_key",
+	"contains",
+	"from_entries",
+	"sum",
+	"crc32",
+	"str",
+	"hex",
+	"has_segment",
+	"final",
+	"slice",
+	"range",
+	"entries",
+	"map",
+	"filter",
+	"reduce",
+	"every",
+	"some",
 	"operand_value",
+	"addressing_mode_name",
 	"null",
 	"is_null",
+	"expect",
+	"claim",
+	"unique",
+	"is_unique",
+	"name_of",
+	"is_one_of",
+	"test",
+	"endtest",
+	"fixture",
+	"endfixture",
+	"setup",
+	"endsetup",
+	"teardown",
+	"endteardown",
+	"mock",
+	"endmock",
 	"if",
 	"elseif",
 	"else",
 	"endif",
+	"for",
+	"endfor",
+	"repeat",
+	"endrepeat",
+	"scope",
+	"endscope",
+	"addr",
+	"zpaddr",
+	"rtsaddr",
 	"error",
+	"warning",
+	"fill",
+	"assert",
+	"var",
+	"set",
+	"reference",
+	"ignore",
+	"group",
+	"endgroup",
+	"library",
+	"weak",
+	"operand",
+	"segment_map",
+	"emit_load",
+	"emplace_run",
+	"rttrace",
+	"rtassert",
+	"rtchannel",
+	"rtmark",
+	"rt_byte",
+	"rt_word",
+	"rt_int",
+	"rt_uint",
+	"rt_bytes",
+	"rt_text",
+	"rt",
+	"target",
+	"outer",
 ] as const;
 
 const REGISTER_NAMES = ["a", "x", "y"] as const;
@@ -124,6 +203,10 @@ const REGEXES = [
 	[/\\[ \t]*(?:;[^\n\r]*)?(?:\n|\r\n?)/, "whitespace"],
 	[/;[^\n\r]*/, "comment"],
 
+	// `...` - the keyword-only marker in parameter lists (and, one day, the
+	// spread). Before the keywords, which start with a single dot.
+	[/\.\.\./, "..."],
+
 	// Keywords
 	...DOT_KEYWORDS.map(
 		(keyword) =>
@@ -133,6 +216,9 @@ const REGEXES = [
 			] as const,
 	),
 
+	// `.a`/`.x`/`.y`: the registers as run-time values (sugar for
+	// `.rt::a` ...). Bare `a`/`x`/`y` stay operand syntax only.
+	[/\.[aAxXyY](?![a-zA-Z_0-9])/, "dot_register"],
 	[/\.[a-zA-Z_][a-zA-Z_0-9]*/, "invalid:keyword"],
 
 	...REGISTER_NAMES.map(
@@ -146,7 +232,8 @@ const REGEXES = [
 	// non-local label. It's only ever leading: the qualified forms the local
 	// -label and macro-hygiene passes synthesize (`owner@name`, `name@3`) are
 	// deliberately unspellable.
-	[/@?[a-zA-Z_][a-zA-Z_0-9]*/, "identifier"],
+	// A local label may be all digits after the `@` (`@1`).
+	[/@?[a-zA-Z_][a-zA-Z_0-9]*|@[0-9][a-zA-Z_0-9]*/, "identifier"],
 
 	// Numeric literals. `%` hugging a binary digit is a binary literal, so the
 	// modulo operator needs a space before a right operand starting with 0 or 1
@@ -169,15 +256,30 @@ const REGEXES = [
 	[/\|\|/, "||"],
 	[/&&/, "&&"],
 	[/!=/, "!="],
+	// `==` and `<>` are aliases of `=` and `!=` in comparisons (the parser
+	// normalizes them); `==` is never an assignment.
+	[/==/, "=="],
+	[/<>/, "<>"],
 	[/:=/, ":="],
 	[/::/, "::"],
 	[/<</, "<<"],
 	[/>>/, ">>"],
+	// `+&`/`-&`: add/subtract, then mask to the address's width - the
+	// wrapping forms of address arithmetic. `&` is never a prefix operator,
+	// so nothing that parses today changes meaning.
+	[/\+&/, "+&"],
+	[/-&/, "-&"],
+	[/<=/, "<="],
+	[/>=/, ">="],
 
-	// Single character punctuation
+	// Single character punctuation. (If `?=` import defaults ever land, that
+	// token must be added above this line - greedy, like `::` before `:`.)
+	[/\?/, "?"],
 	[/#/, "#"],
 	[/\(/, "("],
 	[/\)/, ")"],
+	[/\[/, "["],
+	[/\]/, "]"],
 	[/\{/, "{"],
 	[/\}/, "}"],
 	[/,/, ","],
@@ -233,6 +335,27 @@ interface TypedToken<T extends TokenType = TokenType> {
 	 * anchor token; expansion-path diagnostics walk it.
 	 */
 	substitutedAt?: readonly SubstitutionSite[];
+	/**
+	 * For a `*` written inside a macro-call argument: the id of the
+	 * expansion it was passed to. It then means the location counter *at
+	 * the call* (what the caller meant), not at each body statement the
+	 * argument is spliced into. Set once, by the outermost call that took
+	 * the argument; forwarding through inner calls keeps it.
+	 */
+	anchor?: number;
+	/**
+	 * For an identifier whose binding is already decided - a spliced macro
+	 * argument (it means what it meant where the caller wrote it) or a name
+	 * lowered from `.outer::` (it names a level the surrounding scopes must
+	 * not re-capture). The scope-qualification renames leave it alone.
+	 */
+	fixed?: true;
+	/**
+	 * For an identifier that was written as a local label (`@name`), however
+	 * it has been qualified or renamed since. Local labels don't end another
+	 * label's automatic-size run.
+	 */
+	local?: true;
 }
 
 /** One argument-splice site: the param occurrence replaced, in `file`. */
@@ -242,6 +365,8 @@ export interface SubstitutionSite {
 	end: number;
 }
 
-export type SkippedToken = Token<"whitespace" | "comment">;
+/** Trivia attached to the surrounding tokens: blanks, comments, and the
+ * newlines automatic line continuation turned into blanks. */
+export type SkippedToken = Token<"whitespace" | "comment" | "newline">;
 
 type Distribute<T> = T extends TokenType ? TypedToken<T> : never;

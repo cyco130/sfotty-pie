@@ -447,10 +447,14 @@ export class Atari {
 			// falls through
 			case PHASE.CPU:
 				if (this.resetAsserted) this.cpu.reset(false);
-				else if (!this.anticGtia.halt) this.cpu.cycle(); // may throw
+				else if (!this.anticGtia.halt) {
+					this.cpu.cycle(); // may throw
+					this.#cpuCycles++;
+				}
 				this.anticGtia.afterCpu(this.frame, this.mmu.busData);
 				this.#irqLine = this.irq;
 				this.phase = PHASE.IDLE;
+				this.#machineCycles++;
 		}
 	}
 
@@ -484,6 +488,19 @@ export class Atari {
 	 * Public for debug consumers; treat as read-only.
 	 */
 	phase: number = PHASE.IDLE;
+	#cpuCycles = 0;
+	#machineCycles = 0;
+	/** CPU cycles executed since power-on - cycles ANTIC halted the CPU for
+	 * excluded (`.rt::cycles`). Counted as they complete, so a suspended
+	 * and retried cycle counts once. */
+	get cpuCycles(): number {
+		return this.#cpuCycles;
+	}
+	/** Machine cycles elapsed since power-on, halts included
+	 * (`.rt::clocks`). */
+	get machineCycles(): number {
+		return this.#machineCycles;
+	}
 
 	/**
 	 * True while the Reset key holds the XL/XE system reset line (the

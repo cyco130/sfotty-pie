@@ -1,0 +1,38 @@
+.library
+
+.import "atari/os" os
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+
+.export ptr3 := $018, size: 2 ; Generic pointer 3
+.export ptr4 := $01A, size: 2 ; Generic pointer 4
+
+; FMSZPG, 7 bytes
+
+.export ptr1 := os::FMSZPG,     size: 2 ; Generic pointer 1
+.export ptr2 := os::FMSZPG + 2, size: 2 ; Generic pointer 2
+.export tmp1 := os::FMSZPG + 4, size: 1 ; Generic temporary byte 1
+.export tmp2 := os::FMSZPG + 5, size: 1 ; Generic temporary byte 2
+
+.export sp_save := os::FMSZPG + 6, size: 1 ; Saved stack pointer
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+
+.export DOSPUB  := $0700, size: $20 ; Public variable area (see below)
+.export DOSLOAD := DOSPUB + $20, size: 2 ; DOS load address (start of DOS code)
+
+; Page 7 locations
+
+.export MDOSCODE := $0700 ; (Possibly masqueraded) DOS code
+.export MDOSVER  := $0701 ; (Possibly masqueraded) DOS version
+.export DOSCODE  := $0702 ; Real DOS code
+.export DOSVER   := $0703 ; Real DOS version
+
+.export WRTCMD   := $0704 ; Write command to turn verify on/off
+
+.export DOS_DEVICE_INDEX := $0705 ; DOS device index
+
+.export CURDRV   := $070B           ; Current drive number 1-15, initialized by boot loader
+.export JSIO     := $070C, size: 3  ; Jump to serial I/O entry point, initialized by boot loader
+
+.export DRIVES   := $0710, size: 16 ; Drive table, 0: unknown, 1: 128, 2: 256, high bit set: SpartaDOS FS

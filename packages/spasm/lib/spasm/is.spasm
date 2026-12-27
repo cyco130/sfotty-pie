@@ -1,0 +1,38 @@
+.library is
+
+.export byte(v) =
+	.claim("a byte (-128..255)", .is_int(v) && v >= -128 && v <= 255)
+
+.export unsigned_byte(v) =
+	.claim("an unsigned byte (0..255)", .is_int(v) && v >= 0 && v <= 255)
+
+.export signed_byte(v) =
+	.claim("a signed byte (-128..127)", .is_int(v) && v >= -128 && v <= 127)
+
+.export word(v) =
+	.claim("a word (-32768..65535)", .is_int(v) && v >= -32768 && v <= 65535)
+
+.export unsigned_word(v) =
+	.claim("an unsigned word (0..65535)", .is_int(v) && v >= 0 && v <= 65535)
+
+.export signed_word(v) =
+	.claim("a signed word (-32768..32767)", .is_int(v) && v >= -32768 && v <= 32767)
+
+.export immediate_byte(op) =
+	.claim("a byte-sized '#immediate' operand",
+		.is_immediate_operand(op) && byte(.operand_value(op)))
+
+.export immediate_word(op) =
+	.claim("a word-sized '#immediate' operand",
+		.is_immediate_operand(op) && word(.operand_value(op)))
+
+.export null(v) = .claim("`.null`", .is_null(v))
+
+.export defined_segment(n) =
+	.claim("a defined segment name",
+		.is_string(n) && .has_segment(n, declared: 1))
+
+.test "null accepts `.null` and nothing else", static: 1
+	.assert null(.null)
+	.assert !null(0) && !null("") && !null({})
+.endtest

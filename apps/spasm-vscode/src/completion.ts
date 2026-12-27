@@ -1,10 +1,21 @@
 import {
 	BUILTIN_NAMES,
 	DOT_KEYWORDS,
+	SIGNATURES,
+	formatSignature,
+	callContextAt,
+	activeParameter,
+	evaluate,
 	OPCODES,
+	parse,
 	SEP,
+	SourceFile,
 	type Definition,
+	type EvalEnv,
 	type ModuleScope,
+	type SegmentInfo,
+	type SignatureSpec,
+	type Value,
 } from "@sfotty-pie/spasm";
 
 import { formatValue } from "./outline.ts";
@@ -30,6 +41,7 @@ export interface CompletionCandidate {
 	label: string;
 	kind: (typeof KIND)[keyof typeof KIND];
 	detail?: string;
+	documentation?: string;
 }
 
 export interface CompletionInputs {
@@ -43,6 +55,11 @@ export interface CompletionInputs {
 	text: string;
 	definitions: Map<string, Definition>;
 	moduleScopes: Map<string, ModuleScope>;
+	/** Every segment the analysis saw (`.segment(name)`'s view), for name
+	 * completion and value-directed `::` completion. */
+	segments?: Map<string, SegmentInfo>;
+	/** User macro/function signatures, for keyword-argument completion. */
+	signatures?: Map<string, SignatureSpec>;
 }
 
 // Optional label prefixes (named or anonymous), then the word being typed.
@@ -68,14 +85,244 @@ export function buildCompletions(
 	inputs: CompletionInputs,
 ): CompletionCandidate[] {
 	const { linePrefix } = inputs;
+	if (inComment(linePrefix)) return [];
+
+	const segmentNames = segmentNameCompletions(inputs);
+	if (segmentNames) return segmentNames;
 	if (inComment(linePrefix) || inString(linePrefix)) return [];
 
+	const macroParams = macroParamCompletions(linePrefix);
+	if (macroParams) return macroParams;
+	// Inside `Dict::( ... )` every bare name is a member of `Dict` - offer
+	// those, and only those; a `::` path written inside indexes from one of
+	// them. Dotted builtins are still builtins, so a `.` prefix falls through.
+	const within = enclosingWith(linePrefix);
+	if (within && !/\.\w*$/.test(linePrefix)) {
+		const inner = PATH_PREFIX.exec(linePrefix);
+		return pathCompletions(
+			inputs,
+			inner ? [...within, ...inner[1]!.split("::")] : within,
+			false,
+		);
+	}
 	const statement = STATEMENT_PREFIX.test(linePrefix);
 	const path = PATH_PREFIX.exec(linePrefix);
-	if (path) return pathCompletions(inputs, path[1]!.split("::"), statement);
+	if (path) {
+		// `.rt::` - the run-time terms' fixed key set (the leading dot sits
+		// just before the matched root, which the path regex can't see).
+		if (path[1]!.toLowerCase() === "rt" && linePrefix[path.index - 1] === ".") {
+			return RT_KEY_COMPLETIONS;
+		}
+		// Statement-ness of the *path*: the whole line prefix ends in `::`,
+		// which the statement regex rejects - what matters is whether the
+		// path's root sits where a mnemonic would (`branch::jne` is a macro
+		// call; `.byte branch::X` is not).
+		const pathStatement = STATEMENT_PREFIX.test(
+			linePrefix.slice(0, path.index) + "x",
+		);
+		return pathCompletions(inputs, path[1]!.split("::"), pathStatement);
+	}
+	// `::` after any other expression (`.attributes(x)::`, `.segment("X")::`,
+	// `F(1)::`, `T[0]::`): value-directed - evaluate the object, offer its keys.
+	const valueKeys = valueKeyCompletions(inputs);
+	if (valueKeys) return valueKeys;
 	if (statement) return statementCompletions(inputs);
+	const attributes = attributeCompletions(linePrefix);
+	if (attributes) return attributes;
 	return expressionCompletions(inputs);
 }
+
+// A `.macro NAME ` header with the cursor where a parameter starts: after
+// the name, or after a comma (a `.kwonly` marker may already be there).
+const MACRO_HEADER =
+	/^[ \t]*(?:\.export[ \t]+)?\.macro[ \t]+@?[A-Za-z_]\w*[ \t]+(.*)$/i;
+const PARAM_START = /(?:^|,)[ \t]*(\.kwonly[ \t]+)?\.?\w*$/i;
+
+/** `.out` / `.kwonly` in a macro header's parameter slots - the markers the
+ * statement and expression completions never offer. */
+function macroParamCompletions(
+	linePrefix: string,
+): CompletionCandidate[] | undefined {
+	const header = MACRO_HEADER.exec(linePrefix);
+	if (!header) return undefined;
+	const slot = PARAM_START.exec(header[1]!);
+	if (!slot) return undefined;
+	const markers = slot[1] ? ["out"] : ["out", "kwonly"];
+	return markers.map((name) => ({
+		label: "." + name,
+		kind: KIND.keyword,
+		...signatureDetail(name),
+	}));
+}
+
+// A `:=` definition, up to its RHS: the attribute tail follows at the first
+// top-level comma. `.define_segment "X"` likewise, with `addrspace` only.
+const LABEL_DEFINITION = /^[ \t]*(?:\.export[ \t]+)?@?[A-Za-z_]\w*[ \t]*:=/;
+const DEFINE_SEGMENT = /^[ \t]*\.define_segment[ \t]+"[^"]*"/i;
+// `.import "x"` / `name = .import "x"` - the tail takes `segment_map:`.
+const IMPORT_HEAD =
+	/^[ \t]*(?:(?:\.export[ \t]+)?|@?[A-Za-z_]\w*[ \t]*=[ \t]*)\.import[ \t]+"[^"]*"/i;
+// The cursor is on an attribute key: a top-level comma, then a partial word.
+const ATTRIBUTE_KEY = /,[ \t]*[A-Za-z_]?\w*$/;
+
+/**
+ * The name a splat entry supplies for `local` - `local` itself for a plain
+ * splat, the export a `{ a, b: c } = .import "m"` pattern named for it, and
+ * undefined when the pattern does not carry the name at all.
+ */
+function throughSplat(
+	splat: { only?: ReadonlyMap<string, string> },
+	local: string,
+): string | undefined {
+	return splat.only ? splat.only.get(local) : local;
+}
+
+/** A registry entry's signature and doc, for a candidate's detail. */
+function signatureDetail(name: string): {
+	detail?: string;
+	documentation?: string;
+} {
+	const spec = SIGNATURES.get(name);
+	if (!spec) return {};
+	return { detail: formatSignature(spec), documentation: spec.doc };
+}
+
+/** The keyword-only parameters of a registry entry - what a tail offers. */
+function keywordParams(name: string) {
+	return (SIGNATURES.get(name)?.params ?? []).filter((p) => p.keywordOnly);
+}
+
+/**
+ * Keyword-tail completions, from the signature registry: after `NAME :=
+ * expr,` and inside an `.addr(...)` call, `.addr`'s keywords; after
+ * `.define_segment "X",`, `.define_segment`'s; after `.import "x",`,
+ * `.import`'s. Keys already given on the line are skipped. Returns
+ * undefined when the cursor isn't in a tail.
+ */
+function attributeCompletions(
+	linePrefix: string,
+): CompletionCandidate[] | undefined {
+	if (!ATTRIBUTE_KEY.test(linePrefix)) return undefined;
+	let owner: string;
+	let tailStart: number;
+	const address = lastOpenCall(linePrefix, "addr");
+	if (address !== -1) {
+		owner = "addr";
+		tailStart = address;
+	} else if (LABEL_DEFINITION.test(linePrefix)) {
+		owner = "addr";
+		tailStart = LABEL_DEFINITION.exec(linePrefix)![0].length;
+	} else if (DEFINE_SEGMENT.test(linePrefix)) {
+		owner = "define_segment";
+		tailStart = DEFINE_SEGMENT.exec(linePrefix)![0].length;
+	} else if (IMPORT_HEAD.test(linePrefix)) {
+		owner = "import";
+		tailStart = IMPORT_HEAD.exec(linePrefix)![0].length;
+	} else {
+		return undefined;
+	}
+	// The comma before the cursor must be at the tail's bracket depth - a
+	// comma inside a nested `.addr(...)` or `{ ... }` is not a tail comma.
+	const tail = linePrefix.slice(tailStart);
+	if (bracketDepth(tail.slice(0, tail.lastIndexOf(","))) !== 0) {
+		return undefined;
+	}
+	return keywordParams(owner)
+		.filter((param) => !new RegExp(`\\b${param.name}[ \\t]*:`).test(tail))
+		.map((param) => ({
+			label: param.name + ":",
+			kind: KIND.variable,
+			detail: `${param.type ?? "attribute"}${param.default === undefined ? "" : ` = ${param.default}`}`,
+			documentation: param.doc,
+		}));
+}
+
+/** Net `(`/`{` depth of a text fragment. */
+function bracketDepth(text: string): number {
+	let depth = 0;
+	for (const char of text) {
+		if (char === "(" || char === "{") depth++;
+		else if (char === ")" || char === "}") depth--;
+	}
+	return depth;
+}
+
+// `Path::(` - the with-expression's opening, still open before the cursor.
+const WITH_OPEN = /(@?[A-Za-z_]\w*(?:::@?[A-Za-z_]\w*)*)::\(/g;
+
+/** The member path the cursor sits inside, for nested `Dict::(...)` forms
+ * joined outermost first (`D::(p::(` is `["D", "p"]`), or undefined. */
+function enclosingWith(linePrefix: string): string[] | undefined {
+	let segments: string[] | undefined;
+	for (const match of linePrefix.matchAll(WITH_OPEN)) {
+		const after = match.index + match[0].length;
+		if (bracketDepth(linePrefix.slice(after)) < 0) continue; // closed
+		const own = match[1]!.split("::");
+		segments = segments ? [...segments, ...own] : own;
+	}
+	return segments;
+}
+
+/** The index just past the `(` of the innermost still-open `.name(` call in
+ * the prefix, or -1. */
+function lastOpenCall(linePrefix: string, name: string): number {
+	const re = new RegExp(`\\.${name}[ \\t]*\\(`, "gi");
+	let result = -1;
+	for (const match of linePrefix.matchAll(re)) {
+		const after = match.index + match[0].length;
+		if (bracketDepth(linePrefix.slice(after)) >= 0) result = after;
+	}
+	return result;
+}
+
+// The `.rt::` members: registers, flags, and branch-mnemonic condition
+// aliases - a fixed vocabulary, valid only inside `.rttrace`/`.rtassert`.
+const RT_KEY_COMPLETIONS: CompletionCandidate[] = [
+	...["a", "x", "y", "s", "p", "pc"].map((name) => ({
+		label: name,
+		kind: KIND.variable,
+		detail: "register",
+	})),
+	...["n", "z", "c", "v", "d", "i", "b"].map((name) => ({
+		label: name,
+		kind: KIND.field,
+		detail: "flag",
+	})),
+	...Object.entries({
+		byte: "a byte of memory, unsigned",
+		word: "a little-endian word of memory, unsigned",
+		int: "memory as a signed integer (size: the address's, or given)",
+		uint: "memory as an unsigned integer",
+		bytes: "bytes of memory - a blob: hex block, snapshot, ==",
+		text: "text in memory - a blob that prints quoted",
+	}).map(([name, detail]) => ({
+		label: name,
+		kind: KIND.function,
+		detail,
+		insertText: name + "($0)",
+		snippet: true,
+	})),
+	{ label: "cycles", kind: KIND.variable, detail: "CPU cycles since reset" },
+	{
+		label: "clocks",
+		kind: KIND.variable,
+		detail: "machine cycles since reset, DMA halts included",
+	},
+	...Object.entries({
+		eq: "Z set",
+		ne: "Z clear",
+		cs: "C set",
+		cc: "C clear",
+		mi: "N set",
+		pl: "N clear",
+		vs: "V set",
+		vc: "V clear",
+	}).map(([name, detail]) => ({
+		label: name,
+		kind: KIND.enumMember,
+		detail: `condition (${detail})`,
+	})),
+];
 
 function inComment(linePrefix: string): boolean {
 	// A ; outside a string starts a comment; strings are single-line, so
@@ -111,15 +358,19 @@ function statementCompletions(inputs: CompletionInputs): CompletionCandidate[] {
 	// expression position instead.
 	for (const keyword of DOT_KEYWORDS) {
 		if (EXPRESSION_KEYWORDS.has(keyword)) continue;
-		out.set("." + keyword, { label: "." + keyword, kind: KIND.keyword });
+		out.set("." + keyword, {
+			label: "." + keyword,
+			kind: KIND.keyword,
+			...signatureDetail(keyword),
+		});
 	}
 	for (const mnemonic of Object.keys(OPCODES)) {
 		const label = mnemonic.toLowerCase();
 		out.set(label, { label, kind: KIND.keyword });
 	}
 	addMacros(out, inputs, inputs.path, false);
-	for (const importId of scopeOf(inputs)?.splats ?? []) {
-		addMacros(out, inputs, importId, true);
+	for (const splat of scopeOf(inputs)?.splats ?? []) {
+		addMacros(out, inputs, splat.id, true, splat.only);
 	}
 	addBindings(out, inputs);
 	// `.out` params are defined in label position, so bodies offer them here.
@@ -133,77 +384,172 @@ function expressionCompletions(
 ): CompletionCandidate[] {
 	const out = new Map<string, CompletionCandidate>();
 	addOwnSymbols(out, inputs);
-	for (const importId of scopeOf(inputs)?.splats ?? []) {
-		addModuleExports(out, inputs, importId);
+	for (const splat of scopeOf(inputs)?.splats ?? []) {
+		addModuleExports(out, inputs, splat.id, splat.only);
 	}
 	addBindings(out, inputs);
 	addLocals(out, inputs);
 	addEnclosingMacroParams(out, inputs);
 	addExpressionMacroParams(out, inputs);
-	addKeywordArgs(out, inputs);
+	// At an argument's start inside a call whose positional slots are used
+	// up (or after a keyword), only keywords can follow: offer just them.
+	// Otherwise they join the expression candidates in normal order.
+	const call = callKeywordArgs(inputs);
+	if (call?.exclusive && call.keys.size) return [...call.keys.values()];
+	for (const [label, candidate] of call?.keys ?? []) out.set(label, candidate);
 	// The expression builtins: operand constructors/predicates, value
 	// predicates, `.segment()`, `.pop()`.
 	for (const name of BUILTIN_NAMES) {
-		out.set("." + name, { label: "." + name, kind: KIND.keyword });
+		if (name.startsWith("rt_")) continue; // `.rt::` members, offered there
+		out.set("." + name, {
+			label: "." + name,
+			kind: KIND.keyword,
+			...signatureDetail(name),
+		});
 	}
 	out.set(".segment", { label: ".segment", kind: KIND.keyword });
 	out.set(".pop", { label: ".pop", kind: KIND.keyword });
+	out.set(".error", { label: ".error", kind: KIND.keyword });
+	out.set(".warning", { label: ".warning", kind: KIND.keyword });
 	out.set(".null", { label: ".null", kind: KIND.keyword });
+	// The run-time namespace (its members complete after `.rt::`) and the
+	// ambient-channel reader.
+	out.set(".rt", { label: ".rt", kind: KIND.keyword });
+	out.set(".rtchannel", { label: ".rtchannel", kind: KIND.keyword });
+	out.set(".rtmark", { label: ".rtmark", kind: KIND.keyword });
 	if (ASSIGNMENT_RHS.test(inputs.linePrefix)) {
 		out.set(".import", { label: ".import", kind: KIND.keyword });
 	}
 	return [...out.values()];
 }
 
-// The head of a macro-call line: optional labels, then the callee (possibly
-// `ns::name`), then whitespace - meaning the cursor is in the argument area.
-const CALL_HEAD =
-	/^[ \t]*(?::[ \t]+)?(?:@?[A-Za-z_]\w*[ \t]*:[ \t]+)*(@?[A-Za-z_]\w*(?:::@?[A-Za-z_]\w*)?)[ \t]/;
-
 /**
- * In a macro call's argument area, offer the params as keyword arguments
- * (`aux1:`), skipping ones already given by name on the line.
+ * Inside a call - a statement macro's argument area, an expression macro's
+ * or a builtin's `(...)` - the parameters still available as keyword
+ * arguments (`aux1:`): not given by name already, not filled positionally.
+ * `exclusive` when the cursor is at an argument's start and no positional
+ * can follow (the positional slots are used up, or a keyword came before),
+ * so only keywords make sense there. The call is read by the same scan
+ * signature help uses, so the two agree on what is being called.
  */
-function addKeywordArgs(
-	out: Map<string, CompletionCandidate>,
+function callKeywordArgs(
 	inputs: CompletionInputs,
-): void {
-	const head = CALL_HEAD.exec(inputs.linePrefix)?.[1];
-	if (!head) return;
+): { keys: Map<string, CompletionCandidate>; exclusive: boolean } | undefined {
+	const word = /@?\w*$/.exec(inputs.linePrefix)?.[0] ?? "";
+	const call = callContextAt(
+		inputs.text,
+		inputs.offset - word.length,
+		inputs.path,
+	);
+	if (!call) return undefined;
+	let spec: SignatureSpec | undefined;
+	if (call.kind === "builtin" || call.kind === "directive") {
+		const registry = SIGNATURES.get(call.callee.slice(1).toLowerCase());
+		if (
+			registry &&
+			(call.kind === "directive" || registry.kind === "builtin")
+		) {
+			spec = registry;
+		}
+	} else {
+		const key =
+			call.kind === "macro"
+				? resolveMacroKey(inputs, call.callee)
+				: resolveSymbolKey(inputs, call.callee);
+		if (key !== undefined) spec = inputs.signatures?.get(key);
+	}
+	if (!spec) return undefined;
+	const keys = new Map<string, CompletionCandidate>();
+	const spreadAt = spec.params.findIndex((p) => p.spread);
+	spec.params.forEach((param, index) => {
+		if (call.given.includes(param.name)) return;
+		// A slot already filled positionally isn't offered.
+		const positionalSlot =
+			spreadAt >= 0 ? index < spreadAt : !param.keywordOnly;
+		if (positionalSlot && index < call.positionals) return;
+		const detail = [
+			param.contract ?? param.type ?? "",
+			param.default === undefined ? "" : `= ${param.default}`,
+		]
+			.filter(Boolean)
+			.join(" ");
+		keys.set(param.name + ":", {
+			label: param.name + ":",
+			kind: KIND.variable,
+			...(detail && { detail }),
+			...(param.doc && { documentation: param.doc }),
+		});
+	});
+	const exclusive =
+		call.argumentTokens === 0 &&
+		(call.afterKeyword || activeParameter(spec.params, call) === undefined);
+	return { keys, exclusive };
+}
 
-	// Resolve the callee to a macro: own, splat-exported, or `ns::name`.
+/** The scope inputs name resolution needs (signature help shares them). */
+export type ResolveInputs = Pick<
+	CompletionInputs,
+	"path" | "definitions" | "moduleScopes"
+>;
+
+/** A macro call's qualified key: own, splat-exported, or `ns::name`. */
+export function resolveMacroKey(
+	inputs: ResolveInputs,
+	head: string,
+): string | undefined {
 	const scope = inputs.moduleScopes.get(inputs.path);
-	let key: string | undefined;
 	const sep = head.indexOf("::");
 	if (sep !== -1) {
 		const bound = scope?.bindings.get(head.slice(0, sep));
 		const name = head.slice(sep + 2);
 		if (bound && inputs.moduleScopes.get(bound)?.macroExports.has(name)) {
-			key = bound + "\0\0" + name;
+			return bound + "\0\0" + name;
 		}
-	} else if (inputs.definitions.has(inputs.path + "\0\0" + head)) {
-		key = inputs.path + "\0\0" + head;
-	} else {
-		for (const importId of scope?.splats ?? []) {
-			if (inputs.moduleScopes.get(importId)?.macroExports.has(head)) {
-				key = importId + "\0\0" + head;
-				break;
-			}
+		return undefined;
+	}
+	if (inputs.definitions.has(inputs.path + "\0\0" + head)) {
+		return inputs.path + "\0\0" + head;
+	}
+	for (const splat of scope?.splats ?? []) {
+		const exported = throughSplat(splat, head);
+		if (
+			exported !== undefined &&
+			inputs.moduleScopes.get(splat.id)?.macroExports.has(exported)
+		) {
+			return splat.id + "\0\0" + exported;
 		}
 	}
-	if (key === undefined) return;
+	return undefined;
+}
 
-	const prefix = key + "\0";
-	for (const [symbol, definition] of inputs.definitions) {
-		if (definition.kind !== "parameter" || !symbol.startsWith(prefix)) {
-			continue;
+/** A symbol's qualified key: own, splat-exported, or `ns::name`. */
+export function resolveSymbolKey(
+	inputs: ResolveInputs,
+	head: string,
+): string | undefined {
+	const scope = inputs.moduleScopes.get(inputs.path);
+	const sep = head.indexOf("::");
+	if (sep !== -1) {
+		const bound = scope?.bindings.get(head.slice(0, sep));
+		const name = head.slice(sep + 2);
+		if (bound && inputs.moduleScopes.get(bound)?.exports.has(name)) {
+			return bound + "\0" + name;
 		}
-		const name = symbol.slice(prefix.length);
-		if (name.includes("\0")) continue;
-		// Already given by name on this line?
-		if (new RegExp(`\\b${name}[ \\t]*:`).test(inputs.linePrefix)) continue;
-		out.set(name + ":", { label: name + ":", kind: KIND.variable });
+		return undefined;
 	}
+	if (inputs.definitions.has(inputs.path + "\0" + head)) {
+		return inputs.path + "\0" + head;
+	}
+	for (const splat of scope?.splats ?? []) {
+		const exported = throughSplat(splat, head);
+		if (
+			exported !== undefined &&
+			inputs.moduleScopes.get(splat.id)?.exports.has(exported)
+		) {
+			return splat.id + "\0" + exported;
+		}
+	}
+	return undefined;
 }
 
 /** Dot keywords that are expression builtins, not statements. */
@@ -211,6 +557,7 @@ const EXPRESSION_KEYWORDS: ReadonlySet<string> = new Set([
 	...BUILTIN_NAMES,
 	"pop",
 	"null",
+	"rt",
 ]);
 
 /**
@@ -236,6 +583,22 @@ function addEnclosingMacroParams(
 		if (definition.kind !== "parameter" || !key.startsWith(prefix)) continue;
 		const name = key.slice(prefix.length);
 		out.set(name, { label: name, kind: KIND.variable });
+	}
+
+	// The body's own definitions so far (`k = ...`, `k := ...`, `k:`, `.var
+	// k`): a never-expanded body defines no symbols, so read them off the
+	// text between the `.macro` and the cursor.
+	const bodyStart = before.lastIndexOf(
+		"\n",
+		before.search(/(?:^|\n)[ \t]*(?:\.export[ \t]+)?\.macro\b[^\n]*$/i),
+	);
+	const body = before.slice(bodyStart < 0 ? 0 : bodyStart);
+	const definitionLine =
+		/(?:^|\n)[ \t]*(?:\.var[ \t]+)?(@?[A-Za-z_]\w*)[ \t]*(?::=|=(?!=)|:(?![:=]))/g;
+	for (const match of body.matchAll(definitionLine)) {
+		const name = match[1]!;
+		if (/^(?:a|x|y)$/i.test(name) || out.has(name)) continue;
+		out.set(name, { label: name, kind: KIND.variable, detail: "body local" });
 	}
 }
 
@@ -285,13 +648,155 @@ function pathCompletions(
 		inputs.definitions.has(module + SEP + root) ? module : undefined;
 	const owner =
 		ownerOf(inputs.path) ??
-		(scopeOf(inputs)?.splats ?? []).find(
-			(id) =>
-				inputs.moduleScopes.get(id)?.exports.has(root) &&
-				ownerOf(id) !== undefined,
-		);
+		(scopeOf(inputs)?.splats ?? []).find((splat) => {
+			const exported = throughSplat(splat, root);
+			return (
+				exported !== undefined &&
+				inputs.moduleScopes.get(splat.id)?.exports.has(exported) &&
+				ownerOf(splat.id) !== undefined
+			);
+		})?.id;
 	if (owner !== undefined) addDictKeys(out, inputs, owner, segments);
+	if (out.size === 0) {
+		// Nothing structural (a dict that came from an expression, say -
+		// `V = F(1)`): fall back to the value's keys.
+		addValueKeys(out, valueOf(inputs, segments.join("::")));
+	}
 	return [...out.values()];
+}
+
+// Segment-name spots: the statement forms (`.segment "`, `.define_segment "`,
+// `.emit "`, `.emplace "`, `.discard "`) and the expression form
+// (`.segment("`) - inside the string, or right before it (then the names
+// come quoted).
+const SEGMENT_NAME_QUOTED =
+	/\.(segment|define_segment|emit|emplace|discard)[ \t]*\(?[ \t]*"[^"]*$/i;
+const SEGMENT_NAME_BARE =
+	/\.(segment|define_segment|emit|emplace|discard)[ \t]*\(?[ \t]*$/i;
+
+/** Segment names, where a segment name goes. */
+function segmentNameCompletions(
+	inputs: CompletionInputs,
+): CompletionCandidate[] | undefined {
+	const names = inputs.segments;
+	if (!names || names.size === 0) return undefined;
+	const { linePrefix } = inputs;
+	const quoted = SEGMENT_NAME_QUOTED.test(linePrefix);
+	const bare = !quoted && SEGMENT_NAME_BARE.test(linePrefix);
+	if (!quoted && !bare) return undefined;
+	return [...names.keys()].map((name) => ({
+		label: quoted ? name : `"${name}"`,
+		kind: KIND.module,
+		detail: "segment",
+	}));
+}
+
+/**
+ * `::` after a non-path expression: extract the operand text before the
+ * `::`, parse it, evaluate it against the analysis (symbol values, segment
+ * placement), and offer the resulting dictionary's keys.
+ */
+function valueKeyCompletions(
+	inputs: CompletionInputs,
+): CompletionCandidate[] | undefined {
+	const match = /::@?\w*$/.exec(inputs.linePrefix);
+	if (!match) return undefined;
+	const before = inputs.linePrefix.slice(0, match.index);
+	const operand = trailingOperand(before);
+	if (!operand) return undefined;
+	const out = new Map<string, CompletionCandidate>();
+	addValueKeys(out, valueOf(inputs, operand));
+	return out.size ? [...out.values()] : undefined;
+}
+
+/** The maximal operand expression ending at the end of `text`: balanced
+ * brackets, names, dotted builtins, `::` paths, literals - stopping at an
+ * operator or whitespace at depth 0. */
+function trailingOperand(text: string): string {
+	let i = text.length;
+	let depth = 0;
+	while (i > 0) {
+		const c = text[i - 1]!;
+		if (c === ")" || c === "]" || c === "}") depth++;
+		else if (c === "(" || c === "[" || c === "{") {
+			if (depth === 0) break;
+			depth--;
+		} else if (depth === 0 && !/[\w@$%.:"']/.test(c)) break;
+		i--;
+	}
+	return text.slice(i).trim();
+}
+
+/** Evaluate an expression's text against the analysis; undefined if it
+ * doesn't parse or resolve. */
+function valueOf(inputs: CompletionInputs, source: string): Value | undefined {
+	const { module, errors } = parse(
+		new SourceFile("completion", `_ = ${source}`),
+	);
+	if (errors.length) return undefined;
+	const content = module.statements[0]?.content;
+	if (content?.type !== "assignment") return undefined;
+	const env: EvalEnv = {
+		resolve: (name, origin) => lookupValue(inputs, origin ?? inputs.path, name),
+		locationCounter: undefined,
+		report: () => {},
+		segmentInfo: (name) => inputs.segments?.get(name),
+	};
+	try {
+		return evaluate(content.expression, env);
+	} catch {
+		return undefined;
+	}
+}
+
+/** Resolve a (possibly `SEP`-joined) name the way the assembler's scopes
+ * do: own module, splat exports, then namespace bindings. */
+function lookupValue(
+	inputs: CompletionInputs,
+	moduleId: string,
+	name: string,
+): Value | undefined {
+	const own = inputs.definitions.get(moduleId + SEP + name);
+	if (own) return own.value;
+	const scope = inputs.moduleScopes.get(moduleId);
+	if (!scope) return undefined;
+	const sep = name.indexOf(SEP);
+	const root = sep === -1 ? name : name.slice(0, sep);
+	for (const splat of scope.splats) {
+		const exported = throughSplat(splat, root);
+		if (
+			exported !== undefined &&
+			inputs.moduleScopes.get(splat.id)?.exports.has(exported)
+		) {
+			const rest = sep === -1 ? "" : name.slice(sep);
+			return inputs.definitions.get(splat.id + SEP + exported + rest)?.value;
+		}
+	}
+	const bound = scope.bindings.get(root);
+	if (bound !== undefined && sep !== -1) {
+		return lookupValue(inputs, bound, name.slice(sep + 1));
+	}
+	return undefined;
+}
+
+/** A dictionary value's keys as completions, with formatted values. */
+function addValueKeys(
+	out: Map<string, CompletionCandidate>,
+	value: Value | undefined,
+): void {
+	if (typeof value !== "object" || value === null || value.type !== "dict") {
+		return;
+	}
+	for (const [key, entry] of value.entries) {
+		out.set(key, {
+			label: key,
+			kind:
+				typeof entry === "object" && entry !== null && entry.type === "dict"
+					? KIND.module
+					: KIND.enumMember,
+			detail: formatValue(entry),
+		});
+	}
 }
 
 function scopeOf(inputs: CompletionInputs): ModuleScope | undefined {
@@ -312,6 +817,8 @@ function addMacros(
 	inputs: CompletionInputs,
 	moduleId: string,
 	exportedOnly: boolean,
+	/** A destructuring import's filter: local name -> the export it names. */
+	only?: ReadonlyMap<string, string>,
 ): void {
 	const prefix = moduleId + SEP + SEP;
 	const exported = inputs.moduleScopes.get(moduleId)?.macroExports;
@@ -320,6 +827,14 @@ function addMacros(
 		const name = key.slice(prefix.length);
 		if (name.includes(SEP)) continue;
 		if (exportedOnly && !exported?.has(name)) continue;
+		// A filtered splat offers its names under their local spellings only.
+		if (only) {
+			for (const [local, target] of only) {
+				if (target === name)
+					out.set(local, { label: local, kind: KIND.method });
+			}
+			continue;
+		}
 		out.set(name, { label: name, kind: KIND.method });
 	}
 }
@@ -344,11 +859,46 @@ function addModuleExports(
 	out: Map<string, CompletionCandidate>,
 	inputs: CompletionInputs,
 	moduleId: string,
+	only?: ReadonlyMap<string, string>,
 ): void {
 	for (const name of inputs.moduleScopes.get(moduleId)?.exports ?? []) {
-		const definition = inputs.definitions.get(moduleId + SEP + name);
-		if (definition) out.set(name, candidateFor(name, definition));
+		const definition = exportDefinition(inputs, moduleId, name);
+		if (!definition) continue;
+		if (only) {
+			for (const [local, target] of only) {
+				if (target === name) out.set(local, candidateFor(local, definition));
+			}
+			continue;
+		}
+		out.set(name, candidateFor(name, definition));
 	}
+}
+
+/**
+ * The definition a module's export denotes: its own, or - a re-export - the
+ * origin's, found through the module's splat imports, transitively.
+ */
+function exportDefinition(
+	inputs: CompletionInputs,
+	moduleId: string,
+	name: string,
+	seen = new Set<string>(),
+): Definition | undefined {
+	if (seen.has(moduleId)) return undefined;
+	seen.add(moduleId);
+	const own = inputs.definitions.get(moduleId + SEP + name);
+	if (own) return own;
+	const scope = inputs.moduleScopes.get(moduleId);
+	for (const splat of scope?.splats ?? []) {
+		const exported = throughSplat(splat, name);
+		if (
+			exported !== undefined &&
+			inputs.moduleScopes.get(splat.id)?.exports.has(exported)
+		) {
+			return exportDefinition(inputs, splat.id, exported, seen);
+		}
+	}
+	return undefined;
 }
 
 /** `@` locals of the enclosing label (the nearest preceding one). */
@@ -414,11 +964,18 @@ function candidateFor(
 				? KIND.module
 				: definition.kind === "function"
 					? KIND.function
-					: KIND.constant;
+					: definition.kind === "variable"
+						? KIND.variable
+						: KIND.constant;
 	return { label: name, kind, detail: detailFor(definition) };
 }
 
 function detailFor(definition: Definition): string | undefined {
 	const formatted = formatValue(definition.value);
-	return formatted === undefined ? undefined : `= ${formatted}`;
+	if (formatted === undefined) return undefined;
+	// A settable symbol's table value is the last one set; a read sees
+	// whatever was set before it.
+	return definition.kind === "variable"
+		? `.var, last ${formatted}`
+		: `= ${formatted}`;
 }

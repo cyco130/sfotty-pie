@@ -1,0 +1,127 @@
+.import "atari/os" { DOSVEC, DOSINI, MEMLO }
+.import "atari/sio" sio
+.import "atari/cio" cio
+
+.import "./lib/xex-output.spasm"
+
+.import "./public.spasm"
+
+.import "./adfs/adfs.spasm" adfs
+
+output_xex cold_init, DOSLOAD, dos_end
+
+.rtchannel "!init"
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+
+.segment "INIT"
+
+; Cold initialization runs once when the DOS is first loaded
+cold_init:
+	.rttrace "Cold init"
+	.rttrace "Warm start flag: ", .rt::byte(8)
+
+	cio::put_line #0, "OneDOS v0.0"
+
+	; Set up public information
+	lda #'1'
+	sta MDOSCODE
+	sta DOSCODE
+	lda #0
+	sta MDOSVER
+	sta DOSVER
+
+	lda #sio::Command::PUT
+	sta WRTCMD
+
+	; Set up DOSINI to point to warm_init
+	lda #<warm_init
+	sta DOSINI
+	lda #>warm_init
+	sta DOSINI + 1
+
+	; Set up DOSVEC to point to shell
+	lda #<shell
+	sta DOSVEC
+	lda #>shell
+	sta DOSVEC + 1
+
+	; Return to OS with success
+	clc
+	rts
+
+.code
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+
+; Warm initialization runs after every reset
+warm_init:
+	.rttrace "Warm init"
+	.rttrace "Warm start flag: ", .rt::byte(8)
+
+	; Set MEMLO
+	lda #<dos_end
+	sta MEMLO
+	lda #>dos_end
+	sta MEMLO + 1
+	.rttrace "MEMLO = ", dos_end
+
+	; Install D: handler
+	ldx #-3
+@search:
+	inx
+	inx
+	inx
+	.rtassert .x < 3 * 11, "HATABS is full" ; 400/800 has 12 slots but XL/XE only has 11
+	lda cio::HATABS,x
+	beq @found
+	cmp #'D'
+	bne @search
+
+@found:
+	; Found
+	lda #'D'
+	sta cio::HATABS,x
+	lda #<d_handlers
+	sta cio::HATABS+1,x
+	lda #>d_handlers
+	sta cio::HATABS+2,x
+	stx DOS_DEVICE_INDEX
+
+	.rttrace "Installed D: handler at HATABS+", .x
+
+	; Return to OS
+	rts
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+
+d_close:
+	ldy #1
+
+d_put:
+d_status:
+d_special:
+	rts
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+
+; Shell entry, entered, e.g., when the user types "DOS" at the BASIC prompt
+shell:
+	.rttrace "Shell entry"
+	.rttrace "Warm start flag: ", .rt::byte(8)
+	cio::put_line #0, "Shell"
+
+	; Lock up
+:	jmp :-
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+; D: handler table
+.rodata
+
+d_handlers:
+	.rtsaddr adfs::open
+	.rtsaddr d_close
+	.rtsaddr adfs::read
+	.rtsaddr d_put
+	.rtsaddr d_status
+	.rtsaddr d_special

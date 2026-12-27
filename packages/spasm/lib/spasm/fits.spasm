@@ -1,0 +1,78 @@
+; Operand-fit predicates per mnemonic - generated from the OPCODES table by
+; generate-library.ts, do not edit. One predicate per instruction, over
+; `spasm/opcodes`' dictionaries and `spasm/operands`' `operand_fits`.
+;
+; Written for parameter contracts: `.macro load .operand src: fits::lda` accepts
+; exactly the operands `lda` has a mode for, with the value kinds and the
+; sizes those modes leave no choice about (an immediate is one byte; the
+; zero-page indirections have no wide form), and a place the instruction
+; may access that way (`fits::lda` wants readable, `fits::sta` writable,
+; `fits::inc` both - unknown counts as allowed, as for the encoder).
+; Zeropage-vs-absolute width and a branch's reach stay the encoder's business.
+; A failing contract reports "must be an operand usable with 'lda'" - the
+; mnemonic's modes are the manual's business, not the message's.
+;
+; `.import "spasm/fits" fits` then `fits::lda`; a namespace module, so the
+; names never land in your scope by accident.
+
+.library fits
+
+.import "spasm/opcodes" table
+.import "spasm/operands" { operand_fits }
+
+.export adc(op) = operand_fits(table::adc, op, "read") || .expect("an operand usable with 'adc'")
+.export and(op) = operand_fits(table::and, op, "read") || .expect("an operand usable with 'and'")
+.export asl(op) = operand_fits(table::asl, op, "rmw") || .expect("an operand usable with 'asl'")
+.export bcc(op) = operand_fits(table::bcc, op, "read") || .expect("an operand usable with 'bcc'")
+.export bcs(op) = operand_fits(table::bcs, op, "read") || .expect("an operand usable with 'bcs'")
+.export beq(op) = operand_fits(table::beq, op, "read") || .expect("an operand usable with 'beq'")
+.export bit(op) = operand_fits(table::bit, op, "read") || .expect("an operand usable with 'bit'")
+.export bmi(op) = operand_fits(table::bmi, op, "read") || .expect("an operand usable with 'bmi'")
+.export bne(op) = operand_fits(table::bne, op, "read") || .expect("an operand usable with 'bne'")
+.export bpl(op) = operand_fits(table::bpl, op, "read") || .expect("an operand usable with 'bpl'")
+.export brk(op) = operand_fits(table::brk, op, "read") || .expect("an operand usable with 'brk'")
+.export bvc(op) = operand_fits(table::bvc, op, "read") || .expect("an operand usable with 'bvc'")
+.export bvs(op) = operand_fits(table::bvs, op, "read") || .expect("an operand usable with 'bvs'")
+.export clc(op) = operand_fits(table::clc, op, "read") || .expect("an operand usable with 'clc'")
+.export cld(op) = operand_fits(table::cld, op, "read") || .expect("an operand usable with 'cld'")
+.export cli(op) = operand_fits(table::cli, op, "read") || .expect("an operand usable with 'cli'")
+.export clv(op) = operand_fits(table::clv, op, "read") || .expect("an operand usable with 'clv'")
+.export cmp(op) = operand_fits(table::cmp, op, "read") || .expect("an operand usable with 'cmp'")
+.export cpx(op) = operand_fits(table::cpx, op, "read") || .expect("an operand usable with 'cpx'")
+.export cpy(op) = operand_fits(table::cpy, op, "read") || .expect("an operand usable with 'cpy'")
+.export dec(op) = operand_fits(table::dec, op, "rmw") || .expect("an operand usable with 'dec'")
+.export dex(op) = operand_fits(table::dex, op, "read") || .expect("an operand usable with 'dex'")
+.export dey(op) = operand_fits(table::dey, op, "read") || .expect("an operand usable with 'dey'")
+.export eor(op) = operand_fits(table::eor, op, "read") || .expect("an operand usable with 'eor'")
+.export inc(op) = operand_fits(table::inc, op, "rmw") || .expect("an operand usable with 'inc'")
+.export inx(op) = operand_fits(table::inx, op, "read") || .expect("an operand usable with 'inx'")
+.export iny(op) = operand_fits(table::iny, op, "read") || .expect("an operand usable with 'iny'")
+.export jmp(op) = operand_fits(table::jmp, op, "read") || .expect("an operand usable with 'jmp'")
+.export jsr(op) = operand_fits(table::jsr, op, "read") || .expect("an operand usable with 'jsr'")
+.export lda(op) = operand_fits(table::lda, op, "read") || .expect("an operand usable with 'lda'")
+.export ldx(op) = operand_fits(table::ldx, op, "read") || .expect("an operand usable with 'ldx'")
+.export ldy(op) = operand_fits(table::ldy, op, "read") || .expect("an operand usable with 'ldy'")
+.export lsr(op) = operand_fits(table::lsr, op, "rmw") || .expect("an operand usable with 'lsr'")
+.export nop(op) = operand_fits(table::nop, op, "read") || .expect("an operand usable with 'nop'")
+.export ora(op) = operand_fits(table::ora, op, "read") || .expect("an operand usable with 'ora'")
+.export pha(op) = operand_fits(table::pha, op, "read") || .expect("an operand usable with 'pha'")
+.export php(op) = operand_fits(table::php, op, "read") || .expect("an operand usable with 'php'")
+.export pla(op) = operand_fits(table::pla, op, "read") || .expect("an operand usable with 'pla'")
+.export plp(op) = operand_fits(table::plp, op, "read") || .expect("an operand usable with 'plp'")
+.export rol(op) = operand_fits(table::rol, op, "rmw") || .expect("an operand usable with 'rol'")
+.export ror(op) = operand_fits(table::ror, op, "rmw") || .expect("an operand usable with 'ror'")
+.export rti(op) = operand_fits(table::rti, op, "read") || .expect("an operand usable with 'rti'")
+.export rts(op) = operand_fits(table::rts, op, "read") || .expect("an operand usable with 'rts'")
+.export sbc(op) = operand_fits(table::sbc, op, "read") || .expect("an operand usable with 'sbc'")
+.export sec(op) = operand_fits(table::sec, op, "read") || .expect("an operand usable with 'sec'")
+.export sed(op) = operand_fits(table::sed, op, "read") || .expect("an operand usable with 'sed'")
+.export sei(op) = operand_fits(table::sei, op, "read") || .expect("an operand usable with 'sei'")
+.export sta(op) = operand_fits(table::sta, op, "write") || .expect("an operand usable with 'sta'")
+.export stx(op) = operand_fits(table::stx, op, "write") || .expect("an operand usable with 'stx'")
+.export sty(op) = operand_fits(table::sty, op, "write") || .expect("an operand usable with 'sty'")
+.export tax(op) = operand_fits(table::tax, op, "read") || .expect("an operand usable with 'tax'")
+.export tay(op) = operand_fits(table::tay, op, "read") || .expect("an operand usable with 'tay'")
+.export tsx(op) = operand_fits(table::tsx, op, "read") || .expect("an operand usable with 'tsx'")
+.export txa(op) = operand_fits(table::txa, op, "read") || .expect("an operand usable with 'txa'")
+.export txs(op) = operand_fits(table::txs, op, "read") || .expect("an operand usable with 'txs'")
+.export tya(op) = operand_fits(table::tya, op, "read") || .expect("an operand usable with 'tya'")

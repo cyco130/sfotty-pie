@@ -75,3 +75,18 @@ export {
 	paletteFor,
 } from "./palette.ts";
 export * from "./timing-constants.ts";
+export {
+	ATASCII_GLYPHS,
+	attachDebugInfo,
+	evaluateDebugExpr,
+	formatDebugValue,
+	hexdumpLines,
+	parseDebugInfo,
+	type DebugController,
+	type DebugExpr,
+	type DebugInfo,
+	type DebugItem,
+	type DebugOp,
+	type DebugRecord,
+	type DebugTarget,
+} from "./debug-info.ts";

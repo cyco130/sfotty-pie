@@ -1,0 +1,70 @@
+.import "atari/cio" cio
+
+.import "../lib/error.spasm"
+.import "./constants.spasm"
+
+.import "../enter-exit.spasm"
+.import "../disk-io.spasm"
+.import "../expand-file-name.spasm"
+.import "../fcb.spasm" fcb
+.import "spasm/move"
+
+.export open
+
+.rtchannel "!adfs:open"
+
+.code
+
+open:
+	.rttrace "ADFS: OPEN #", \
+	          .rt::byte(cio::ziocb::channel_no), ",", \
+	          .rt::byte(cio::ziocb::open_mode), ",", \
+	          .rt::byte(cio::ziocb::secondary_open_mode), ",", \
+	          .rt::text(.rt::word(cio::ziocb::buffer), 64, until: $9B)
+	jsr enter_cio
+
+	; Only allow read directory
+	lda cio::ziocb::open_mode
+	cmp #cio::OpenMode::(INPUT | DIRECTORY)
+	beq open_directory
+
+	; Not implemented
+	ldy #Error::FNCNOT
+	rts
+
+open_directory:
+	; Required state:
+	;   Current directory sector: 2 bytes (ICAX3/ICAX4)
+	;   Offset in current directory sector: 1 byte (ICAX5)
+	;   File specification: 11 bytes (FCB)
+	;
+	; Output format:
+	; *<NNNNNNNNEEE>SSS+\
+	; SSS FREE SECTORS\
+	jsr parse_drive_number_and_expand_file_name
+	; TODO: Recurse into subdirectories if needed
+
+	; Mark FCB as open
+	ldx cio::ICIDNO
+	lda #$80
+	sta fcb::status,x
+
+	; Store initial sector number and clear offsets
+	mwa #ROOT_DIRECTORY_FIRST_SECTOR, cio::iocb::sector_address,x
+	mwa #0, cio::iocb::aux5,x
+
+	; Copy file specification to FCB
+	.rtassert .a = 0
+	tay
+@copy_fcb:
+	lda file_name,y
+	sta fcb::spec,x
+	inx
+	iny
+	cpy #11
+	bne @copy_fcb
+	.rttrace "FCB:\n", .rt::bytes(fcb::base + .rt::byte(cio::ICIDNO), 16)
+
+	; Return success
+	ldy #Error::SUCCESS
+	rts

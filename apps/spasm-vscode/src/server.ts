@@ -1,23 +1,53 @@
-import { access, readdir, readFile } from "node:fs/promises";
-import { basename, dirname, join, resolve, sep } from "node:path";
+import { readdir, readFile, stat } from "node:fs/promises";
+import { basename, dirname, relative, resolve, sep } from "node:path";
 
 import {
 	assemble,
+	assembleTest,
+	listTests,
+	TEST_HOSTS,
+	matchExpectations,
+	parse,
+	SourceFile,
+	scanExports,
+	SIGNATURES,
+	formatSignature,
+	formatSignatureParts,
+	callContextAt,
+	activeParameter,
+	docMarkdown as renderDoc,
+	type DocBlock,
+	type SignatureSpec,
+	type ScannedExports,
 	type Definition,
 	type Host,
 	type Message,
 	type ModuleScope,
+	type SegmentInfo,
 	type Reference,
 } from "@sfotty-pie/spasm";
+import {
+	createFileHost,
+	defaultEntryName,
+	findConfig as findConfigIn,
+	libraryModules,
+	readConfig as readConfigFrom,
+	type EntrySpec,
+	type FileHostOptions,
+	type ProjectConfig,
+} from "@sfotty-pie/spasm/file-host";
 
-import { buildCompletions } from "./completion.ts";
+import {
+	buildCompletions,
+	resolveMacroKey,
+	resolveSymbolKey,
+} from "./completion.ts";
 import { buildOutline, formatValue } from "./outline.ts";
 import {
 	buildSemanticTokens,
 	TOKEN_MODIFIERS,
 	TOKEN_TYPES,
 } from "./semantic-tokens.ts";
-import { parse as parseJsonc } from "jsonc-parser";
 import {
 	createConnection,
 	DiagnosticSeverity,
@@ -27,8 +57,10 @@ import {
 	ResponseError,
 	TextDocuments,
 	TextDocumentSyncKind,
+	type CompletionItem,
 	type Diagnostic,
 	type Hover,
+	type SignatureHelp,
 	type Location,
 	type Range,
 	type TextEdit,
@@ -52,7 +84,11 @@ connection.onInitialize((params) => {
 			definitionProvider: true,
 			hoverProvider: true,
 			documentSymbolProvider: true,
-			completionProvider: { triggerCharacters: [":", "."] },
+			completionProvider: { triggerCharacters: [":", ".", '"', "/"] },
+			signatureHelpProvider: {
+				triggerCharacters: ["(", ",", ":", " "],
+				retriggerCharacters: ["(", ",", ":", " "],
+			},
 			semanticTokensProvider: {
 				legend: {
 					tokenTypes: [...TOKEN_TYPES],
@@ -75,9 +111,13 @@ connection.onDidChangeWatchedFiles(scheduleValidation);
 
 let timer: ReturnType<typeof setTimeout> | undefined;
 let queue = Promise.resolve();
+/** Bumped per scheduled validation; a long tail (the test builds) checks
+ * it between steps and stops when a newer run is due. */
+let generation = 0;
 
 function scheduleValidation(): void {
 	clearTimeout(timer);
+	generation++;
 	timer = setTimeout(() => {
 		queue = queue.then(validateAll).catch((error: unknown) => {
 			connection.console.error(
@@ -96,8 +136,11 @@ let lastPublished = new Set<string>();
  */
 let analysis = {
 	definitions: new Map<string, Definition>(),
+	docs: new Map<string, DocBlock>(),
+	signatures: new Map<string, SignatureSpec>(),
 	references: new Map<string, Reference[]>(),
 	moduleScopes: new Map<string, ModuleScope>(),
+	segments: new Map<string, SegmentInfo>(),
 	texts: new Map<string, string>(),
 	valueVariants: new Map<
 		string,
@@ -138,15 +181,19 @@ async function validateAll(): Promise<void> {
 	/** Dedupes identical diagnostics reached through multiple entries. */
 	const seen = new Set<string>();
 
-	const host: Host = {
-		resolve: (specifier, fromId) => resolve(dirname(fromId), specifier),
+	// Per-project hosts: resolution (library paths, standard library) comes
+	// from the project's spasm.jsonc via the shared resolver; reads shadow
+	// open buffers. Standalone documents get the default resolution, so a
+	// lone file can still `.import "spasm"`.
+	const hostFor = (options: FileHostOptions): Host => ({
+		resolve: createFileHost(options).resolve,
 		read: async (id) => {
 			const text =
 				openByPath.get(id)?.getText() ?? (await readFile(id, "utf8"));
 			texts.set(id, text);
 			return text;
 		},
-	};
+	});
 
 	function docFor(path: string): TextDocument | undefined {
 		const open = openByPath.get(path);
@@ -223,11 +270,69 @@ async function validateAll(): Promise<void> {
 		} else {
 			fileDiags.set(file, [diagnostic]);
 		}
+
+		// A diagnostic raised inside a macro or function body reports at the
+		// source-level call (that is where the reader is) with the body site
+		// as its `origin` note; the body deserves a mark too - the defect is
+		// usually there - so mirror it, with related information pointing at
+		// the call. A spliced hop note sits inside a deeper body the failing
+		// value passed through (`lda #<in` on a spliced string) - the defect
+		// can equally be there, so those mirror too. Many calls of one body
+		// dedup to one mirror (the key).
+		for (const note of message.notes ?? []) {
+			if (!note.origin && !note.spliced) continue;
+			const noteFile = note.file ?? file;
+			const mirrorKey = [
+				"origin",
+				noteFile,
+				message.code,
+				note.start,
+				note.end,
+				message.message,
+			].join("\0");
+			if (seen.has(mirrorKey)) continue;
+			seen.add(mirrorKey);
+			// The mirror carries the whole chain: the source-level call it
+			// was reported at, then every other stop (the notes minus this
+			// one), outermost to innermost - so a middle stop links both ways.
+			const mirror: Diagnostic = {
+				...diagnostic,
+				range: rangeIn(noteFile, note.start, note.end),
+				message: `${message.message} (${note.message.charAt(0).toLowerCase()}${note.message.slice(1)})`,
+				relatedInformation: [
+					{
+						location: {
+							uri: uriFor(file),
+							range: rangeIn(file, message.start, message.end),
+						},
+						message: "Reported at this call",
+					},
+					...(message.notes ?? [])
+						.filter((other) => other !== note)
+						.map((other) => {
+							const otherFile = other.file ?? file;
+							return {
+								location: {
+									uri: uriFor(otherFile),
+									range: rangeIn(otherFile, other.start, other.end),
+								},
+								message: other.message,
+							};
+						}),
+				],
+			};
+			const noteList = fileDiags.get(noteFile);
+			if (noteList) noteList.push(mirror);
+			else fileDiags.set(noteFile, [mirror]);
+		}
 	}
 
 	const definitions = new Map<string, Definition>();
+	const docs = new Map<string, DocBlock>();
+	const signatures = new Map<string, SignatureSpec>();
 	const references = new Map<string, Reference[]>();
 	const moduleScopes = new Map<string, ModuleScope>();
+	const segments = new Map<string, SegmentInfo>();
 	/** Which entry's assemble set a definition first, and, for symbols whose
 	 * converged values differ between entries (layout is per-program), the
 	 * per-entry values in entry order. Structure is entry-invariant; values
@@ -238,10 +343,21 @@ async function validateAll(): Promise<void> {
 		{ entry: string; value: Definition["value"] }[]
 	>();
 
-	async function runEntry(entry: EntrySpec): Promise<void> {
-		const result = await assemble(entry.module, host);
+	async function runEntry(
+		entry: EntrySpec,
+		options: FileHostOptions,
+	): Promise<void> {
+		const result = await assemble(entry.module, hostFor(options), options);
 		for (const message of result.diagnostics) {
 			addMessage(message, entry.module);
+		}
+		// Docs and signatures are entry-invariant (source structure): first
+		// entry wins, like a definition's site.
+		for (const [key, block] of result.docs) {
+			if (!docs.has(key)) docs.set(key, block);
+		}
+		for (const [key, spec] of result.signatures) {
+			if (!signatures.has(key)) signatures.set(key, spec);
 		}
 		for (const [key, definition] of result.definitions) {
 			const existing = definitions.get(key);
@@ -269,19 +385,23 @@ async function validateAll(): Promise<void> {
 		for (const [id, scope] of result.moduleScopes) {
 			moduleScopes.set(id, scope);
 		}
-	}
-
-	// Group open documents into projects by their nearest spasm.jsonc.
-	const projects = new Map<string, EntrySpec[]>();
-	for (const path of openByPath.keys()) {
-		const configPath = await findConfig(dirname(path));
-		if (configPath !== undefined && !projects.has(configPath)) {
-			projects.set(configPath, await readEntries(configPath));
+		for (const [name, info] of result.segments) {
+			if (!segments.has(name)) segments.set(name, info); // first entry wins
 		}
 	}
 
-	const entries = [...projects.values()].flat();
-	for (const entry of entries) await runEntry(entry);
+	// Group open documents into projects by their nearest spasm.jsonc.
+	const projects = new Map<string, ProjectConfig>();
+	for (const path of openByPath.keys()) {
+		const configPath = await findConfig(dirname(path));
+		if (configPath !== undefined && !projects.has(configPath)) {
+			projects.set(configPath, await readConfig(configPath));
+		}
+	}
+
+	for (const project of projects.values()) {
+		for (const entry of project.entries) await runEntry(entry, project.options);
+	}
 
 	// Anything the configured entries didn't reach assembles standalone. This
 	// can produce whole-program noise (e.g. "segment never consumed") for a
@@ -289,7 +409,19 @@ async function validateAll(): Promise<void> {
 	// is the fix.
 	for (const path of openByPath.keys()) {
 		if (!texts.has(path)) {
-			await runEntry({ module: path, name: defaultEntryName(path) });
+			// A standalone file still assembles with its project's options -
+			// and gets the default output leniently: a helper module's
+			// exports are routines, not output knobs, and what matters is
+			// that its segments land somewhere so addresses resolve.
+			const configPath = await findConfig(dirname(path));
+			const options =
+				(configPath !== undefined
+					? projects.get(configPath)?.options
+					: undefined) ?? {};
+			await runEntry(
+				{ module: path, name: defaultEntryName(path) },
+				{ ...options, explicitFormat: false, lenientDefaultOutput: true },
+			);
 		}
 	}
 
@@ -351,7 +483,9 @@ async function validateAll(): Promise<void> {
 	// now (closed documents, removed imports).
 	const touched = new Set([
 		...texts.keys(),
-		...entries.map((entry) => entry.module),
+		...[...projects.values()].flatMap((project) =>
+			project.entries.map((entry) => entry.module),
+		),
 		...openByPath.keys(),
 	]);
 	const published = new Set<string>();
@@ -371,10 +505,386 @@ async function validateAll(): Promise<void> {
 	}
 
 	lastPublished = published;
-	analysis = { definitions, references, moduleScopes, texts, valueVariants };
+	analysis = {
+		definitions,
+		docs,
+		signatures,
+		references,
+		moduleScopes,
+		segments,
+		texts,
+		valueVariants,
+	};
 	// Analysis changed under the client's highlighted tokens - have it
 	// re-request them.
 	void connection.languages.semanticTokens.refresh().catch(() => {});
+
+	// The tail: the open documents' `.test` blocks. Normal assembly strips
+	// them, so their bodies get no diagnostics; building each block the way
+	// `spasm test` does (assemble and lay out, never run) is bounded by what
+	// is open, so it is affordable here - after the main publish, and
+	// abandoned as soon as a newer validation is due. What gets added: the
+	// block's own diagnostics that no `.expect` claims, an unmet `.expect`,
+	// and errors elsewhere in the same file that only a test's pull reveals
+	// (deduped against the main set; other files' and warnings' views can
+	// legitimately differ between builds and stay out).
+	const running = generation;
+	for (const [path, doc] of openByPath) {
+		const tests = listTests(
+			parse(new SourceFile(path, doc.getText())).module.statements,
+		);
+		if (tests.length === 0) continue;
+		const configPath = await findConfig(dirname(path));
+		const options =
+			(configPath !== undefined
+				? projects.get(configPath)?.options
+				: undefined) ?? {};
+		let added = false;
+		for (const test of tests) {
+			if (generation !== running) return;
+			// Built the way `spasm test` does: the project's target, laid out
+			// for the test host - whose library the wrapper needs to see.
+			const result = await assembleTest(
+				path,
+				test.name,
+				hostFor({
+					...options,
+					extraLibraries: [TEST_HOSTS.sfotty.library],
+				}),
+				{ target: options.target, encoding: options.encoding },
+				"sfotty",
+			);
+			const { unclaimed, unmet } = matchExpectations(result);
+			for (const message of unclaimed) {
+				if (message.file !== path) continue;
+				const inBlock =
+					message.start >= test.span[0] && message.end <= test.span[1];
+				if (!inBlock && message.type !== "error") continue;
+				addMessage(message, path);
+				added = true;
+			}
+			for (const expectation of unmet) {
+				addMessage(
+					{
+						type: "error",
+						code: "SP3069",
+						start: expectation.at[0],
+						end: expectation.at[1],
+						file: path,
+						message: `Expected a diagnostic containing "${expectation.text}" at the next statement, nothing matched`,
+					},
+					path,
+				);
+				added = true;
+			}
+		}
+		if (added && generation === running) {
+			await connection.sendDiagnostics({
+				uri: uriFor(path),
+				diagnostics: fileDiags.get(path) ?? [],
+			});
+		}
+	}
+}
+
+/** The workspace's .spasm inventory, pushed by the extension (findFiles
+ * respects the user's excludes - the server can't). Empty for plain LSP
+ * clients: auto-import then covers analysis modules + libraries only. */
+let projectFiles: string[] = [];
+connection.onNotification("spasm/files", (files: string[]) => {
+	projectFiles = files;
+});
+
+/** The `.test` blocks of a file, for the client's test controller: an open
+ * buffer reads live, anything else from disk. Parse only - no build. */
+connection.onRequest(
+	"spasm/tests",
+	async (
+		uri: string,
+	): Promise<{ name: string; static: boolean; range: Range }[]> => {
+		const path = URI.parse(uri).fsPath;
+		const open = documents.get(uri);
+		let text: string;
+		try {
+			text = open?.getText() ?? (await readFile(path, "utf8"));
+		} catch {
+			return [];
+		}
+		const doc = open ?? TextDocument.create(uri, "spasm", 0, text);
+		return listTests(parse(new SourceFile(path, text)).module.statements).map(
+			(test) => ({
+				name: test.name,
+				static: test.static,
+				range: {
+					start: doc.positionAt(test.span[0]),
+					end: doc.positionAt(test.span[1]),
+				},
+			}),
+		);
+	},
+);
+
+/** Parse-only export index, cached by mtime; open buffers read live. */
+const exportIndex = new Map<
+	string,
+	{ mtime: number; scanned: ScannedExports }
+>();
+async function scannedExportsOf(
+	path: string,
+): Promise<ScannedExports | undefined> {
+	const open = documents
+		.all()
+		.find((d) => URI.parse(d.uri).fsPath === path && d.languageId === "spasm");
+	if (open) return scanExports(open.getText(), path);
+	try {
+		const mtime = (await stat(path)).mtimeMs;
+		const cached = exportIndex.get(path);
+		if (cached && cached.mtime === mtime) return cached.scanned;
+		const scanned = scanExports(await readFile(path, "utf8"), path);
+		exportIndex.set(path, { mtime, scanned });
+		return scanned;
+	} catch {
+		return undefined;
+	}
+}
+
+/** Where an inserted `.import` line goes: after the last import in the
+ * file, else after the leading comment block, else the very top. */
+/**
+ * An existing `.import "spec" { a, b }` in the document: where its last
+ * name ends, so another name can join the pattern instead of adding a second
+ * import statement. (Auto-import never writes a bare splat, so growing the
+ * manifest is the normal path.)
+ */
+function destructuringImportOf(
+	text: string,
+	spec: string,
+): { insertAt: number; empty: boolean } | undefined {
+	const quoted = spec.replaceAll(/[^\w/.-]/g, "");
+	const pattern = new RegExp(
+		String.raw`^[^\S\n]*\.import[^\S\n]+"${quoted}"[^\S\n]*\{([^}]*)\}`,
+		"m",
+	);
+	const match = pattern.exec(text);
+	if (!match) return undefined;
+	const names = match[1]!;
+	const trimmedEnd = names.replace(/\s+$/, "");
+	return {
+		insertAt: match.index + match[0].indexOf("{") + 1 + trimmedEnd.length,
+		empty: trimmedEnd.trim() === "",
+	};
+}
+
+function importInsertionOffset(text: string): number {
+	const imports = [
+		...text.matchAll(/^[^\S\n]*\.(?:import|export[^\S\n]+\.import)\b.*$/gim),
+	];
+	const last = imports.at(-1);
+	if (last) {
+		const end = last.index + last[0].length;
+		return end < text.length ? end + 1 : end;
+	}
+	let offset = 0;
+	for (const line of text.split("\n")) {
+		const trimmed = line.trim();
+		if (trimmed === "" || trimmed.startsWith(";")) {
+			offset += line.length + 1;
+			continue;
+		}
+		break;
+	}
+	return Math.min(offset, text.length);
+}
+
+/** The derived binding identifier for a module specifier (`spasm/branch`
+ * -> `branch`), or undefined when substitution can't make one. */
+function bindingNameFor(spec: string): string | undefined {
+	const base = spec
+		.slice(spec.lastIndexOf("/") + 1)
+		.replace(/\.spasm$/, "")
+		.replaceAll("-", "_");
+	return /^[A-Za-z_]\w*$/.test(base) ? base : undefined;
+}
+
+/**
+ * Auto-import completions: exported names from modules this file doesn't
+ * import yet - the project's library paths, the standard library, and every
+ * workspace module - each accepting with the `.import` line added at the
+ * top. Plus the module itself under its derived binding name
+ * (`.import "spasm/branch" branch`).
+ */
+async function autoImportItems(
+	doc: TextDocument,
+	docPath: string,
+	range: Range,
+	existingLabels: ReadonlySet<string>,
+): Promise<CompletionItem[]> {
+	const configPath = await findConfig(dirname(docPath));
+	const options = configPath ? (await readConfig(configPath)).options : {};
+	const text = doc.getText();
+
+	// Module spec -> file, libraries first (their specs are nicer).
+	const modules = new Map<string, string>();
+	for (const [name, file] of await libraryModules(options)) {
+		modules.set(name, file);
+	}
+	for (const file of projectFiles) {
+		if (file === docPath || [...modules.values()].includes(file)) continue;
+		const spec = relative(dirname(docPath), file).split(sep).join("/");
+		modules.set(spec.startsWith(".") ? spec : `./${spec}`, file);
+	}
+
+	// Already-reachable modules: a bare splat or a namespace binding brings
+	// everything, so there is nothing to add. A *destructuring* import brings
+	// only what it lists - its other names stay on offer, and accepting one
+	// extends the pattern rather than adding a statement.
+	const imported = new Set<string>();
+	const partial = new Set<string>();
+	const scope = analysis.moduleScopes.get(docPath);
+	if (scope) {
+		for (const splat of scope.splats) {
+			if (splat.only) partial.add(splat.id);
+			else imported.add(splat.id);
+		}
+		for (const id of scope.bindings.values()) imported.add(id);
+	}
+
+	const insertAt = doc.positionAt(importInsertionOffset(text));
+	const items: CompletionItem[] = [];
+	const seen = new Set<string>();
+	for (const [spec, file] of modules) {
+		if (imported.has(file)) continue;
+		const scanned = await scannedExportsOf(file);
+		if (!scanned) continue;
+		const importEdit = (statement: string): TextEdit[] => [
+			{ range: { start: insertAt, end: insertAt }, newText: statement + "\n" },
+		];
+		// Growing an existing manifest, when there is one for this module.
+		const existing = destructuringImportOf(text, spec);
+		const nameEdit = (name: string): TextEdit[] => {
+			if (!existing) return importEdit(`.import "${spec}" { ${name} }`);
+			const at = doc.positionAt(existing.insertAt);
+			return [
+				{
+					range: { start: at, end: at },
+					newText: existing.empty ? ` ${name} ` : `, ${name}`,
+				},
+			];
+		};
+		// A namespace module (`.library name`) is never splatted, but its
+		// names must still be *findable* by typing them - so each one is
+		// offered twice, under the two spellings the declaration allows:
+		// `cio::open` (the canonical binding, listed first) and a
+		// destructuring import that keeps the bare call site.
+		if (scanned.namespaceName !== undefined && !partial.has(file)) {
+			const binding = scanned.namespaceName;
+			const free = !existingLabels.has(binding);
+			if (free && !seen.has(binding)) {
+				seen.add(binding);
+				items.push({
+					label: binding,
+					kind: 9,
+					labelDetails: { description: `.import "${spec}" ${binding}` },
+					textEdit: { range, newText: binding },
+					additionalTextEdits: importEdit(`.import "${spec}" ${binding}`),
+					sortText: `~${binding}`,
+				});
+			}
+			for (const [names, kind] of [
+				[scanned.symbols, 21],
+				[scanned.macros, 3],
+			] as const) {
+				for (const name of names) {
+					if (existingLabels.has(name) || seen.has(name)) continue;
+					seen.add(name);
+					// Through the namespace: `cio::open`, plus the binding.
+					if (free) {
+						items.push({
+							label: name,
+							kind,
+							labelDetails: { description: `${binding}::${name}` },
+							textEdit: { range, newText: `${binding}::${name}` },
+							additionalTextEdits: importEdit(`.import "${spec}" ${binding}`),
+							sortText: `~${name}`,
+						});
+					}
+					// Or bare, by naming it in a destructuring import.
+					items.push({
+						label: name,
+						kind,
+						labelDetails: { description: `.import "${spec}" { ${name} }` },
+						textEdit: { range, newText: name },
+						additionalTextEdits: nameEdit(name),
+						sortText: `~${name}~`,
+					});
+				}
+			}
+			continue;
+		}
+		for (const [names, kind] of [
+			[scanned.symbols, 21],
+			[scanned.macros, 3],
+		] as const) {
+			for (const name of names) {
+				if (existingLabels.has(name) || seen.has(name)) continue;
+				seen.add(name);
+				items.push({
+					label: name,
+					kind,
+					labelDetails: { description: spec },
+					textEdit: { range, newText: name },
+					additionalTextEdits: nameEdit(name),
+					sortText: `~${name}`, // below what's already in scope
+				});
+			}
+		}
+		if (partial.has(file)) continue; // already imported, just not wholly
+		const binding = bindingNameFor(spec);
+		if (binding && !existingLabels.has(binding) && !seen.has(binding)) {
+			seen.add(binding);
+			items.push({
+				label: binding,
+				kind: 9,
+				labelDetails: { description: `.import "${spec}" ${binding}` },
+				textEdit: { range, newText: binding },
+				additionalTextEdits: importEdit(`.import "${spec}" ${binding}`),
+				sortText: `~${binding}`,
+			});
+		}
+	}
+	return items;
+}
+
+// A backslash before the line break continues the statement (the lexer
+// swallows `\`, trailing blanks, an optional comment, and the newline as
+// whitespace), so the completion context is the *logical* line: splice the
+// continued lines before the cursor's line onto its prefix, each
+// continuation replaced by a space.
+const CONTINUATION = /\\[ \t]*(?:;[^\n\r]*)?$/;
+function logicalLinePrefix(
+	text: string,
+	lineStart: number,
+	offset: number,
+): string {
+	let prefix = text.slice(lineStart, offset);
+	let end = lineStart;
+	for (;;) {
+		// The previous line: [start, end) excluding its line break.
+		let breakStart = end;
+		if (breakStart > 0 && text[breakStart - 1] === "\n") breakStart--;
+		if (breakStart > 0 && text[breakStart - 1] === "\r") breakStart--;
+		if (breakStart === end) break; // start of document
+		let start = breakStart;
+		while (start > 0 && text[start - 1] !== "\n" && text[start - 1] !== "\r") {
+			start--;
+		}
+		const line = text.slice(start, breakStart);
+		const match = CONTINUATION.exec(line);
+		if (!match) break;
+		prefix = line.slice(0, match.index) + " " + prefix;
+		end = start;
+	}
+	return prefix;
 }
 
 connection.onCompletion(async (params) => {
@@ -384,13 +894,49 @@ connection.onCompletion(async (params) => {
 	const offset = doc.offsetAt(params.position);
 	const lineStart = doc.offsetAt({ line: params.position.line, character: 0 });
 	const text = doc.getText();
-	const linePrefix = text.slice(lineStart, offset);
+	const linePrefix = logicalLinePrefix(text, lineStart, offset);
 
-	// Inside an `.import` string, complete filesystem paths.
+	// Inside an `.import` string: a `./`/`../` partial completes filesystem
+	// paths; a bare partial completes library module names (the resolver's
+	// split, mirrored). An empty partial offers both.
 	const importString = /\.import[ \t]+"([^"]*)$/i.exec(linePrefix);
 	if (importString) {
-		return importPathItems(doc, offset, dirname(path), importString[1]!);
+		const partial = importString[1]!;
+		const relativeForm = partial.startsWith("./") || partial.startsWith("../");
+		const items: CompletionItem[] = relativeForm
+			? await importPathItems(doc, offset, dirname(path), partial)
+			: await libraryModuleItems(doc, offset, path, partial);
+		if (!relativeForm && partial === "") {
+			// Seed the relative form; picking one re-triggers path listing.
+			items.push(
+				...["./", "../"].map((label) => ({
+					label,
+					kind: 19 as const,
+					textEdit: {
+						range: {
+							start: doc.positionAt(offset),
+							end: doc.positionAt(offset),
+						},
+						newText: label,
+					},
+					command: RETRIGGER,
+				})),
+			);
+		}
+		return items;
 	}
+
+	// Inside a destructuring import's braces: the module's exports, and
+	// nothing else - the pattern is a manifest of that one module.
+	const patternItems = await destructurePatternItems(
+		doc,
+		path,
+		text,
+		offset,
+		lineStart,
+		linePrefix,
+	);
+	if (patternItems) return patternItems;
 
 	const candidates = buildCompletions({
 		path,
@@ -399,6 +945,8 @@ connection.onCompletion(async (params) => {
 		text,
 		definitions: analysis.definitions,
 		moduleScopes: analysis.moduleScopes,
+		segments: analysis.segments,
+		signatures: analysis.signatures,
 	});
 
 	// Explicit replace range covering the word plus a leading `.`, which the
@@ -413,11 +961,87 @@ connection.onCompletion(async (params) => {
 		start: doc.positionAt(wordStart),
 		end: doc.positionAt(offset),
 	};
-	return candidates.map((candidate) => ({
+	const items: CompletionItem[] = candidates.map((candidate) => ({
 		...candidate,
 		textEdit: { range, newText: candidate.label },
 	}));
+	// Auto-imports: only where identifiers complete at all, and not inside a
+	// `::` path (its members come from the path's own namespace).
+	if (candidates.length > 0 && !/::[\w@]*$/.test(linePrefix)) {
+		items.push(
+			...(await autoImportItems(
+				doc,
+				path,
+				range,
+				new Set(candidates.map((c) => c.label)),
+			)),
+		);
+	}
+	return items;
 });
+
+/**
+ * `.import "atari/cio" { open, cl| }` - the cursor sits in a destructuring
+ * import's pattern: complete that module's exports (minus the ones the
+ * pattern already lists). Returns undefined when the cursor is elsewhere.
+ */
+async function destructurePatternItems(
+	doc: TextDocument,
+	docPath: string,
+	text: string,
+	offset: number,
+	lineStart: number,
+	linePrefix: string,
+): Promise<CompletionItem[] | undefined> {
+	// A pattern under construction: the module is already named to our left
+	// (that is what the module-first order buys), then `{` and the names so
+	// far, with no `}` between them and the cursor.
+	const head =
+		/^[^\S\n]*(?:\.export[^\S\n]+)?\.import[^\S\n]+"([^"]+)"[^\S\n]*\{([^}]*)$/.exec(
+			linePrefix,
+		);
+	if (!head) return undefined;
+	const spec = head[1]!;
+	const configPath = await findConfig(dirname(docPath));
+	const options = configPath ? (await readConfig(configPath)).options : {};
+	let file = (await libraryModules(options)).get(spec);
+	if (file === undefined && spec.startsWith(".")) {
+		file = resolve(dirname(docPath), spec);
+	}
+	if (file === undefined) return undefined;
+	const scanned = await scannedExportsOf(file);
+	if (!scanned) return undefined;
+	const listed = new Set(
+		head[2]!
+			.split(",")
+			.map((part) => part.split(":")[0]!.trim())
+			.filter(Boolean),
+	);
+	let wordStart = offset;
+	while (wordStart > lineStart && /[\w@]/.test(text[wordStart - 1]!)) {
+		wordStart--;
+	}
+	const range = {
+		start: doc.positionAt(wordStart),
+		end: doc.positionAt(offset),
+	};
+	const items: CompletionItem[] = [];
+	for (const [names, kind] of [
+		[scanned.symbols, 21],
+		[scanned.macros, 3],
+	] as const) {
+		for (const name of names) {
+			if (listed.has(name)) continue;
+			items.push({
+				label: name,
+				kind,
+				labelDetails: { description: spec },
+				textEdit: { range, newText: name },
+			});
+		}
+	}
+	return items;
+}
 
 /** Directory listing completions for a partial `.import` specifier. */
 async function importPathItems(
@@ -441,7 +1065,7 @@ async function importPathItems(
 			.filter(
 				(entry) =>
 					!entry.name.startsWith(".") &&
-					(entry.isDirectory() || entry.name.endsWith(".s")),
+					(entry.isDirectory() || entry.name.endsWith(".spasm")),
 			)
 			.map((entry) => ({
 				label: entry.isDirectory() ? entry.name + "/" : entry.name,
@@ -455,6 +1079,36 @@ async function importPathItems(
 	} catch {
 		return [];
 	}
+}
+
+const RETRIGGER = {
+	title: "",
+	command: "editor.action.triggerSuggest",
+};
+
+/** Library-module completions for a bare `.import` partial: every `.spasm`
+ * under the project's search paths (config'd paths first, then the target's
+ * standard-library directories), named as imported - extensionless, `/`
+ * separators, first occurrence wins like resolution does. */
+async function libraryModuleItems(
+	doc: TextDocument,
+	offset: number,
+	docPath: string,
+	partial: string,
+) {
+	const configPath = await findConfig(dirname(docPath));
+	const options = configPath ? (await readConfig(configPath)).options : {};
+	const range = {
+		start: doc.positionAt(offset - partial.length),
+		end: doc.positionAt(offset),
+	};
+	const modules = await libraryModules(options);
+	return [...modules.entries()].map(([name, file]) => ({
+		label: name,
+		kind: 9 as const, // LSP CompletionItemKind.Module
+		detail: relative(dirname(docPath), dirname(file)) || dirname(file),
+		textEdit: { range, newText: name },
+	}));
 }
 
 /** The qualified symbol under `offset` in `path` - a reference, or the
@@ -524,17 +1178,38 @@ connection.onHover((params): Hover | null => {
 	if (!doc) return null;
 	const path = URI.parse(doc.uri).fsPath;
 	const hit = symbolAt(path, doc.offsetAt(params.position));
-	if (!hit) return null;
+	if (!hit) return keywordHover(doc, doc.offsetAt(params.position));
 	const definition = analysis.definitions.get(hit.symbol);
 	if (!definition) return null;
 
 	const text = analysis.texts.get(definition.file);
-	const lines: string[] = [];
-	if (text !== undefined) {
-		lines.push(...definitionExcerpt(text, definition.start));
+	const parts: string[] = [];
+	// The `;;` doc block (a module's is the one at the top of its file),
+	// rendered as markdown: the convention is that doc comments *are*
+	// markdown.
+	const block = analysis.docs.get(hit.symbol);
+	if (definition.kind === "module") {
+		if (block) parts.push(...fenceSpasm(renderDoc(block)));
+	} else {
+		const lines =
+			text === undefined
+				? []
+				: definitionExcerpt(text, definition.start, definition.statementEnd);
+		// A settable symbol's initializer is just the first value; showing it
+		// beside "last = ..." misleads, so the excerpt keeps `.var name` only.
+		if (definition.kind === "variable" && lines.length) {
+			const head = lines[0]!.replace(/^(\s*\.var\s+\S+)\s*=.*$/i, "$1");
+			lines.splice(0, lines.length, head);
+		}
+		// Summary, then the definition, then the rest of the doc - so the
+		// first line says what it is and the signature follows right after,
+		// before any longer prose, sections, and examples.
+		if (block?.summary) parts.push(block.summary, "");
+		parts.push("```spasm", ...lines, "```");
+		if (block && (block.body.length || block.sections.length)) {
+			parts.push("", ...fenceSpasm(renderDoc({ ...block, summary: "" })));
+		}
 	}
-
-	const parts = ["```spasm", ...lines, "```"];
 	// Layout is per-program: when entries converge this symbol to different
 	// values, show each with its entry's name.
 	const variants = analysis.valueVariants.get(hit.symbol);
@@ -543,7 +1218,16 @@ connection.onHover((params): Hover | null => {
 				.map((v) => `${formatValue(v.value) ?? "?"} (${v.entry})`)
 				.join(" | ")
 		: formatValue(definition.value);
-	if (value !== undefined) parts.push("", `= ${value}`);
+	if (value !== undefined) {
+		// A settable symbol's table value is the last one set in the program;
+		// each read sees whatever was set before it.
+		parts.push(
+			"",
+			definition.kind === "variable"
+				? `settable, last = ${value}`
+				: `= ${value}`,
+		);
+	}
 	if (definition.file !== path) {
 		parts.push("", `*${basename(definition.file)}*`);
 	}
@@ -554,6 +1238,78 @@ connection.onHover((params): Hover | null => {
 			start: doc.positionAt(hit.span[0]),
 			end: doc.positionAt(hit.span[1]),
 		},
+	};
+});
+
+/**
+ * Signature help: the call under the cursor (a statement macro, an
+ * expression macro, or a builtin), its signature with the active parameter
+ * highlighted, and the docs - the signature's summary on the signature, each
+ * parameter's doc (with its contract and default) on the parameter.
+ */
+connection.onSignatureHelp((params): SignatureHelp | null => {
+	const doc = documents.get(params.textDocument.uri);
+	if (!doc) return null;
+	const path = URI.parse(doc.uri).fsPath;
+	const offset = doc.offsetAt(params.position);
+	const call = callContextAt(doc.getText(), offset, path);
+	if (!call) return null;
+
+	let spec: SignatureSpec | undefined;
+	if (call.kind === "builtin" || call.kind === "directive") {
+		const registry = SIGNATURES.get(call.callee.slice(1).toLowerCase());
+		if (
+			registry &&
+			(call.kind === "directive" || registry.kind === "builtin")
+		) {
+			spec = registry;
+		}
+	} else {
+		const inputs = {
+			path,
+			definitions: analysis.definitions,
+			moduleScopes: analysis.moduleScopes,
+		};
+		const key =
+			call.kind === "macro"
+				? resolveMacroKey(inputs, call.callee)
+				: resolveSymbolKey(inputs, call.callee);
+		if (key !== undefined) spec = analysis.signatures.get(key);
+	}
+	if (!spec) return null;
+
+	const { label, params: ranges } = formatSignatureParts(spec);
+	const active = activeParameter(spec.params, call);
+	const signatureDoc = fenceSpasm(
+		renderDoc({
+			summary: spec.doc,
+			body: [...(spec.body ?? [])],
+			sections: [...(spec.sections ?? [])],
+		}),
+	).join("\n");
+	return {
+		signatures: [
+			{
+				label,
+				...(signatureDoc && {
+					documentation: { kind: "markdown", value: signatureDoc },
+				}),
+				parameters: spec.params.map((param, index) => {
+					const shown = `${param.name}${param.contract ? `: ${param.contract}` : ""}${
+						param.default !== undefined ? ` = ${param.default}` : ""
+					}`;
+					const lines = ["```spasm", shown, "```"];
+					if (param.doc) lines.push("", ...fenceSpasm(param.doc.split("\n")));
+					return {
+						label: ranges[index]!,
+						documentation: { kind: "markdown", value: lines.join("\n") },
+					};
+				}),
+			},
+		],
+		activeSignature: 0,
+		// Out of range highlights nothing (a positional past the list).
+		activeParameter: active ?? spec.params.length,
 	};
 });
 
@@ -708,34 +1464,102 @@ connection.onDocumentSymbol((params) => {
 });
 
 /**
- * The line containing `offset` plus the contiguous run of whole-line comments
- * directly above it (capped, for pathological comment walls).
+ * Rendered doc lines, with one tweak for the hover: a bare ``` fence opens
+ * as spasm, so examples highlight with the extension's own grammar. Fences
+ * with an explicit language keep it.
  */
-function definitionExcerpt(text: string, offset: number): string[] {
+function fenceSpasm(lines: readonly string[]): string[] {
+	let inFence = false;
+	return lines.map((line) => {
+		const fence = /^(\s*)(```+|~~~+)(.*)$/.exec(line);
+		if (!fence) return line;
+		if (inFence) {
+			inFence = false;
+			return line;
+		}
+		inFence = true;
+		return fence[3]!.trim() === "" ? `${fence[1]}${fence[2]}spasm` : line;
+	});
+}
+
+/**
+ * Hover on a directive or builtin keyword (`.name`): its signature and one
+ * line of documentation, from spasm's signature registry - the same
+ * backbone the completions use.
+ */
+function keywordHover(doc: TextDocument, offset: number): Hover | null {
+	const text = doc.getText();
+	let start = offset;
+	while (start > 0 && /[\w]/.test(text[start - 1]!)) start--;
+	if (start === 0 || text[start - 1] !== ".") return null;
+	let end = offset;
+	while (end < text.length && /\w/.test(text[end]!)) end++;
+	const name = text.slice(start, end).toLowerCase();
+	const spec = SIGNATURES.get(name);
+	if (!spec) return null;
+	const kind =
+		spec.kind === "builtin"
+			? `builtin${spec.returns ? ` -> ${spec.returns}` : ""}`
+			: spec.kind;
+	return {
+		contents: {
+			kind: "markdown",
+			value: [
+				"```spasm",
+				formatSignature(spec),
+				"```",
+				`${spec.doc} *(${kind})*`,
+			].join("\n"),
+		},
+		range: { start: doc.positionAt(start - 1), end: doc.positionAt(end) },
+	};
+}
+
+/** Lines of a definition's logical line shown before eliding the rest. */
+const EXCERPT_LINE_CAP = 24;
+
+/**
+ * The definition at `offset` for the hover's code block: its logical line -
+ * physical lines through `statementEnd`, the assembler's record of where
+ * the statement's (possibly continued) line ends, capped at
+ * `EXCERPT_LINE_CAP` lines with the last one kept so a parenthesized macro
+ * header still closes - plus, for a label alone on its line, the line it
+ * labels. (The documentation itself comes from the assembler's `docs`.)
+ */
+function definitionExcerpt(
+	text: string,
+	offset: number,
+	statementEnd: number,
+): string[] {
 	const lineStart = (from: number): number =>
 		text.lastIndexOf("\n", from - 1) + 1;
 
-	let start = lineStart(offset);
+	const start = lineStart(offset);
 	const endIndex = text.indexOf("\n", offset);
 	const definitionLine = text
 		.slice(start, endIndex === -1 ? text.length : endIndex)
 		.trimEnd();
-
-	const comments: string[] = [];
-	while (start > 0 && comments.length < 16) {
-		const previousStart = lineStart(start - 1);
-		const line = text.slice(previousStart, start - 1).trim();
-		if (!line.startsWith(";")) break;
-		comments.unshift(line);
-		start = previousStart;
+	const statementLines = text
+		.slice(
+			start,
+			Math.max(statementEnd, endIndex === -1 ? text.length : endIndex),
+		)
+		.split(/\r?\n/)
+		.map((line) => line.trimEnd());
+	if (statementLines.length > EXCERPT_LINE_CAP) {
+		statementLines.splice(
+			EXCERPT_LINE_CAP - 1,
+			statementLines.length - EXCERPT_LINE_CAP,
+			"\t; ...",
+		);
 	}
 
-	const lines = [...comments, definitionLine];
+	const lines = statementLines;
 
 	// A label alone on its line says nothing - show what it labels: the next
 	// non-empty line (the routine's first instruction, a `.res`, ...).
 	const labelOnly = /^\s*(?:@?[A-Za-z_]\w*\s*:\s*)+(?:;.*)?$/;
-	if (labelOnly.test(definitionLine) && endIndex !== -1) {
+	if (lines.length === 1 && labelOnly.test(definitionLine) && endIndex !== -1) {
 		let from = endIndex + 1;
 		while (from < text.length) {
 			const nextEnd = text.indexOf("\n", from);
@@ -758,69 +1582,28 @@ function definitionExcerpt(text: string, offset: number): string[] {
  * Walk up from `dir` looking for a spasm.jsonc, stopping at the containing
  * workspace folder (or the filesystem root for out-of-workspace files).
  */
-async function findConfig(dir: string): Promise<string | undefined> {
+function findConfig(dir: string): Promise<string | undefined> {
 	const stopAt = workspaceRoots.find(
 		(root) => dir === root || dir.startsWith(root + sep),
 	);
-
-	for (let current = dir; ; current = dirname(current)) {
-		const candidate = join(current, "spasm.jsonc");
-		if (await exists(candidate)) return candidate;
-		if (current === stopAt || dirname(current) === current) return undefined;
-	}
+	return findConfigIn(dir, stopAt);
 }
 
-async function exists(path: string): Promise<boolean> {
+/** Read a project's spasm.jsonc (the shared reader, so `spasm test` and
+ * the editor see the same options); a member that can't be used is
+ * logged and skipped, an unreadable file is logged and treated as empty -
+ * the CLI is where they error loudly. */
+async function readConfig(configPath: string): Promise<ProjectConfig> {
 	try {
-		await access(path);
-		return true;
-	} catch {
-		return false;
-	}
-}
-
-/** Read a spasm.jsonc's `entries`, resolved relative to the config file. */
-/**
- * An entry from spasm.jsonc: a plain module path, or an object
- * (`{ "module": "src/dos.s", "name": "dos" }`) whose future members will
- * grow build context (injected defines, target, CPU type). The name labels
- * the entry in multi-entry displays; it defaults to the module's basename.
- */
-interface EntrySpec {
-	module: string;
-	name: string;
-}
-
-async function readEntries(configPath: string): Promise<EntrySpec[]> {
-	try {
-		const parsed: unknown = parseJsonc(await readFile(configPath, "utf8"));
-		const entries = (parsed as { entries?: unknown } | null | undefined)
-			?.entries;
-		if (!Array.isArray(entries)) return [];
-
-		const out: EntrySpec[] = [];
-		for (const entry of entries) {
-			const spec =
-				typeof entry === "string"
-					? { module: entry, name: undefined }
-					: (entry as { module?: unknown; name?: unknown } | null);
-			if (typeof spec?.module !== "string") continue;
-			const module = resolve(dirname(configPath), spec.module);
-			out.push({
-				module,
-				name:
-					typeof spec.name === "string" ? spec.name : defaultEntryName(module),
-			});
+		const config = await readConfigFrom(configPath);
+		for (const problem of config.problems) {
+			connection.console.warn(`${configPath}: ${problem}`);
 		}
-		return out;
+		return config;
 	} catch (error) {
 		connection.console.warn(`Failed to read ${configPath}: ${String(error)}`);
-		return [];
+		return { path: configPath, entries: [], options: {}, problems: [] };
 	}
-}
-
-function defaultEntryName(module: string): string {
-	return basename(module).replace(/\.s$/, "");
 }
 
 documents.listen(connection);

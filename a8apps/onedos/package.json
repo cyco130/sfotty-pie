@@ -7,7 +7,7 @@
   "scripts": {
     "build": "node build.ts",
     "test": "pnpm run /^test:/",
-    "test:unit": "vitest run",
+    "test:unit": "vitest run --passWithNoTests",
     "test:typecheck": "tsc -p tsconfig.json",
     "test:lint": "eslint . --max-warnings 0"
   },

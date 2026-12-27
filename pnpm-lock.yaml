@@ -8,6 +8,12 @@ importers:
 
   .:
     devDependencies:
+      '@sfotty-pie/cli':
+        specifier: workspace:*
+        version: link:packages/cli
+      '@sfotty-pie/spasm':
+        specifier: workspace:*
+        version: link:packages/spasm
       husky:
         specifier: ^9.1.7
         version: 9.1.7
@@ -147,9 +153,6 @@ importers:
       '@sfotty-pie/spasm':
         specifier: workspace:*
         version: link:../../packages/spasm
-      jsonc-parser:
-        specifier: ^3.3.1
-        version: 3.3.1
       vscode-languageclient:
         specifier: ^10.1.0
         version: 10.1.0
@@ -327,6 +330,10 @@ importers:
         version: 4.1.9(@types/node@22.20.0)(vite@8.1.0(@types/node@22.20.0)(esbuild@0.28.1)(jiti@2.7.0)(yaml@2.9.0))
 
   packages/spasm:
+    dependencies:
+      jsonc-parser:
+        specifier: ^3.3.1
+        version: 3.3.1
     devDependencies:
       '@cyco130/eslint-config':
         specifier: ^9.0.2

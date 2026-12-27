@@ -1,0 +1,84 @@
+.library
+
+.zeropage
+
+.group
+	;; Shared zeropage variable for temporary storage, argument passing, etc.
+	;; intended to be used as a source pointer for memory operations;
+	;; `tsrcl`/`tsrch` are its halves, each usable alone.
+	.export tsrc := .addr(tsrcl, tsrch - tsrcl + 1)
+	.assert tsrch == tsrcl + 1, "tsrc halves must be adjacent"
+.endgroup
+
+.group
+	;; Independently usable lower half of `tsrc` or a lone temporary byte
+	;; storage variable if the upper half is not needed.
+	.export tsrcl: .res 1
+.endgroup
+
+.group
+	;; Independently usable upper half of `tsrc` or a lone temporary byte
+	;; storage variable if the lower half is not needed.
+	.export tsrch: .res 1
+.endgroup
+
+; ---
+
+.group
+	;; Shared zeropage variable for temporary storage, argument passing, etc.
+	;; intended to be used as a destination pointer for memory operations;
+	;; `tdstl`/`tdsth` are its halves, each usable alone.
+	.export tdst := .addr(tdstl, tdsth - tdstl + 1)
+	.assert tdsth == tdstl + 1, "tdst halves must be adjacent"
+.endgroup
+
+.group
+	;; Independently usable lower half of `tdst` or a lone temporary byte
+	;; storage variable if the upper half is not needed.
+	.export tdstl: .res 1
+.endgroup
+
+.group
+	;; Independently usable upper half of `tdst` or a lone temporary byte
+	;; storage variable if the lower half is not needed.
+	.export tdsth: .res 1
+.endgroup
+
+; ---
+
+.group
+	;; Shared zeropage variable for temporary storage, argument passing, etc.
+	;; intended to be used as a counter or size argument for memory operations;
+	;; `tcntl`/`tcnth` are its halves, each usable alone.
+	.export tcnt := .addr(tcntl, tcnth - tcntl + 1)
+	.assert tcnth == tcntl + 1, "tcnt halves must be adjacent"
+.endgroup
+
+.group
+	;; Independently usable lower half of `tcnt` or a lone temporary byte
+	;; storage variable if the upper half is not needed.
+	.export tcntl: .res 1
+.endgroup
+
+.group
+	;; Independently usable upper half of `tcnt` or a lone temporary byte
+	;; storage variable if the lower half is not needed.
+	.export tcnth: .res 1
+.endgroup
+
+.test "a lone half pulls neither the other half nor the pointer", static: 1
+	lda tsrcl
+	.assert .weak(tsrch) == .null && .weak(tsrc) == .null
+	lda tdsth
+	.assert .weak(tdstl) == .null && .weak(tdst) == .null
+.endtest
+
+.test "a pointer pulls both halves, adjacent, two bytes wide", static: 1
+	lda (tsrc),y
+	.assert .sizeof(tsrc) == 2 && tsrch == tsrcl + 1
+	lda (tdst),y
+	.assert .sizeof(tdst) == 2 && tdsth == tdstl + 1
+	ldx tcntl
+	ldy tcnth
+	.assert tcnth == tcntl + 1, "the halves stay adjacent on their own"
+.endtest

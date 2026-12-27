@@ -1,21 +1,21 @@
 // Assemble the game with spasm into dist/ragtime-snake.xex. Runs as
 // `pnpm build`; spasm must be built first - the root build orders that via
 // the workspace dependency.
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
-import { assemble, type Host } from "@sfotty-pie/spasm";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import { assemble } from "@sfotty-pie/spasm";
+import { createFileHost } from "@sfotty-pie/spasm/file-host";
 
-// Node-like resolution: ids are absolute paths; relative specifiers resolve
-// against the importing file's directory.
-const host: Host = {
-	resolve: (specifier, fromId) => resolve(dirname(fromId), specifier),
-	read: (id) => readFile(id, "utf8"),
-};
+// The atari target (matching spasm.jsonc, so the language server's view is
+// the same): ATASCII strings, `atari/...` libraries, and the default output
+// - the game `.export start:` and gets the xex format applied.
+const options = { target: "atari" } as const;
+const host = createFileHost(options);
 
 /** Assemble the game, throwing on assembly errors. */
 export async function buildGame(): Promise<Uint8Array> {
-	const entry = resolve(import.meta.dirname, "src/main.s");
-	const result = await assemble(entry, host);
+	const entry = resolve(import.meta.dirname, "src/main.spasm");
+	const result = await assemble(entry, host, options);
 	const useColor = process.stderr.isTTY && !process.env.NO_COLOR;
 	const rendered = result.diagnostics.map(
 		(d) =>

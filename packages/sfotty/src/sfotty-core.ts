@@ -100,6 +100,19 @@ export class SfottyCore {
 		this.state = RESET;
 	}
 
+	/**
+	 * Recover from a CIM crash and resume with the instruction after the CIM
+	 * opcode: the fetch already advanced PC past it and the jam's dummy reads
+	 * don't move it, so clearing the crash and re-entering DECODE continues
+	 * right where the jam happened. A debug facility - real hardware leaves a
+	 * jam only via RES. No-op when not crashed.
+	 */
+	uncrash(): void {
+		if (!this.crashed) return;
+		this.crashed = false;
+		this.state = DECODE;
+	}
+
 	// Programmer-visible registers (8-bit, except the 16-bit PC).
 	A = 0;
 	X = 0;

@@ -1,4 +1,6 @@
 {
+	// The build context (matches build.ts): the atari target.
+	"target": "atari",
 	// Entry modules, relative to this file.
-	"entries": ["src/main.s"],
+	"entries": ["src/main.spasm"],
 }

@@ -1,0 +1,189 @@
+.import "spasm/fits" fits
+.import "spasm/is" is
+
+.library
+
+;; Move a byte from `src` to `dst` using `a`. Any addressing mode supported by
+;; `lda` and `sta` is supported.
+.export .macro mva .operand src: fits::lda, .operand dst: fits::sta
+	lda src
+	sta dst
+.endmacro
+
+;; Move a byte from `src` to `dst` using `x`. Any addressing mode supported by
+;; `ldx` and `stx` is supported.
+.export .macro mvx .operand src: fits::ldx, .operand dst: fits::stx
+	ldx src
+	stx dst
+.endmacro
+
+;; Move a byte from `src` to `dst` using `y`. Any addressing mode supported by
+;; `ldy` and `sty` is supported.
+.export .macro mvy .operand src: fits::ldy, .operand dst: fits::sty
+	ldy src
+	sty dst
+.endmacro
+
+.export is_word_src(src) =
+	is::immediate_word(src) ||
+	.is_addr(src) ||
+	.is_x_indexed_operand(src) ||
+	.is_y_indexed_operand(src) ||
+	.expect("a word-sized source operand that can be read without clobbering anything")
+
+is_word_dst(dst) =
+	.is_addr(dst) ||
+	.is_x_indexed_operand(dst) ||
+	.is_y_indexed_operand(dst) ||
+	.expect("a word-sized destination operand that can be written to without clobbering anything")
+
+lo(.operand op) = .is_immediate_operand(op) ? .operand(#<.operand_value(op)) : op
+hi(.operand op) = .is_immediate_operand(op) ? .operand(#>.operand_value(op)) : op +& 1
+
+; The word's halves are the operand as written (`lo`) and its base +& 1 (`hi`).
+; An immediate splits into two byte immediates, which always have a mode, but a
+; memory operand's high half can lose one: an unmarked base at $FF promotes to
+; $0100, absolute, and a mode set like stx's has zero page,Y with no absolute,Y.
+; Checking both halves keeps that failure at the call instead of mid-expansion.
+halves_fit(f, op) =
+	f(lo(op)) &&
+	(f(hi(op)) || .expect("an operand usable at its high byte (`+& 1`) too", explain: 1))
+
+; The 6502 wraps zero page indexed addressing within page zero, absolute
+; indexed addressing wraps at $FFFF. A word whose unmarked base sits at $FF
+; gets a zero page indexed low byte and an absolute indexed high byte at $0100,
+; so the two halves index different words whenever the index register is
+; nonzero. The mode pair is the caller's business because it is per mnemonic:
+; lda/sta/ldy/sty index zero page through X only, ldx/stx through Y only (the
+; other register's straddle encodes both halves absolute, which is coherent).
+.macro warn_zp_straddle .operand op, zp_mode, abs_mode
+	.if .addressing_mode_name(op) == zp_mode && .addressing_mode_name(hi(op)) == abs_mode
+		.warning "the low byte is zero page indexed (the 6502 wraps the index within page zero) but the high byte at $0100 is absolute indexed - the halves address different words unless the index is 0; `.absolute()` on the base keeps both halves unwrapped, `.zeropage()` wraps both", op
+	.endif
+.endmacro
+
+;; Move a word from `src` to `dst` using `a`.
+.export .macro mwa .operand src: is_word_src, .operand dst: is_word_dst
+	warn_zp_straddle src, "zero page,X", "absolute,X"
+	warn_zp_straddle dst, "zero page,X", "absolute,X"
+	lda lo(src)
+	sta dst
+	.if !.is_immediate_operand(src) || lo(src) != hi(src)
+		lda hi(src)
+	.endif
+	sta hi(dst)
+.endmacro
+
+;; Move a word from `src` to `dst` using `x`.
+.export .macro mwx (
+		.operand src: is_word_src(src) && halves_fit(fits::ldx, src),
+		.operand dst: is_word_dst(dst) && halves_fit(fits::stx, dst),
+	)
+	warn_zp_straddle src, "zero page,Y", "absolute,Y"
+	ldx lo(src)
+	stx dst
+	.if !.is_immediate_operand(src) || lo(src) != hi(src)
+		ldx hi(src)
+	.endif
+	stx hi(dst)
+.endmacro
+
+;; Move a word from `src` to `dst` using `y`.
+.export .macro mwy (
+		.operand src: is_word_src(src) && halves_fit(fits::ldy, src),
+		.operand dst: is_word_dst(dst) && halves_fit(fits::sty, dst),
+	)
+	warn_zp_straddle src, "zero page,X", "absolute,X"
+	ldy lo(src)
+	sty dst
+	.if !.is_immediate_operand(src) || lo(src) != hi(src)
+		ldy hi(src)
+	.endif
+	sty hi(dst)
+.endmacro
+
+.export is_lea_src(src) = .claim(
+		"an operand with an effective address - a memory or indirect shape",
+		.is_addr(src) ||
+		.is_x_indexed_operand(src) ||
+		.is_y_indexed_operand(src) ||
+		.is_indirect_operand(src) ||
+		.is_x_indexed_indirect_operand(src) ||
+		.is_indirect_y_indexed_operand(src)
+	)
+
+; Where a pointer's high byte lives: the CPU wraps indirection within page
+; zero, so a zero page pointer's high byte is at `<(p +& 1)`; an absolute
+; pointer (the plain `(p)` shape allows one) is ordinary data, read linearly.
+ptr_hi(p) = .is_zeropage(p) ? .addr(<(p +& 1)) : p +& 1
+
+; A zero page pointer at unmarked $FF is a seam: the CPU dereferences its high
+; byte from $00 (indirection wraps within page zero) while the word stores
+; above put an unmarked word's high byte at $0100. Only the unmarked $FF base
+; has the two disagree - marked `.zeropage($FF)` wraps on both sides.
+.macro warn_ptr_wrap p
+	.if .addressing_mode_name(p) == "zero page" && .addressing_mode_name(p +& 1) == "absolute"
+		.warning "the pointer sits at unmarked $FF: dereferencing reads its high byte from $00 (the CPU wraps indirection within page zero) but word stores like `mwa` put it at $0100 - `.zeropage()` on the pointer makes the page-zero ring explicit", p
+	.endif
+.endmacro
+
+;; Store the effective address of `src` into the word at `dst` using `a`.
+;; The address is the one the operand's own encoding would touch: a zero page
+;; base indexed by `x` wraps within page zero like the zp,x instructions, an
+;; index by `y` carries into the high byte like lda/sta's absolute,Y
+;; (`.absolute()` on the base makes `x` carry too), and the indirect shapes
+;; read the pointer the way the CPU dereferences it - a zero page pointer's
+;; high byte comes from `<(p +& 1)`, an absolute one's from `p +& 1`.
+;; @clobbers:
+;; `lea` computes in `a`; the indexed and `(p),y` shapes also clobber `c`.
+.export .macro lea .operand src: is_lea_src, .operand dst: is_word_dst
+	warn_zp_straddle dst, "zero page,X", "absolute,X"
+	.if .is_addr(src)
+		lda #<src
+		sta dst
+		.if <src != >src
+			lda #>src
+		.endif
+		sta hi(dst)
+	.elseif .is_x_indexed_operand(src) || .is_y_indexed_operand(src)
+		base = .addr(.operand_value(src))
+		.if .is_x_indexed_operand(src)
+			txa
+		.else
+			tya
+		.endif
+		clc
+		adc #<base
+		sta dst
+		lda #>base
+		.if .is_absolute(base) || .is_y_indexed_operand(src)
+			adc #0
+		.endif
+		sta hi(dst)
+	.elseif .is_indirect_operand(src)
+		p = .addr(.operand_value(src))
+		warn_ptr_wrap p
+		lda p
+		sta dst
+		lda ptr_hi(p)
+		sta hi(dst)
+	.elseif .is_x_indexed_indirect_operand(src)
+		px = .addr(.operand_value(src))
+		lda px,x
+		sta dst
+		lda ptr_hi(px),x
+		sta hi(dst)
+	.elseif .is_indirect_y_indexed_operand(src)
+		py = .addr(.operand_value(src))
+		warn_ptr_wrap py
+		tya
+		clc
+		adc py
+		sta dst
+		lda ptr_hi(py)
+		adc #0
+		sta hi(dst)
+	.else
+		.assert 0
+	.endif
+.endmacro

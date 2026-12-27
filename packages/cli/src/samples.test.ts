@@ -1,15 +1,13 @@
 import { describe, test, expect } from "vitest";
-import { readFile } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
-import { assemble, type Host } from "@sfotty-pie/spasm";
+import { resolve } from "node:path";
+import { assemble } from "@sfotty-pie/spasm";
+import { createFileHost } from "@sfotty-pie/spasm/file-host";
 import { Sfotty } from "@sfotty-pie/sfotty";
 
 const samplesDir = resolve(import.meta.dirname, "samples");
 
-const host: Host = {
-	resolve: (specifier, fromId) => resolve(dirname(fromId), specifier),
-	read: (id) => readFile(id, "utf8"),
-};
+const target = { target: "sfotty" } as const;
+const host = createFileHost(target);
 
 interface RunOptions {
 	args?: string[];
@@ -19,7 +17,11 @@ interface RunOptions {
 
 /** Assemble a sample with spasm and run the image on the core, like the CLI. */
 async function runSample(name: string, options: RunOptions = {}) {
-	const result = await assemble(resolve(samplesDir, `${name}.s`), host);
+	const result = await assemble(
+		resolve(samplesDir, `${name}.spasm`),
+		host,
+		target,
+	);
 	expect(result.diagnostics.map((d) => d.message)).toEqual([]);
 
 	const ram = new Uint8Array(65536);

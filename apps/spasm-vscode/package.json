@@ -13,9 +13,31 @@
     "vscode": "^1.104.0"
   },
   "categories": [
-    "Programming Languages"
+    "Programming Languages",
+    "Testing"
+  ],
+  "activationEvents": [
+    "onLanguage:spasm",
+    "workspaceContains:**/*.spasm"
   ],
   "contributes": {
+    "configuration": {
+      "title": "spasm",
+      "properties": {
+        "spasm.testCommand": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "The `spasm` executable the test runner spawns (`spasm test --json ...`). Empty: the nearest `node_modules/.bin/spasm` above the file, else `spasm` on PATH."
+        }
+      }
+    },
+    "commands": [
+      {
+        "command": "spasm.restartServer",
+        "category": "spasm",
+        "title": "Restart language server"
+      }
+    ],
     "languages": [
       {
         "id": "spasm",
@@ -23,7 +45,7 @@
           "spasm"
         ],
         "extensions": [
-          ".s"
+          ".spasm"
         ],
         "configuration": "./language-configuration.json"
       }
@@ -45,7 +67,6 @@
   },
   "dependencies": {
     "@sfotty-pie/spasm": "workspace:*",
-    "jsonc-parser": "^3.3.1",
     "vscode-languageclient": "^10.1.0",
     "vscode-languageserver": "^10.1.0",
     "vscode-languageserver-textdocument": "^1.0.12",

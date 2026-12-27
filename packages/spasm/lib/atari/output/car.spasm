@@ -1,0 +1,183 @@
+; Atari cartridge output: a standard 8K ($A000-$BFFF) or 16K ($8000-$BFFF)
+; ROM image, as an Altirra/Atari800 `.car` (16-byte CART header) or a raw
+; `.rom` - see `output_car`.
+
+.library
+
+.macro define_segments
+	; ROM
+	.define_segment "CODE", writable: 0
+	.define_segment "AUXCODE", writable: 0
+	.define_segment "RODATA", writable: 0
+	; RAM, copied from ROM (DATA/RWCODE on cold start, WDATA on every start)
+	.define_segment "DATA"
+	.define_segment "RWCODE"
+	.define_segment "WDATA"
+	; RAM, zeroed (BSS on cold start, WBSS on every start) / untouched
+	.define_segment "BSS"
+	.define_segment "WBSS"
+	.define_segment "UDATA"
+	.define_segment "UCODE"
+	; Zero page: the same kinds
+	.define_segment "ZPDATA", addrsize: 1
+	.define_segment "ZPCODE", addrsize: 1
+	.define_segment "WZPDATA", addrsize: 1
+	.define_segment "ZPBSS", addrsize: 1
+	.define_segment "WZPBSS", addrsize: 1
+	.define_segment "ZEROPAGE", addrsize: 1
+.endmacro
+
+; Emit a cartridge image laid out for the standard segment set (see
+; `spasm/segments`): CODE, AUXCODE, and RODATA in ROM; DATA, RWCODE, WDATA
+; and the zero-page ZPDATA, ZPCODE, WZPDATA stored in ROM (`::load`) with
+; RAM homes (`::run`) at `ram_start` / `zp_start`, each cold pair
+; contiguous in both so `init_cold_segments` copies it as one block; BSS,
+; WBSS, UDATA, UCODE reserved after the RAM copies, ZPBSS, WZPBSS, ZEROPAGE
+; after the zero-page ones. The program's `init` does the copies and clears
+; (`init_cold_segments` / `init_warm_segments`, split by WARMST); the image
+; is padded with $FF to the boot trailer at $BFFA: the run vector (`start`,
+; or $FFFF), the cartridge-present zero, the option byte, and the init
+; vector.
+;
+; The OS runs the init vector, then the boots, then the run vector - on
+; every cold *and* warm start (RESET) - so `init` is where RAM is set up,
+; and it re-runs on RESET (WARMST, $08, tells the two apart: 0 cold, $FF
+; warm).
+;
+; Parameters:
+; - `start`: the program's entry point - the OS jumps there once it has
+;   booted (option bit 2; a JMP, so `start` never returns - a cartridge that
+;   wants to hand over to DOS does `jmp (DOSVEC)` itself), or `.null` for an
+;   init-only cartridge (the run vector is $FFFF and the OS carries on to
+;   `(DOSVEC)`). One of `start` and `init` is required.
+; - `init`: the initialization routine (return with `rts`), or `.null` -
+;   then the init vector is an `rts` and `start` does the copying itself,
+;   the way Atari BASIC does.
+; - `diagnostic`: 1 for a diagnostic cartridge (option bit 7): the OS jumps
+;   to the init vector at the very start of its cold start, before any
+;   initialization - `init` is required then, and it never returns.
+; - `size`: 8 (default; ROM at $A000-$BFFF, CART type 1) or 16 ($8000-$BFFF,
+;   type 2).
+; - `zp_start`: where the zero-page segments go (default $80).
+; - `ram_start`: where the RAM segments go (default $0700).
+; - `boot_disk`: 1 to let the OS boot a disk before starting the cartridge
+;   (option bit 0; default 0).
+; - `raw`: 1 for a headerless ROM image (a `.rom`), 0 for a `.car` with the
+;   CART header (type, 32-bit sum of the ROM bytes).
+; - `output`: the output segment (default "OUTPUT").
+;
+; Example:
+; ```
+; .import "atari/os"
+; .import "atari/output/car"
+; .import "spasm/branch"
+; .import "spasm/segments"
+;
+; .code
+; .export init:
+;	lda WARMST
+;	jne warm
+;	init_cold_segments unroll: 1
+; warm:
+;	init_warm_segments unroll: 1
+;	rts
+; .export start:
+;	; ...
+;
+; output_car start, init: init, size: 16
+; ```
+
+.export .macro output_car .operand start = .null, .operand init = .null, size = 8, .operand zp_start = $80, \
+		ram_start = $0700, boot_disk = 0, diagnostic = 0, raw = 0, output = "OUTPUT"
+	.if start = .null && init = .null
+		.error "output_car: `start` or `init` is required - the program's entry point (`.export start:`)"
+	.endif
+	.if diagnostic && init = .null
+		.error "output_car: a diagnostic cartridge needs `init` - the OS jumps to it at the start of its cold start"
+	.endif
+	.if size != 8 && size != 16
+		.error "output_car: `size` is 8 or 16 (KB)", size
+	.endif
+
+	define_segments
+	.define_segment "CART_ROM", writable: 0
+
+	rom_start = size = 16 ? $8000 : $A000
+	zp_addr := .int(zp_start)
+	ram_addr := .int(ram_start)
+	rom := rom_start
+
+	.push .segment()
+
+	; The ROM image is its own segment, so the header can sum its bytes.
+	.segment "CART_ROM"
+	init_vector:
+		.if init = .null
+			rts             ; the init vector's target: nothing to do at init
+		.endif
+		.emit "CODE"
+		.emit "AUXCODE"
+		.emit "RODATA"
+		; The stored copies of the RAM and zero-page segments: cold pairs
+		; contiguous, matching their run order below.
+		.emit_load "DATA"
+		.emit_load "RWCODE"
+		.emit_load "WDATA"
+		.emit_load "ZPDATA"
+		.emit_load "ZPCODE"
+		.emit_load "WZPDATA"
+
+		.assert * <= $BFFA, "output_car: the program overflows the cartridge ROM (past $BFF9)"
+		.fill $BFFA - *, $FF
+
+		; The boot trailer.
+		.if start != .null
+			.addr start             ; $BFFA: run vector
+		.else
+			.word $FFFF             ; $BFFA: no run vector (init only)
+		.endif
+		.byte 0                     ; $BFFC: cartridge present
+		; $BFFD: bit 0 = boot disk first, bit 2 = start the cartridge after
+		; boot, bit 7 = diagnostic (init at the start of cold start).
+		.byte (boot_disk ? 1 : 0) | (start != .null ? 4 : 0) | (diagnostic ? $80 : 0)
+		.if init != .null
+			.addr init              ; $BFFE: init vector
+		.else
+			.addr init_vector       ; $BFFE: init vector - an `rts`
+		.endif
+
+	.segment output
+		.if !raw
+			.byte "CART"
+			.byte 0, 0, 0, size = 16 ? 2 : 1                        ; type, big-endian
+			sum = .sum(.segment("CART_ROM")::bytes)
+			.byte sum >> 24, (sum >> 16) & $FF, (sum >> 8) & $FF, sum & $FF ; checksum, big-endian
+			.byte 0, 0, 0, 0
+		.endif
+
+	.org rom
+		.emit "CART_ROM"
+
+	; RAM: the copied segments (cold pair first, contiguous), then the
+	; cleared and untouched ones.
+	.org ram_addr
+		.emplace_run "DATA"
+		.emplace_run "RWCODE"
+		.emplace_run "WDATA"
+		.emplace "BSS"
+		.emplace "WBSS"
+		.emplace "UDATA"
+		.emplace "UCODE"
+		.assert * <= rom, "output_car: the RAM segments run into the cartridge ROM", ram_start
+
+	; Zero page: the same shape.
+	.org zp_addr
+		.emplace_run "ZPDATA"
+		.emplace_run "ZPCODE"
+		.emplace_run "WZPDATA"
+		.emplace "ZPBSS"
+		.emplace "WZPBSS"
+		.emplace "ZEROPAGE"
+
+	.segment .pop()
+.endmacro

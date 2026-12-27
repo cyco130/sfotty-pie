@@ -1,0 +1,95 @@
+; Do two operands' data ranges overlap? `overlap(op1, op2)` answers three
+; ways - 0 (they can't), 1 (they do), `.null` (it depends on run-time values:
+; an index register, a pointer, or a size nobody knows) - and
+; `assert_no_overlap` acts on the answer: an error, nothing, or a
+; `.rtassert` that checks the effective ranges when the code runs. For the
+; copy and move macros; both operands are taken to be in one address space.
+;
+; A range is the bytes an instruction touches as data: `#n` and `a` touch
+; none; `addr` is `[addr, addr + size)`; `addr,x`/`addr,y` slides with the
+; index (a zeropage base wraps within the page); the indirect forms' data
+; sits behind a pointer, so it is never decidable statically. `size` is the
+; place's own (`.sizeof`: a `size:` attribute, a label's run) unless given.
+
+.library
+
+is_register_only(op) = .is_immediate_operand(op) || .is_a_operand(op)
+is_indirect_any(op) =
+	.is_indirect_operand(op) ||
+	.is_x_indexed_indirect_operand(op) ||
+	.is_indirect_y_indexed_operand(op)
+index_of(op) = .is_x_indexed_operand(op) ? "x" : .is_y_indexed_operand(op) ? "y" : .null
+place_of(op) = .is_simple_operand(op) ? op : .operand_value(op)
+; An indirect operand's data has no static size - the place's size would be
+; the pointer's - so only a given one counts there.
+size_of(op, size) =
+	size != .null ? size :
+	is_indirect_any(op) ? .null :
+	.sizeof(place_of(op))
+
+; The data range { lo, hi (exclusive), reach, index }: `reach` is how far an
+; index can push it - 255, or 256 for a zeropage base, which wraps and so
+; covers its whole page.
+range(op, size) =
+	size_of(op, size) == .null ? .null :
+	{
+		lo: .int(place_of(op)),
+		hi: .int(place_of(op)) + size_of(op, size),
+		reach: index_of(op) == .null ? 0 : .is_zeropage(place_of(op)) ? 256 : 255,
+		index: index_of(op),
+	}
+
+; A range at its worst: a page-wrapping one is its whole page.
+span_lo(r) = r::reach == 256 ? 0 : r::lo
+span_hi(r) = r::reach == 256 ? 256 : r::hi + r::reach
+
+disjoint(r1, r2) = span_lo(r1) >= span_hi(r2) || span_lo(r2) >= span_hi(r1)
+intersect(r1, r2) = !(r1::lo >= r2::hi || r2::lo >= r1::hi)
+
+overlap_ranges(r1, r2) =
+	r1 == .null || r2 == .null ? .null :
+	disjoint(r1, r2) ? 0 :
+	r1::index == .null && r2::index == .null ? 1 :
+	r1::index == r2::index && r1::reach == r2::reach ? (intersect(r1, r2) ? 1 : 0) :
+	.null
+
+;; 0 if `op1` and `op2` can't overlap, 1 if they do, `.null` if it depends on
+;; run-time values. `size1`/`size2` override the places' own sizes.
+.export overlap(op1, op2, size1 = .null, size2 = .null) =
+	is_register_only(op1) || is_register_only(op2) ? 0 :
+	is_indirect_any(op1) || is_indirect_any(op2) ? .null :
+	overlap_ranges(range(op1, size1), range(op2, size2))
+
+; An operand's effective data address as the instruction forms it at run
+; time (zeropage indexing wraps within the page; the indirect forms read
+; their pointer). A debug expression - run-time terms throughout.
+ea_indexed(base, index) =
+	.int(base) < $100 ? (.int(base) + index) & $FF : (.int(base) + index) & $FFFF
+ea_xptr(ptr) =
+	.rt::byte((.int(ptr) + .rt::x) & $FF) + 256 * .rt::byte((.int(ptr) + .rt::x + 1) & $FF)
+.export ea(op) =
+	.is_simple_operand(op) ? .int(op) :
+	.is_x_indexed_operand(op) ? ea_indexed(.operand_value(op), .rt::x) :
+	.is_y_indexed_operand(op) ? ea_indexed(.operand_value(op), .rt::y) :
+	.is_indirect_operand(op) ? .rt::word(.operand_value(op)) :
+	.is_indirect_y_indexed_operand(op) ? (.rt::word(.operand_value(op)) + .rt::y) & $FFFF :
+	.is_x_indexed_indirect_operand(op) ? ea_xptr(.operand_value(op)) :
+	.error("ea: not a memory operand", op)
+
+;; Reject an overlap of `op1` and `op2`: statically when it is decidable (an
+;; error at the call), at run time under -g when it is not. The indirect
+;; forms' data has no static size - give `size1:`/`size2:` for those.
+.export .macro assert_no_overlap .operand op1, .operand op2, .kwonly size1 = .null, size2 = .null
+	verdict = overlap(op1, op2, size1, size2)
+	.assert verdict != 1, "`op1` and `op2` overlap", op2
+	.if verdict == .null
+		s1 = size_of(op1, size1)
+		s2 = size_of(op2, size2)
+		.assert s1 != .null, "the size of `op1` is unknown - give `size1:`", op1
+		.assert s2 != .null, "the size of `op2` is unknown - give `size2:`", op2
+		.if s1 != .null && s2 != .null
+			.rtassert ea(op1) + s1 <= ea(op2) || ea(op2) + s2 <= ea(op1), \
+				"`op1` and `op2` overlap at run time - op1 at ", ea(op1), ", op2 at ", ea(op2)
+		.endif
+	.endif
+.endmacro

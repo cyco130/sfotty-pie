@@ -454,7 +454,7 @@ function render(
 	const lines: string[] = [
 		`; Generated from ${source} by midi2s.ts - do not edit by hand.`,
 		"",
-		'.import "./lib/atari/pokey.s"',
+		'.import "./lib/atari/pokey.spasm"',
 		"",
 		PREAMBLE,
 		"",
@@ -551,7 +551,10 @@ if (process.argv[1] === import.meta.filename) {
 		import.meta.dirname,
 		positional[0] ?? "ragtime-snake.mid",
 	);
-	const output = resolve(import.meta.dirname, positional[1] ?? "src/music.s");
+	const output = resolve(
+		import.meta.dirname,
+		positional[1] ?? "src/music.spasm",
+	);
 
 	const midi = parseMidi(await readFile(input));
 	const result = convert(midi, sectionBars);

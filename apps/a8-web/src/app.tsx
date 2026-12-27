@@ -44,13 +44,22 @@ export function App({
 	}, [host]);
 
 	// Dropping a file anywhere on the page loads it (keeping whatever pane
-	// is open - the drop's context; drive rows claim their own drops).
+	// is open - the drop's context; drive rows claim their own drops). A
+	// `*.debug.json` sidecar attaches debug records instead of booting, so an
+	// artifact dragged together with its sidecar boots and arms in one drop.
 	useEffect(() => {
 		const over = (event: DragEvent) => event.preventDefault();
 		const drop = (event: DragEvent) => {
 			event.preventDefault();
-			const file = event.dataTransfer?.files[0];
-			if (file) void host.loadFile(file, { keepPanel: true });
+			const files = [...(event.dataTransfer?.files ?? [])];
+			const sidecar = (f: File) => f.name.endsWith(".debug.json");
+			const image = files.find((f) => !sidecar(f));
+			void (async () => {
+				if (image) await host.loadFile(image, { keepPanel: true });
+				for (const file of files.filter(sidecar)) {
+					await host.loadDebugInfoFile(file);
+				}
+			})();
 		};
 		window.addEventListener("dragover", over);
 		window.addEventListener("drop", drop);

@@ -5,19 +5,24 @@
 ## Usage
 
 ```sh
-npx sfotty [options] [--] <program.65> [program args...]
+npx sfotty [options] [--] <program.sp65> [program args...]
 ```
 
 Options (must come before the program filename; `--` ends option parsing):
 
-| Option           | Description                                                      |
-| ---------------- | ---------------------------------------------------------------- |
-| `--trace`        | Write a disassembled trace line to stderr for every instruction. |
-| `--max-cycles=N` | Stop after emulating at most `N` CPU cycles.                     |
+| Option           | Description                                                                                                                                                                                                                                                                                            |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `--trace`        | Write a disassembled trace line to stderr for every instruction.                                                                                                                                                                                                                                       |
+| `--max-cycles=N` | Stop after emulating at most `N` CPU cycles - reaching the limit is exit code `3` with a crash dump, the program having never written `EXIT`.                                                                                                                                                          |
+| `-g`, `--debug`  | Load the spasm debug-info sidecar (`<program.sp65>.debug.json`, written by `spasm -g`) - an error if it is missing. `.rttrace` records print to stderr; a failed `.rtassert`, or a record that cannot evaluate (an unreached `.rtmark`, a counter this host lacks), crashes the program (exit code 2). |
+| `--traces=SPEC`  | With `-g`: which trace records are on (default `*`, all). Channel globs and `@file[:line]` atoms, `-` negates, comma-separated - e.g. `--traces=sio:*,-sio:noisy`.                                                                                                                                     |
+| `--asserts=SPEC` | With `-g`: which asserts are on (default all).                                                                                                                                                                                                                                                         |
 
-The process exit code is the one the guest program writes to `EXIT` (see below). The emulator itself exits with `1` for a missing filename or an invalid executable, `2` for a guest crash (CIM instruction or undefined I/O access), and `3` for an unrecognized option or an internal error.
+The process exit code is the one the guest program writes to `EXIT` (see below). The emulator itself exits with `1` for a missing filename, an invalid executable, or a missing/bad debug sidecar, `2` for a guest crash (CIM instruction, undefined I/O access, or a failed debug assertion), and `3` for an unrecognized option, an exhausted `--max-cycles`, or an internal error.
 
 ## Executable file format
+
+Executables carry the `.sp65` extension.
 
 | Offset | Size     | Description                               |
 | ------ | -------- | ----------------------------------------- |
@@ -51,6 +56,21 @@ Everything other than the I/O area is RAM, including the command line argument a
 
 Executing a CIM (also known as JAM, KIL, etc.) instruction crashes the program with exit code 2. On a crash (CIM or an access to an undefined I/O address), the emulator writes a debug dump to stderr: the CPU microstate, the registers, and a disassembly of the last instructions executed.
 
+## Writing programs
+
+The [`spasm`](../spasm) assembler has a `sfotty` target: `.import "sfotty/sys"` gives the I/O addresses (`EXIT`, `STDIN`, `STDOUT`, `STDERR`, `RAND`, `FSTIN`) and `ARGS`; a program that uses named segments (`.code`, `.data`, ...) and `.export start:` gets the executable format applied for it (spasm's default output, `sfotty/output/sp65` - `output_sp65 start` to call it yourself). `spasm hello.spasm -o hello.sp65` picks the target from the extension; add `-g` to write the debug sidecar the `--debug` option reads.
+
+```
+.import "sfotty/sys"
+
+.code
+.export start:
+	lda #'!'
+	sta STDOUT
+	lda #0
+	sta EXIT
+```
+
 ## Sample programs
 
 Executables for the sample programs are in the `samples` directory, assembled from the sources in `src/samples` with [`@sfotty-pie/spasm`](../spasm). Rebuild them with `pnpm --filter @sfotty-pie/cli build:samples` (after building spasm).
@@ -65,16 +85,16 @@ Executables for the sample programs are in the `samples` directory, assembled fr
 Run a built sample by passing its executable to the `sfotty` command (installed as a bin):
 
 ```sh
-npx sfotty node_modules/@sfotty-pie/cli/samples/hello.65
-npx sfotty node_modules/@sfotty-pie/cli/samples/echo.65 hello world
-echo "meow" | npx sfotty node_modules/@sfotty-pie/cli/samples/cat.65
+npx sfotty node_modules/@sfotty-pie/cli/samples/hello.sp65
+npx sfotty node_modules/@sfotty-pie/cli/samples/echo.sp65 hello world
+echo "meow" | npx sfotty node_modules/@sfotty-pie/cli/samples/cat.sp65
 ```
 
 The sources are in `node_modules/@sfotty-pie/cli/src/samples/`. Assemble one yourself with the [`spasm`](https://www.npmjs.com/package/@sfotty-pie/spasm) assembler:
 
 ```sh
-npx @sfotty-pie/spasm node_modules/@sfotty-pie/cli/src/samples/hello.s -o hello.65
-npx sfotty hello.65
+npx @sfotty-pie/spasm node_modules/@sfotty-pie/cli/src/samples/hello.spasm -o hello.sp65
+npx sfotty hello.sp65
 ```
 
 ## Ideas for future versions

@@ -1,0 +1,22 @@
+.export CASINI := $02, size: 2 ; Cassette-booted program initialization vector
+
+; Warm start flag
+; Set to 0 after a cold start and to $FF after a warm start.
+.export WARMST := $08
+
+; Successful boot flag
+; 2 -> Cassette booted program was successful
+; 1 -> Disk booted program was successful
+; 0 -> No disk or cassette booted program
+.export BOOTQ  := $09
+
+; Disk-booted program start vector
+; jmp (DOSVEC) will enter DUP.SYS or equivalent.
+.export DOSVEC := $0A, size: 2
+
+
+; Disk-booted program initialization vector
+.export DOSINI := $0C
+
+; Applications memory high limit
+.export APPMHI := $0E, size: 2

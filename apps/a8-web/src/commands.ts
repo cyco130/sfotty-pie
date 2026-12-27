@@ -770,14 +770,14 @@ for (const key of Object.keys(commands) as Command[]) {
 	const spec: CommandSpec = commands[key];
 	const run = spec.run;
 	spec.run = (ctx) => {
-		// eslint-disable-next-line no-console -- command tracing is a debug aid
+		// oxlint-disable-next-line no-console -- command tracing is a debug aid
 		if (traceCommands) console.log("COMMAND", key);
 		run(ctx);
 	};
 	const release = spec.release;
 	if (release) {
 		spec.release = (ctx) => {
-			// eslint-disable-next-line no-console -- command tracing is a debug aid
+			// oxlint-disable-next-line no-console -- command tracing is a debug aid
 			if (traceCommands) console.log("COMMAND", key, "(release)");
 			release(ctx);
 		};

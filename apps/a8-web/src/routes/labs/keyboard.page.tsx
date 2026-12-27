@@ -1,4 +1,4 @@
-/* eslint-disable no-console -- logging every event to the console is this probe's whole job */
+/* oxlint-disable no-console -- logging every event to the console is this probe's whole job */
 import { useEffect, useRef } from "preact/hooks";
 import { useHead } from "../../head.ts";
 import { messages } from "../../messages.ts";

@@ -1,4 +1,4 @@
-/* eslint-disable no-console -- this module's whole job is to print to the console */
+/* oxlint-disable no-console -- this module's whole job is to print to the console */
 import { canonicalize, hexdumpLines } from "@sfotty-pie/a8";
 import { disassemble, ReadOptions, traceLine } from "@sfotty-pie/sfotty";
 import { commands, setCommandTrace, type Command } from "./commands.ts";

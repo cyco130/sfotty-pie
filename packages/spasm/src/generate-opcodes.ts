@@ -8,8 +8,9 @@
 // fact, so this is essentially run-once.
 
 import { writeFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import prettier from "prettier";
+import { format, type FormatConfig } from "oxfmt";
 import { NMOS_OPCODES } from "../../sfotty/src/nmos-opcodes.ts";
 
 // Emission order for a mnemonic's modes (only the ones it has are emitted).
@@ -67,8 +68,9 @@ const hex = (n: number) => `0x${n.toString(16).toUpperCase().padStart(2, "0")}`;
 
 const entries = [...table.keys()].sort().map((mnemonic) => {
 	const modes = table.get(mnemonic)!;
-	// Emit each entry already broken (newline after `{`) so prettier keeps every
-	// entry multiline - short ones included - rather than collapsing them inline.
+	// Emit each entry already broken (newline after `{`) so the formatter keeps
+	// every entry multiline - short ones included - rather than collapsing them
+	// inline.
 	const lines = MODE_ORDER.filter((m) => modes.has(m)).map(
 		(m) => `\t\t${m}: ${hex(modes.get(m)!)},`,
 	);
@@ -89,12 +91,26 @@ ${entries.join("\n")}
 `;
 
 const outPath = join(import.meta.dirname, "opcodes.ts");
-const config = await prettier.resolveConfig(outPath);
-const formatted = await prettier.format(output, {
-	...config,
-	parser: "typescript",
-});
-writeFileSync(outPath, formatted);
+writeFileSync(outPath, await formatGenerated(outPath, output));
 process.stdout.write(
 	`Wrote opcodes.ts: ${table.size} mnemonics, ${slots} opcodes.\n`,
 );
+
+/**
+ * Format generated source the way the repo's formatter would. oxfmt's API
+ * takes its options as is (it doesn't discover config files), so the style
+ * comes from the root config.
+ */
+async function formatGenerated(path: string, source: string): Promise<string> {
+	const { useTabs, printWidth, trailingComma } = JSON.parse(
+		await readFile(join(import.meta.dirname, "../../../.oxfmtrc.json"), "utf8"),
+	) as FormatConfig;
+	const { code, errors } = await format(path, source, {
+		useTabs,
+		printWidth,
+		trailingComma,
+	});
+	const error = errors[0];
+	if (error) throw new Error(`Cannot format ${path}: ${error.message}`);
+	return code;
+}

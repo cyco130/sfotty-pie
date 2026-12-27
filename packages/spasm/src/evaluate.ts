@@ -1028,23 +1028,22 @@ function applyFunction(
 			type: "builtin-call",
 			nameToken,
 			openingBracketToken: { ...nameToken, type: "(", text: "(" },
-			args: actuals.map(
-				(actual): Expression =>
-					actual.value.blank
-						? {
-								type: "identifier",
-								text: "_",
-								start: actual.span[0],
-								end: actual.span[1],
-								origin: actual.value.site?.file,
-							}
-						: {
-								type: "value-literal",
-								value: actual.value.value,
-								start: actual.span[0],
-								end: actual.span[1],
-								origin: actual.value.site?.file,
-							},
+			args: actuals.map((actual): Expression =>
+				actual.value.blank
+					? {
+							type: "identifier",
+							text: "_",
+							start: actual.span[0],
+							end: actual.span[1],
+							origin: actual.value.site?.file,
+						}
+					: {
+							type: "value-literal",
+							value: actual.value.value,
+							start: actual.span[0],
+							end: actual.span[1],
+							origin: actual.value.site?.file,
+						},
 			),
 			argNames: actuals.map((actual) => actual.name),
 			closingBracketToken: { ...nameToken, type: ")", text: ")" },
@@ -1701,23 +1700,22 @@ function evaluateBuiltin(
 		return evaluate(
 			{
 				...expr,
-				args: actuals.map(
-					(actual): Expression =>
-						actual.value.blank
-							? {
-									type: "identifier",
-									text: "_",
-									start: actual.span[0],
-									end: actual.span[1],
-									origin: actual.value.site?.file,
-								}
-							: {
-									type: "value-literal",
-									value: actual.value.value,
-									start: actual.span[0],
-									end: actual.span[1],
-									origin: actual.value.site?.file,
-								},
+				args: actuals.map((actual): Expression =>
+					actual.value.blank
+						? {
+								type: "identifier",
+								text: "_",
+								start: actual.span[0],
+								end: actual.span[1],
+								origin: actual.value.site?.file,
+							}
+						: {
+								type: "value-literal",
+								value: actual.value.value,
+								start: actual.span[0],
+								end: actual.span[1],
+								origin: actual.value.site?.file,
+							},
 				),
 				argNames: actuals.map((actual) => actual.name),
 			},

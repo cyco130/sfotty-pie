@@ -92,9 +92,11 @@ const ABC_ROWS: Key[][] = [
 	"ASDFGHJKL".split("").map((c) => ({ t: "char", base: c, label: c })),
 	[
 		{ t: "mod", mod: "shift", label: "⇧", flex: 1.5 },
-		...["Z", "X", "C", "V", "B", "N", "M"].map(
-			(c): Key => ({ t: "char", base: c, label: c }),
-		),
+		...["Z", "X", "C", "V", "B", "N", "M"].map((c): Key => ({
+			t: "char",
+			base: c,
+			label: c,
+		})),
 		BACKSPACE,
 	],
 	[

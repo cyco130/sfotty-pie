@@ -1,6 +1,7 @@
 import { writeFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import prettier from "prettier";
+import { format, type FormatConfig } from "oxfmt";
 import { NMOS_INSTRUCTIONS } from "./nmos-instructions.generated.ts";
 
 // Maps each microcode token to the SfottyCore op-method that implements it. This
@@ -435,12 +436,26 @@ export const SPECULATIVE: Uint8Array = /* @__PURE__ */ (() => {
 `;
 
 const outPath = join(import.meta.dirname, "nmos-steps.generated.ts");
-const config = await prettier.resolveConfig(outPath);
-const formatted = await prettier.format(source, {
-	...config,
-	parser: "typescript",
-});
-writeFileSync(outPath, formatted);
+writeFileSync(outPath, await formatGenerated(outPath, source));
 
-// eslint-disable-next-line no-console
+// oxlint-disable-next-line no-console
 console.log(`Wrote ${funcs.length} step functions to ${outPath}`);
+
+/**
+ * Format generated source the way the repo's formatter would. oxfmt's API
+ * takes its options as is (it doesn't discover config files), so the style
+ * comes from the root config.
+ */
+async function formatGenerated(path: string, source: string): Promise<string> {
+	const { useTabs, printWidth, trailingComma } = JSON.parse(
+		await readFile(join(import.meta.dirname, "../../../.oxfmtrc.json"), "utf8"),
+	) as FormatConfig;
+	const { code, errors } = await format(path, source, {
+		useTabs,
+		printWidth,
+		trailingComma,
+	});
+	const error = errors[0];
+	if (error) throw new Error(`Cannot format ${path}: ${error.message}`);
+	return code;
+}

@@ -4,7 +4,7 @@ The browser front-end for [`@sfotty-pie/a8`](../../packages/a8) - a full Atari 8
 
 This readme is about running and deploying your own instance. For how the app works inside - the host/signals architecture, the run loop, the image library, input, the docs subapp - see [design.md](./design.md).
 
-Requirements: **Node 22 or newer** (CI builds on 24) and **pnpm 11** - the repo pins the version via `packageManager`, so `corepack enable` gives you the right one, or install pnpm yourself.
+Requirements: **Node 22 or newer** (CI builds on 26) and **pnpm 12** - the repo pins the version via `packageManager`, so any recent pnpm switches to the right one on its own.
 
 ## Running locally
 

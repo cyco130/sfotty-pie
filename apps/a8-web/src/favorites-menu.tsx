@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "preact/hooks";
+import {
+	useCallback,
+	useEffect,
+	useLayoutEffect,
+	useRef,
+	useState,
+} from "preact/hooks";
 import { favoritesView } from "./favorites.ts";
 import { normalize } from "./gamepad-normalize.ts";
 import type { EmulatorHost } from "./host.ts";
@@ -49,7 +55,11 @@ export function FavoritesMenu({ host }: { host: EmulatorHost }) {
 		selectedRef.current = selected;
 	}, [selected]);
 	const flatRef = useRef(flat);
-	flatRef.current = flat;
+	// A layout effect, not a render-time write: refs stay untouched during
+	// render, and the list is still current before any input handler runs.
+	useLayoutEffect(() => {
+		flatRef.current = flat;
+	});
 
 	// Stable (they read only refs), so the input effects below never restart -
 	// a restart would reset the held-direction repeat state mid-hold.

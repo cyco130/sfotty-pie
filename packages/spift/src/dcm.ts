@@ -9,8 +9,7 @@
 // settled by decoding a 203-file corpus both ways; each is noted where it
 // arises.
 
-import { openAtr, type AtrImage } from "./atr.ts";
-import { createBlankAtr } from "./atr.ts";
+import { createBlankAtr, openAtr, type AtrImage } from "./atr.ts";
 
 /** Both mark a pass header; nothing in the wild seems to write $F9. */
 const PASS_F9 = 0xf9;

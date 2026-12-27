@@ -930,15 +930,13 @@ const SPECS: SignatureSpec[] = [
 			"x_indexed_indirect",
 			"indirect_y_indexed",
 		] as const
-	).map(
-		(shape): SignatureSpec => ({
-			name: `${shape}_operand`,
-			kind: "builtin",
-			params: [p("value", "integer | address")],
-			doc: `A ${shape.replace(/_/g, " ")} operand with that value.`,
-			returns: "operand",
-		}),
-	),
+	).map((shape): SignatureSpec => ({
+		name: `${shape}_operand`,
+		kind: "builtin",
+		params: [p("value", "integer | address")],
+		doc: `A ${shape.replace(/_/g, " ")} operand with that value.`,
+		returns: "operand",
+	})),
 	...(
 		[
 			"a",
@@ -950,15 +948,13 @@ const SPECS: SignatureSpec[] = [
 			"indirect_y_indexed",
 			"simple",
 		] as const
-	).map(
-		(shape): SignatureSpec => ({
-			name: `is_${shape}_operand`,
-			kind: "builtin",
-			params: [p("value", "any")],
-			doc: `1 if the value is a ${shape.replace(/_/g, " ")} operand.`,
-			returns: "integer",
-		}),
-	),
+	).map((shape): SignatureSpec => ({
+		name: `is_${shape}_operand`,
+		kind: "builtin",
+		params: [p("value", "any")],
+		doc: `1 if the value is a ${shape.replace(/_/g, " ")} operand.`,
+		returns: "integer",
+	})),
 	// Run-time terms - `.rt::` members; the internal names keep clear of
 	// `.byte`/`.int`.
 	{

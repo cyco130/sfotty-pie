@@ -1,14 +1,14 @@
 .import "../lib/error.spasm"
-.import "./constants.spasm"
 .import "../fcb.spasm"
-cio = .import "../lib/cio.spasm"
+.import "atari/cio" cio
 .import "../disk-io.spasm"
+.import "spasm/move"
 
 .code
 
 .export read:
 	lda cio::ICAX1Z
-	cmp #cio::OpenMode::READ_DIRECTORY
+	cmp #cio::OpenMode::(INPUT | DIRECTORY)
 	beq read_dir
 
 	ldy #Error::FNCNOT
@@ -38,10 +38,8 @@ read_dir:
 	.byte 2
 
 refill_line_buffer:
-	lda cio::ICAX3,x
-	sta cio::ICSPRZ
-	lda cio::ICAX4,x
-	sta cio::ICSPRZ + 1
+	ldx cio::ICIDNO
+	mwa cio::ICAX3,x, cio::ICSPRZ
 	jsr read_sector_buffered
 	lda cio::ICIDNO
 	sta line_buffer_owner

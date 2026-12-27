@@ -7,9 +7,5 @@
 	// ({ "module": ..., "name": ... }) when the default name (the module's
 	// basename) won't do; future members will add build context (defines,
 	// CPU type).
-	"entries": [
-		"src/boot-loaders/adfs-boot-stub.spasm",
-		"src/boot-loaders/adfs-boot.spasm",
-		"src/dos.spasm",
-	],
+	"entries": ["src/boot-loaders/adfs-boot.spasm", "src/dos.spasm"],
 }

@@ -2,7 +2,7 @@
 
 .import "./public.spasm"
 .import "./lib/error.spasm"
-sio = .import "./lib/sio.spasm"
+.import "atari/sio" sio
 
 .code
 
@@ -73,7 +73,7 @@ compute_buffer_address:
 do_flush:
 	and #$0f ; Get drive number
 	sta sio::DUNIT
-	lda #sio::Device::D1
+	lda #sio::Device::DISK
 	sta sio::DDEVIC
 	lda WRTCMD
 	sta sio::DCOMND
@@ -104,7 +104,7 @@ do_flush:
 @flush:
 	sta sio::DUNIT
 
-	lda #sio::Device::D1
+	lda #sio::Device::DISK
 	sta sio::DDEVIC
 
 	lda #sio::Command::WRITE

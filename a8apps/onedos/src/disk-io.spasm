@@ -1,10 +1,10 @@
 .import "./public.spasm"
-sio = .import "./lib/sio.spasm"
-cio = .import "./lib/cio.spasm"
+.import "atari/sio" sio
+.import "atari/cio" cio
 
 .import "./enter-exit.spasm"
 
-.dbgchannel "!diskio"
+.rtchannel "!diskio"
 
 .code
 
@@ -17,7 +17,7 @@ cio = .import "./lib/cio.spasm"
 
 @do_detect:
 	; TODO: We're assuming Atari DOS File System on a single density.
-	.dbgtrace "TODO: Detect drive ", x
+	.rttrace "TODO: Detect drive ", .x
 	lda #1
 	sta DRIVES,x
 	rts
@@ -32,7 +32,7 @@ cio = .import "./lib/cio.spasm"
 ;   cio::ICSPRZ -> sector number (1-65535)
 .export write_sector:
 	sec
-	.dbgassert .cpu::cs
+	.rtassert .rt::cs
 	bcs do_io
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
@@ -45,7 +45,7 @@ cio = .import "./lib/cio.spasm"
 ;   cio::ICSPRZ -> sector number (1-65535)
 ;
 .export read_sector:
-	.dbgtrace "read_sector into ", .cpu::a + .cpu::x * 256, " from drive ", .peek(cio::ICDNOZ), " sector ", .dpeek(cio::ICSPRZ)
+	.rttrace "read_sector into ", .rt::a + .rt::x * 256, " from drive ", .rt::byte(cio::ICDNOZ), " sector ", .rt::word(cio::ICSPRZ)
 	clc
 	.if * != do_io
 		.error "read_sector fall through broken"
@@ -63,7 +63,7 @@ cio = .import "./lib/cio.spasm"
 ;   cio::ICSPRZ -> sector number (1-65535)
 ;
 do_io:
-	.dbgtrace "do_io ", .cpu::c, " ", .cpu::a + .cpu::x * 256
+	.rttrace "do_io ", .rt::c, " ", .rt::a + .rt::x * 256
 	php
 	pha
 	txa
@@ -79,7 +79,7 @@ do_io:
 
 	lda #sio::Command::READ
 	ldx #sio::Direction::DEVICE_TO_COMPUTER
-	.dbgassert .cpu::cc
+	.rtassert .rt::cc
 	bcc @perform_io
 
 @write:
@@ -88,8 +88,8 @@ do_io:
 
 @perform_io:
 	sta sio::DCOMND
-	sta sio::DSTATS
-	lda #sio::Device::D1
+	stx sio::DSTATS
+	lda #sio::Device::DISK
 	sta sio::DDEVIC
 	ldx cio::ICDNOZ
 	stx sio::DUNIT
@@ -115,13 +115,13 @@ do_io:
 	lda #7 ; Timeout value used by the OS itself
 	sta sio::DTIMLO
 
-	.dbgtrace \
+	.rttrace \
 		"JSIO ", \
-		"device: ", .peek(sio::DDEVIC), \
-		", unit: ", .peek(sio::DUNIT), \
-		", cmd: ", .peek(sio::DCOMND), \
-		", sector: ", .dpeek(sio::DAUX1), \
-		", buffer: ", .dpeek(sio::DBUFLO)
+		"device: ", .rt::byte(sio::DDEVIC), \
+		", unit: ", .rt::byte(sio::DUNIT), \
+		", cmd: ", .rt::byte(sio::DCOMND), \
+		", sector: ", .rt::word(sio::DAUX1), \
+		", buffer: ", .rt::word(sio::DBUFLO)
 	jsr JSIO
 	bmi @error
 	rts
@@ -149,7 +149,7 @@ do_io:
 	beq @in_buffer
 
 @not_in_buffer:
-	.dbgtrace "Unbuffered read_sector ", .dpeek(cio::ICSPRZ), " from drive ", .peek(cio::ICDNOZ)
+	.rttrace "Unbuffered read_sector ", .rt::word(cio::ICSPRZ), " from drive ", .rt::byte(cio::ICDNOZ)
 	lda #<buffer
 	ldx #>buffer
 	jsr read_sector

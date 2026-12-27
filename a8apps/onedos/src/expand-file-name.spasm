@@ -1,0 +1,332 @@
+.import "spasm/branch" { kne, keq, blt, ble }
+.import "atari/cio" cio
+.import "./enter-exit.spasm" { error_invalid_file_name, error_invalid_device_no }
+.import "./public.spasm" { CURDRV }
+
+
+.library
+
+; The longest specification scanned, terminator excluded.
+MAX_SPEC_LENGTH = 64
+
+.group
+.code
+
+.group
+
+;; Parse drive number and expand file name
+;;
+;; @in:
+;;   `(cio::ziocb::buffer)`: Pointer to the file specification ("D2:NAME.EXT")
+;;
+;; @success:
+;;   `cio::ziocb::device_no` : Drive number (1-15); a bare "D:" is the current drive
+;;   `file_name`             : Expanded file name (11 bytes, name and extension padded with spaces)
+;;   `(cio::ziocb::buffer),y`: Pointer to first character in file name string that was not consumed
+;;
+;; @failure:
+;;   `INVALID_DEVICE_NO`: The drive is not a digit or a letter up to O
+;;   `INVALID_FILE_NAME`: Indicates that the provided file name is invalid
+;;
+.export parse_drive_number_and_expand_file_name:
+	ldy #1 ; Point past the initial 'D'
+	lda (cio::ziocb::buffer),y
+	cmp #':'
+	bne @parse_drive
+	dey
+	lda #0
+	keq @skip_colon
+
+	; Parse drive number
+@parse_drive:
+	sec
+	sbc #'0'
+	cmp #10
+	blt @skip_colon
+
+	sbc #'A' - '1'
+	ble @invalid_drive
+	cmp #16
+	blt @skip_colon
+
+@invalid_drive:
+	.rttrace "Invalid drive: ", .rt::text(.rt::word(cio::ziocb::buffer), 64, until: '\n')
+	jmp error_invalid_device_no
+
+@skip_colon:
+	cmp #0
+	bne @not_current_drive
+	lda CURDRV
+@not_current_drive:
+	sta cio::ziocb::device_no
+	iny
+	lda (cio::ziocb::buffer),y
+	cmp #':'
+	bne @invalid_drive
+
+	iny
+	.rttrace "Parsed drive number: ", .rt::byte(cio::ziocb::device_no)
+	.rtassert .rt::byte(cio::ziocb::device_no) < 16 && .rt::byte(cio::ziocb::device_no) > 0, "Parsed drive number is out of range"
+	; Fall through to expand file name
+
+.endgroup
+
+;; Expand file name
+;;
+;; @in:
+;;   `(cio::ziocb::buffer),y`: Pointer to file name string
+;;
+;; @success:
+;;   `file_name`             : Expanded file name (11 bytes, name and extension padded with spaces)
+;;   `(cio::ziocb::buffer),y`: Pointer to first character in file name string that was not consumed
+;;
+;; @failure:
+;;   `INVALID_FILE_NAME`: Indicates that the provided file name is invalid
+;;
+
+.export expand_file_name:
+	; Clear file name buffer
+	lda #' '
+	ldx #10
+@clear_loop:
+	sta file_name,x
+	dex
+	bpl @clear_loop
+
+	; Prepare to parse file name
+	inx
+	lda #8
+	sta part_length
+	dey
+
+@check_next_char:
+	iny
+	cpy #MAX_SPEC_LENGTH + 1
+	beq @invalid_file_name
+	lda (cio::ziocb::buffer),y
+
+	cmp #'.'
+	beq @part_done
+
+	cmp #'_'
+	beq @ok
+
+	cmp #'?'
+	beq @ok
+
+	cmp #'*'
+	beq @expand_star
+
+	cmp #'@'
+	bcc @not_letter
+	cmp #'Z' + 1
+	bcc @ok
+
+@not_letter:
+	cmp #'0'
+	bcc @all_done
+	cmp #'9' + 1
+	bcs @all_done
+
+@ok:
+	cpx part_length
+	beq @check_next_char
+	sta file_name,x
+	inx
+	kne @check_next_char
+
+@part_done:
+	cpx #0
+	beq @invalid_file_name
+	lda part_length
+	cmp #3
+	beq @all_done
+	ldx #8
+	lda #3
+	sta part_length
+	kne @check_next_char ; Always taken
+
+@expand_star:
+	cpx part_length
+	beq @check_next_char
+	lda #'?'
+	sta file_name,x
+	inx
+	kne @expand_star ; Always taken
+
+@all_done:
+	cpx #0
+	beq @invalid_file_name
+	.rttrace "Expanded file name: ", .rt::text(.rt::word(cio::ziocb::buffer), 64, until: '\n'), " -> ", .rt::text(file_name, 11)
+	rts
+
+@invalid_file_name:
+	.rttrace "Invalid file name: ", .rt::text(.rt::word(cio::ziocb::buffer), 64, until: '\n'), ". Parsed so far: ", .rt::text(file_name, 11)
+	jmp error_invalid_file_name
+
+; ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+;
+; is_path_separator:
+; 	cmp #'/'
+; 	beq @end
+; 	cmp #':'
+; 	beq @end
+; 	cmp #'>'
+; @end:
+; 	rts
+
+.endgroup
+
+.group
+.bss
+;; The expanded file name: 8 name and 3 extension characters, space padded
+.export file_name: .res 11
+.endgroup
+
+.group
+.bss
+part_length: .res 1
+.endgroup
+
+; The fake owns the zero page the routine touches, so the test never
+; depends on where the OS keeps ZIOCB.
+.mock "atari/cio"
+	.library
+
+	.group
+	.zeropage
+	buffer_: .res 2
+	device_no_: .res 1
+	.endgroup
+
+	.export .scope ziocb
+		buffer := buffer_, size: 2
+		device_no := device_no_
+	.endscope
+.endmock
+
+; DOSPUB sits at a fixed address the test host has no reason to keep free.
+.mock "./public.spasm"
+	.library
+
+	.group
+	.bss
+	.export CURDRV: .res 1
+	.endgroup
+.endmock
+
+.mock "./enter-exit.spasm"
+	.library
+
+	.group
+	.code
+	.export error_invalid_file_name:
+		ldy #165
+		rts
+	.export error_invalid_device_no:
+		ldy #160
+		rts
+	.endgroup
+.endmock
+
+.test "expands file name"
+	test "FILE.EXT", "FILE    EXT"
+
+	test "*.*", "???????????"
+	test "*.EXT", "????????EXT"
+	test "NAME.*", "NAME    ???"
+	test "**.EXT", "????????EXT"
+	test "NAME.**", "NAME    ???"
+
+	test "FILE.EXT,", "FILE    EXT"
+
+	test "invalid", expect_error: 1
+	test "", expect_error: 1
+	test ".", expect_error: 1
+
+	test "AVERYLONGNAME", "AVERYLON   "
+	test "AVERYLONGNAME.EXT", "AVERYLONEXT"
+	test "LONG.EXTENSION", "LONG    EXT"
+
+	test "A_NAME_THAT_IS_ALMOST_TOO_LOOOOOOOOOOOOOOOOONG_BUT_NOT_QUITE.EXT", "A_NAME_TEXT"
+	test "A_NAME_THAT_IS_WAY_TOO_LOOOOOOOOOOOOOOOOONOOOOOOOOOOOOOOOOOOOOONG", expect_error: 1
+
+	test "@WEIRD_C.EXT", "@WEIRD_CEXT"
+	test "[", expect_error: 1
+	test "/", expect_error: 1
+	test ":", expect_error: 1
+	test ">", expect_error: 1
+
+	.macro test name: .is_string, expected: .is_string = "", expect_error: .is_one_of(expect_error, 0, 1) = 0
+		.push .segment()
+		.rodata
+		name_addr: .byte name, "\n"
+		.segment .pop()
+
+		lda #<name_addr
+		sta cio::ziocb::buffer
+		lda #>name_addr
+		sta cio::ziocb::buffer + 1
+		ldy #0
+		jsr expand_file_name
+
+		.if expect_error
+			.rtassert .y == 165
+		.else
+			.rtassert .y != 165, "\"", name, "\" was rejected"
+			.rtassert .rt::text(file_name, 11) == expected
+		.endif
+	.endmacro
+.endtest
+
+.test "parses the drive number"
+	lda #3
+	sta CURDRV
+
+	test "D2:FILE.EXT", 2, "FILE    EXT"
+	test "D9:A", 9, "A          "
+
+	; No number, or 0, is the current drive
+	test "D:FILE.EXT", 3, "FILE    EXT"
+	test "D0:FILE.EXT", 3, "FILE    EXT"
+
+	; Letters name the drives past 9: A is 1, O is 15
+	test "DA:X", 1, "X          "
+	test "DJ:X", 10, "X          "
+	test "DO:X", 15, "X          "
+	test "DP:X", expect_error: 160
+
+	test "D2FILE.EXT", expect_error: 160
+	test "D;:X", expect_error: 160
+	test "D2:", expect_error: 165
+
+	.macro test (
+			spec: .is_string,
+			drive: .is_int = 0,
+			expected: .is_string = "",
+			.kwonly
+			expect_error: .is_one_of(expect_error, 0, 160, 165) = 0
+		)
+		.push .segment()
+		.rodata
+		spec_addr: .byte spec, "\n"
+		.segment .pop()
+
+		lda #<spec_addr
+		sta cio::ziocb::buffer
+		lda #>spec_addr
+		sta cio::ziocb::buffer + 1
+		lda #$FF
+		sta cio::ziocb::device_no
+		jsr parse_drive_number_and_expand_file_name
+
+		.if expect_error
+			.rtassert .y == expect_error
+		.else
+			.rtassert .y < 160, "\"", spec, "\" was rejected"
+			.rtassert .rt::byte(cio::ziocb::device_no) == drive
+			.rtassert .rt::text(file_name, 11) == expected
+		.endif
+	.endmacro
+.endtest
+

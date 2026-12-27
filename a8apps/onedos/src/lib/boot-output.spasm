@@ -29,7 +29,7 @@
 	load_end:
 
 		; Pad the image out to the full three sectors
-		.res .integer(load_address) + BOOT_SECTORS * 128 - .integer(*)
+		.res .int(load_address) + BOOT_SECTORS * 128 - .int(*)
 
 	.org load_end
 		.emplace "BSS"

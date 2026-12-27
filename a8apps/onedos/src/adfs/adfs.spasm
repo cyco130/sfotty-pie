@@ -1,5 +1,2 @@
-.import "./open.spasm"
-.import "./read.spasm"
-
-.export open
-.export read
+.export .import "./open.spasm"
+.export .import "./read.spasm"

@@ -84,24 +84,42 @@ function patch(
 }
 
 /**
- * The "No DOS" boot loader: three boot sectors that print a message and
- * return a boot error. The sector-link offset describes the disk it ships
- * on - the loader reads it back to learn the sector size.
+ * The ADFS boot loader as configured for the disk it ships on. One loader,
+ * two configurations: `hasDos: false` boots as "No DOS" (three boot sectors
+ * that print a message and return a boot error), `hasDos: true` loads the
+ * DOS image stored as a file starting at `dosFirstSector`. The boot params
+ * are patched rather than assembled in because they describe the *disk*,
+ * not the loader.
  */
-export async function buildNoDosLoader(): Promise<Uint8Array> {
-	return (await buildNoDosLoaderResult()).boot;
-}
-
-async function buildNoDosLoaderResult(): Promise<{
-	boot: Uint8Array;
-	debugInfo: DebugInfo;
-}> {
+async function buildAdfsBootLoaderResult(
+	config: { hasDos: false } | { hasDos: true; dosFirstSector: number },
+): Promise<{ boot: Uint8Array; debugInfo: DebugInfo }> {
 	const { output, symbols, debugInfo } = await build(
-		"src/boot-loaders/adfs-boot-stub.spasm",
+		"src/boot-loaders/adfs-boot.spasm",
 	);
 	const boot = new Uint8Array(output);
+	patch(boot, symbols, "boot_drive", 0x31); // SIO device: disk (D1:)
+	patch(boot, symbols, "link_mask", 0x03); // Atari DOS: 6-bit file numbers
 	patch(boot, symbols, "sector_link_offset", SECTOR_LINK_OFFSET);
+	if (config.hasDos) {
+		patch(boot, symbols, "has_dos", 1); // DOS present, 128-byte sectors
+		patch(
+			boot,
+			symbols,
+			"dos_file_first_sector",
+			config.dosFirstSector & 0xff,
+			(config.dosFirstSector >> 8) & 0xff,
+		);
+	} else {
+		patch(boot, symbols, "has_dos", 0);
+		patch(boot, symbols, "dos_file_first_sector", 0, 0);
+	}
 	return { boot, debugInfo };
+}
+
+/** The "No DOS" boot loader: the ADFS loader with the DOS presence flag off. */
+export async function buildNoDosLoader(): Promise<Uint8Array> {
+	return (await buildAdfsBootLoaderResult({ hasDos: false })).boot;
 }
 
 /** A bootable single-density disk with no DOS on it. */
@@ -122,29 +140,8 @@ export async function buildDos(): Promise<Uint8Array> {
 export async function buildAdfsBootLoader(
 	dosFirstSector: number,
 ): Promise<Uint8Array> {
-	return (await buildAdfsBootLoaderResult(dosFirstSector)).boot;
-}
-
-async function buildAdfsBootLoaderResult(dosFirstSector: number): Promise<{
-	boot: Uint8Array;
-	debugInfo: DebugInfo;
-}> {
-	const { output, symbols, debugInfo } = await build(
-		"src/boot-loaders/adfs-boot.spasm",
-	);
-	const boot = new Uint8Array(output);
-	patch(boot, symbols, "boot_drive", 0x31); // SIO device: disk (D1:)
-	patch(boot, symbols, "link_mask", 0x03); // Atari DOS: 6-bit file numbers
-	patch(boot, symbols, "has_dos", 1); // DOS present, 128-byte sectors
-	patch(
-		boot,
-		symbols,
-		"dos_file_first_sector",
-		dosFirstSector & 0xff,
-		(dosFirstSector >> 8) & 0xff,
-	);
-	patch(boot, symbols, "sector_link_offset", SECTOR_LINK_OFFSET);
-	return { boot, debugInfo };
+	return (await buildAdfsBootLoaderResult({ hasDos: true, dosFirstSector }))
+		.boot;
 }
 
 /**
@@ -162,9 +159,10 @@ export async function buildOneDosDisk(): Promise<{
 }> {
 	const { output: dos, debugInfo: dosDebug } = await build("src/dos.spasm");
 	const files = planFiles([{ name: "ONEDOS.DOS", data: dos }]);
-	const { boot, debugInfo: bootDebug } = await buildAdfsBootLoaderResult(
-		files[0]!.sectors[0]!,
-	);
+	const { boot, debugInfo: bootDebug } = await buildAdfsBootLoaderResult({
+		hasDos: true,
+		dosFirstSector: files[0]!.sectors[0]!,
+	});
 	return {
 		image: buildDiskImage(boot, files),
 		files,
@@ -177,7 +175,7 @@ export async function buildOneDosDisk(): Promise<{
 // boot and arm the debug records in one drop.
 if (process.argv[1] === import.meta.filename) {
 	const [noDos, dosResult, onedos] = await Promise.all([
-		buildNoDosLoaderResult(),
+		buildAdfsBootLoaderResult({ hasDos: false }),
 		build("src/dos.spasm"),
 		buildOneDosDisk(),
 	]);

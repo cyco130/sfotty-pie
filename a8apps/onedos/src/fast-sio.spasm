@@ -1,4 +1,4 @@
-sio = .import "./lib/sio.spasm"
+.import "atari/sio" sio
 
 .code
 

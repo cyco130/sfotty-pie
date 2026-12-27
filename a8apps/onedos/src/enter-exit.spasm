@@ -1,9 +1,12 @@
 .import "./public.spasm"
 .import "./lib/error.spasm"
-cio = .import "./lib/cio.spasm"
+.import "atari/cio" cio
+
+.library
 
 .export enter_cio
 
+.group
 .code
 
 enter_cio:
@@ -12,41 +15,43 @@ enter_cio:
 	inx
 	stx sp_save
 	ldy #Error::INVALID_DEVICE_NO
-	sty cio::ICSTAZ
+	sty cio::ziocb::status
 	rts
 
 .export error_bad_disk: ; 173
-	inc cio::ICSTAZ
-; --------: 172
-	inc cio::ICSTAZ
+	inc cio::ziocb::status
+; ----------------------: 172
+	inc cio::ziocb::status
 .export error_invalid_point: ; 171
-	inc cio::ICSTAZ
+	inc cio::ziocb::status
 .export error_file_not_found: ; 170
-	inc cio::ICSTAZ
+	inc cio::ziocb::status
 .export error_directory_full: ; 169
-	inc cio::ICSTAZ
+	inc cio::ziocb::status
 .export error_invalid_command: ; 168
-	inc cio::ICSTAZ
+	inc cio::ziocb::status
 .export error_permission_denied: ; 167
-	inc cio::ICSTAZ
+	inc cio::ziocb::status
 .export error_invalid_point_length: ; 166
-	inc cio::ICSTAZ
+	inc cio::ziocb::status
 .export error_invalid_file_name: ; 165
-	inc cio::ICSTAZ
+	inc cio::ziocb::status
 .export error_file_no_mismatch: ; 164
-	inc cio::ICSTAZ
+	inc cio::ziocb::status
 .export error_fatal_io: ; 163
-	inc cio::ICSTAZ
+	inc cio::ziocb::status
 .export error_disk_full: ; 162
-	inc cio::ICSTAZ
+	inc cio::ziocb::status
 .export error_too_many_open_files: ; 161
-	inc cio::ICSTAZ
+	inc cio::ziocb::status
 .export error_invalid_device_no: ; 160
 	ldx sp_save
 	txs
-	ldy cio::ICSTAZ
+	ldy cio::ziocb::status
 	rts
 
 .export error_in_y:
-	sty cio::ICSTAZ
+	sty cio::ziocb::status
 	jmp error_invalid_device_no
+
+.endgroup

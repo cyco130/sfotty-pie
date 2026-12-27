@@ -153,6 +153,15 @@ Searching for a buffer slot:
 - Dirty, non-system slots
 - Dirty, system slots
 
+## Per-channel state
+
+- SDFS read requires:
+  - Sector map address (2 bytes)
+  - File offset (3 bytes?)
+- ADFS read requires:
+  - Sector address (2 bytes)
+  - Sector offset (1 byte)
+
 ## Current directory state
 
 ## Per-drive state

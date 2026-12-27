@@ -1,30 +1,27 @@
-; Ragtime Snake - scaffold. Proof of life: plays the song, one player tick
-; per frame, and starts it over when it ends. Replace with an actual game.
+; Ragtime Snake - scaffold
 
-.import "./xex.spasm"
-player = .import "./music-player.spasm"
-music = .import "./music.spasm"
-
-output_xex start, $2000
+.import "./music-player.spasm" player
+.import "./music.spasm" music
 
 RTCLOK := $14
 
 .code
-start:
+
+.export start:
 	jsr start_song
 
 main_loop:
-
 	lda RTCLOK
-	wait_vbl:
-		cmp RTCLOK
+
+wait_vbl:
+	cmp RTCLOK
 	beq wait_vbl
 
 	jsr player::tick
 	bcc main_loop
-		jsr start_song
+	jsr start_song
 
-jmp main_loop
+	jmp main_loop
 
 ; Point the player at the song's four section lists and start from the top.
 start_song:
@@ -48,4 +45,4 @@ start_song:
 	lda #>music::channel_4_sections
 	sta player::sections + 7
 
-jmp player::init
+	jmp player::init

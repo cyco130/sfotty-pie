@@ -1985,12 +1985,22 @@ function evaluateBuiltin(
 		return constructAddress(base, attributes, "`.addr`", span, env);
 	}
 
-	// The higher-order trio, exercising first-class functions: `.map(list,
+	// The higher-order family, exercising first-class functions: `.map(list,
 	// fn)`, `.filter(list, fn)` (numeric predicate), `.reduce(list, fn,
-	// initial?)` (initial defaults to the first element). Element-wise
+	// initial?)` (initial defaults to the first element), and the
+	// quantifiers `.every`/`.some` (numeric predicate, 1/0). Element-wise
 	// deferral: `.map` carries unresolved elements through; `.filter` and
-	// `.reduce` defer whole (their shape/result depends on every element).
-	if (name === "map" || name === "filter" || name === "reduce") {
+	// `.reduce` defer whole (their shape/result depends on every element);
+	// `.every`/`.some` answer by dominance - a resolved element that decides
+	// the verdict decides it while other elements are still unresolved,
+	// which is sound per pass and lets expressions settle earlier.
+	if (
+		name === "map" ||
+		name === "filter" ||
+		name === "reduce" ||
+		name === "every" ||
+		name === "some"
+	) {
 		const arityOk =
 			name === "reduce"
 				? expr.args.length === 2 || expr.args.length === 3
@@ -2050,6 +2060,26 @@ function evaluateBuiltin(
 				if (numeric !== 0n) kept.push(element);
 			}
 			return { type: "list", entries: kept };
+		}
+
+		if (name === "every" || name === "some") {
+			let settled = true;
+			for (const element of entries) {
+				if (element === undefined) {
+					settled = false;
+					continue;
+				}
+				const verdict = applyPositional(fnValue, [element], env, span, display);
+				if (verdict === undefined) {
+					settled = false;
+					continue;
+				}
+				const numeric = asNumber(verdict, expr.args[1]!, env);
+				if (numeric === undefined) return undefined;
+				if (name === "some" ? numeric !== 0n : numeric === 0n)
+					return name === "some" ? 1n : 0n;
+			}
+			return settled ? (name === "some" ? 0n : 1n) : undefined;
 		}
 
 		// reduce

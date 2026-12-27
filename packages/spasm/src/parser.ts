@@ -1696,6 +1696,8 @@ class Parser {
 			case "map":
 			case "filter":
 			case "reduce":
+			case "every":
+			case "some":
 			case "addressing_mode_name":
 			case "operand_value": {
 				this.#consume();
@@ -3712,6 +3714,8 @@ export const BUILTIN_NAMES = [
 	"map",
 	"filter",
 	"reduce",
+	"every",
+	"some",
 	"rt_byte",
 	"rt_word",
 	"rt_int",

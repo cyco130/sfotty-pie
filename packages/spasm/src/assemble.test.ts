@@ -4723,7 +4723,7 @@ describe(".range and .entries", () => {
 	});
 });
 
-describe("map, filter, reduce", () => {
+describe("map, filter, reduce, every, some", () => {
 	test(".map applies a function per element", () => {
 		const { bytes, messages } = asm(
 			"DOUBLE(v) = v * 2\nT = { 1, 2, 3 }\n.byte .map(T, DOUBLE)\n",
@@ -4774,6 +4774,54 @@ describe("map, filter, reduce", () => {
 		);
 		expect(messages).toEqual([]);
 		expect(bytes).toEqual([4, 6]);
+	});
+
+	test(".every and .some answer the quantifiers, empty lists included", () => {
+		const { bytes, messages } = asm(
+			"ODD(v) = v % 2\n" +
+				".byte .every({ 1, 3, 5 }, ODD), .every({ 1, 2 }, ODD), .every({}, ODD)\n" +
+				".byte .some({ 2, 3 }, ODD), .some({ 2, 4 }, ODD), .some({}, ODD)\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([1, 0, 1, 1, 0, 0]);
+	});
+
+	test("forward-referenced elements settle through the quantifiers", () => {
+		const { bytes, messages } = asm(
+			"ODD(v) = v % 2\n.byte .every(T, ODD), .some(T, ODD)\n" +
+				"T = { later, 3 }\nlater = 1\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([1, 1]);
+	});
+
+	test("dominance: a decisive resolved element answers around an unresolved one", () => {
+		// Defer-whole would leave both conditions circular (the unresolved
+		// element needs the `.if` body's own definition); dominance answers
+		// from the decisive resolved element and the pass settles.
+		const { bytes, messages } = asm(
+			"ODD(v) = v % 2\n" +
+				".if .some({ 1, LATER }, ODD)\nFOO = 1\n.endif\n" +
+				".if !.every({ 2, OTHER }, ODD)\nBAR = 2\n.endif\n" +
+				"LATER = FOO\nOTHER = BAR\n.byte FOO, BAR\n",
+		);
+		expect(messages).toEqual([]);
+		expect(bytes).toEqual([1, 2]);
+	});
+
+	test(".every/.some type errors match the family", () => {
+		expect(asm("F(v) = v\n.byte .every(5, F)\n").messages).toEqual([
+			"`.every` takes a list, not an integer",
+		]);
+		expect(asm(".byte .some({ 1 }, 5)\n").messages).toEqual([
+			"`.some` takes a function, not an integer",
+		]);
+		expect(asm('S(v) = "x"\n.byte .every({ 1 }, S)\n').messages).toEqual([
+			"Expected an integer, got a string",
+		]);
+		expect(asm(".byte .some({ 1 })\n").messages).toEqual([
+			"`.some` takes 2 arguments, got 1",
+		]);
 	});
 
 	test("type errors: non-list, non-function, non-numeric predicate", () => {

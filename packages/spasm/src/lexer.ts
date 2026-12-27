@@ -111,6 +111,8 @@ export const DOT_KEYWORDS = [
 	"map",
 	"filter",
 	"reduce",
+	"every",
+	"some",
 	"operand_value",
 	"addressing_mode_name",
 	"null",

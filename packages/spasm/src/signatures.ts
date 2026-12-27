@@ -830,6 +830,20 @@ const SPECS: SignatureSpec[] = [
 		returns: "any",
 	},
 	{
+		name: "every",
+		kind: "builtin",
+		params: [p("list", "list"), p("predicate", "function")],
+		doc: "1 if the predicate accepts every element (an empty list passes); a resolved rejection decides while other elements are unresolved.",
+		returns: "integer",
+	},
+	{
+		name: "some",
+		kind: "builtin",
+		params: [p("list", "list"), p("predicate", "function")],
+		doc: "1 if the predicate accepts an element (an empty list fails); a resolved acceptance decides while other elements are unresolved.",
+		returns: "integer",
+	},
+	{
 		name: "sum",
 		kind: "builtin",
 		params: [p("list", "list", "integers")],

@@ -1,6 +1,6 @@
 /* oxlint-disable no-console -- logging every event to the console is this probe's whole job */
 import { useEffect, useRef } from "preact/hooks";
-import { useHead } from "../../head.ts";
+import { pageHead } from "../../head.ts";
 import { messages } from "../../messages.ts";
 
 // /labs/keyboard - a scratch page for observing raw keyboard/composition events.
@@ -68,9 +68,9 @@ function describeComposition(event: CompositionEvent): string {
 	return `data=${quote(event.data)}`;
 }
 
-export default function KeyboardLabPage() {
-	useHead({ title: messages.pages.keyboard.title });
+export const head = pageHead({ title: messages.pages.keyboard.title });
 
+export default function KeyboardLabPage() {
 	const fieldRef = useRef<HTMLInputElement>(null);
 	const preventRef = useRef<HTMLInputElement>(null);
 	const clearFieldRef = useRef<HTMLInputElement>(null);

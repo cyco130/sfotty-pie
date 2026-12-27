@@ -1,3 +1,4 @@
+import { useParams } from "@bartokjs/preact";
 import {
 	canonicalize,
 	CART_TYPES,
@@ -24,6 +25,7 @@ import type { EmulatorHost } from "../../../host.ts";
 import type { ImageEntry, ImageSlot } from "../../../images/metadata.ts";
 import { messages } from "../../../messages.ts";
 import { navigate } from "../../../navigate.ts";
+import type { Levels } from "../../../routes.gen.ts";
 import { useEmu } from "./emu-context.ts";
 import { PanelFrame } from "./panel-frame.tsx";
 
@@ -291,18 +293,13 @@ function AttachToDrive({ host, id }: { host: EmulatorHost; id: string }) {
 	);
 }
 
-export default function LibraryItemPanel({ id: rawId }: { id: string }) {
+export default function LibraryItemPanel() {
+	// Already percent-decoded by the router.
+	const { id } = useParams<Levels["a8/emu/library--[id].page"]>();
 	const { host } = useEmu();
 	const [ready, setReady] = useState(false);
 	useEffect(() => void readyLibrary().then(() => setReady(true)), []);
 	const back = backTarget();
-
-	let id = rawId;
-	try {
-		id = decodeURIComponent(rawId);
-	} catch {
-		/* keep the raw id if it isn't valid percent-encoding */
-	}
 
 	// Detect well-known firmware from the bytes - only OS/cartridge images can
 	// be one, so other types skip the (potentially large) read. The same read

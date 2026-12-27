@@ -1,3 +1,4 @@
+import { useParams } from "@bartokjs/preact";
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import { commands, type Command, labelOf } from "../../../commands.ts";
 import { Icon } from "../../../icon.tsx";
@@ -14,6 +15,7 @@ import { setCapturingKeys } from "../../../keyboard.ts";
 import { LayoutWarning } from "../../../keys.tsx";
 import { messages } from "../../../messages.ts";
 import { navigate } from "../../../navigate.ts";
+import type { Levels } from "../../../routes.gen.ts";
 import { useEmu } from "./emu-context.ts";
 import { PanelFrame } from "./panel-frame.tsx";
 
@@ -106,7 +108,8 @@ function Segments({
 	);
 }
 
-export default function KeyCommandPanel({ command: raw }: { command: string }) {
+export default function KeyCommandPanel() {
+	const { command: raw } = useParams<Levels["a8/emu/keys--[command].page"]>();
 	const { host } = useEmu();
 	const [code, setCode] = useState("");
 	const [mods, setMods] = useState<Record<ModName, Tri>>({

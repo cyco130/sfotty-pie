@@ -1,46 +1,12 @@
 import { execSync } from "node:child_process";
-import { readdir, rename, rmdir } from "node:fs/promises";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { pages } from "@bartokjs/preact/vite";
 import mdx from "@mdx-js/rollup";
 import preact from "@preact/preset-vite";
 import basicSsl from "@vitejs/plugin-basic-ssl";
 import tailwindcss from "@tailwindcss/vite";
-import { defineConfig, type Plugin } from "vite";
+import { vavite } from "vavite";
+import { defineConfig } from "vite";
 import { firmwareLibrary } from "./firmware-library-plugin.ts";
-
-// Rename each prerendered `<route>/index.html` on disk to a flat `<route>.html`
-// (leaving the root `index.html` alone), removing the now-empty directory.
-// Cloudflare Pages derives its trailing-slash behaviour from the file layout: a
-// directory-style `a8/docs/index.html` makes `/a8/docs/` canonical and
-// redirects `/a8/docs` -> `/a8/docs/`, whereas a flat `a8/docs.html` makes
-// `/a8/docs` canonical and redirects the other way - which is what we want.
-// Done in `writeBundle` (files
-// already on disk) rather than by re-keying the bundle, which desyncs Rollup's
-// emitted-asset bookkeeping and drops the file.
-function flattenPrerenderedHtml(): Plugin {
-	return {
-		name: "flatten-prerendered-html",
-		apply: "build",
-		enforce: "post",
-		async writeBundle(options, bundle) {
-			const outDir = options.dir ?? "dist";
-			for (const fileName of Object.keys(bundle)) {
-				if (fileName === "index.html") continue;
-				if (!fileName.endsWith("/index.html")) continue;
-				const dir = fileName.slice(0, -"/index.html".length);
-				await rename(
-					path.join(outDir, fileName),
-					path.join(outDir, `${dir}.html`),
-				);
-				// Drop the directory if flattening emptied it (nested doc pages
-				// may leave sibling files behind, so only remove when empty).
-				const abs = path.join(outDir, dir);
-				if ((await readdir(abs)).length === 0) await rmdir(abs);
-			}
-		},
-	};
-}
 
 // The commit the build was made from, surfaced in the UI to identify manual
 // deployments. Marked `-dirty` when the tree has uncommitted changes, and
@@ -55,8 +21,15 @@ function gitHash(): string {
 	}
 }
 
+// The pages that are rendered to real markup at build time and hydrated: the
+// landing page and the docs subapp, which are prose with no browser-only APIs.
+// Every other page is client-rendered - the emulator needs a browser, and the
+// server build never even loads its modules.
+function isHydrated(pattern: string): boolean {
+	return pattern === "/" || pattern.startsWith("/a8/docs");
+}
+
 export default defineConfig({
-	appType: "spa",
 	// Build-time constant: replaces `import.meta.env.GIT_HASH` in the source.
 	define: { "import.meta.env.GIT_HASH": JSON.stringify(gitHash()) },
 	// basicSsl serves dev over HTTPS so the page is a secure context on a LAN
@@ -70,24 +43,29 @@ export default defineConfig({
 	// automatic JSX runtime to match the rest of the app.
 	plugins: [
 		{ ...mdx({ jsxImportSource: "preact" }), enforce: "pre" },
-		// Build-time prerender of the docs subapp only. The build-time entry
-		// (src/prerender.tsx, referenced explicitly so it never ships to the
-		// browser) emits real markup for /a8/docs* and an empty shell for
-		// everything else, including `/` which the plugin always writes into
-		// index.html - keeping index.html a neutral SPA fallback. `renderTarget`
-		// matches where main.tsx mounts (<main id="app">).
-		preact({
+		preact(),
+		// Bartok Pages: file-system routes from src/routes. The deployment is a
+		// static site (no server at run time), so the build writes every page
+		// without a path parameter as a file - hydrated markup or a
+		// client-rendered shell that carries the page's title and preloads its
+		// chunks, see `isHydrated` above - plus 404.html (the not-found page's
+		// shell) for unknown URLs. Pages with a parameter can't be listed, so
+		// `redirectsFile` writes a shell for each one and a 200 rewrite to it
+		// in dist/client/_redirects (Cloudflare Pages reads that file).
+		pages({
+			mode: (route) => (isHydrated(route.pattern) ? "hydrate" : "client"),
 			prerender: {
-				enabled: true,
-				prerenderScript: fileURLToPath(
-					new URL("./src/prerender.tsx", import.meta.url),
-				),
-				renderTarget: "#app",
-				additionalPrerenderRoutes: ["/a8/docs"],
-				previewMiddlewareEnabled: true,
+				paths: (routes) =>
+					routes
+						.map((route) => route.pattern)
+						.filter((pattern) => !pattern.includes("{")),
+				notFound: true,
+				redirectsFile: true,
 			},
 		}),
-		flattenPrerenderedHtml(),
+		// Runs src/entry.server.ts inside Vite's dev server. The built server
+		// only ever runs during the build, to answer the prerender requests.
+		vavite(),
 		tailwindcss(),
 		basicSsl(),
 		firmwareLibrary(),
@@ -96,13 +74,10 @@ export default defineConfig({
 	// emit them as hashed assets instead of trying to parse them as source.
 	assetsInclude: ["**/*.rom", "**/*.xex", "**/*.atr", "**/*.car"],
 	server: { host: true },
-	// A single-page SPA: index.html is the only entry (Vite's default), so no
-	// rollupOptions.input is needed.
 	build: {
-		// Emit hashed, content-addressed assets under /_app/assets so the
-		// deploy's Nginx can serve them with a long-lived immutable cache
-		// (everything here is fingerprinted, so it's safe to cache forever).
-		assetsDir: "_app/assets",
+		// Hashed, content-addressed assets land under /_app/assets (Bartok
+		// Pages' default `assetsDir`), which the host serves with a long-lived
+		// immutable cache - see public/_headers.
 		// Never inline SVGs as data URIs: the icon sprite is referenced with
 		// `<use href="...#id">`, and browsers don't resolve a #fragment against a
 		// data: URI - it must stay a real (hashed) file. `false` opts out;

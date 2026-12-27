@@ -26,8 +26,13 @@
 	.claim("a word-sized '#immediate' operand",
 		.is_immediate_operand(op) && word(.operand_value(op)))
 
-.export null(op) = op == .claim(".null", op == .null)
+.export null(v) = .claim("`.null`", .is_null(v))
 
 .export defined_segment(n) =
 	.claim("a defined segment name",
 		.is_string(n) && .has_segment(n, declared: 1))
+
+.test "null accepts `.null` and nothing else", static: 1
+	.assert null(.null)
+	.assert !null(0) && !null("") && !null({})
+.endtest

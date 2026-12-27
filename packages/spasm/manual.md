@@ -474,11 +474,11 @@ Nothing leaks into the bare namespace; the binding name itself is define-once, a
 **Destructuring import** - `.import "m" { a, b }` takes exactly the names it lists, under their bare spellings: a splat with a manifest.
 
 ```
-.import "atari/cio" { open, close, Command }
-.import "atari/cio" { println: puts }    ; `name: local` renames
+.import "atari/cio" { open, close, OpenMode }
+.import "atari/cio" { put_line: puts }   ; `name: local` renames
 
-	open #0, #Command::OPEN, #0, spec
-	puts #0, #"hello"
+	open #$10, #OpenMode::INPUT, #0, spec
+	puts #0, "hello"
 ```
 
 A name brings whatever the module exports under it - a symbol, a macro, a scope, or several at once (the macro and symbol namespaces are separate, so they can never collide with each other), and a rename renames every side of it. A name the module does not export is an error, so the pattern can't drift from the module. Defaults (`{ a = 1 }`) are refused here: a module's exports are known, so a missing name is a mistake rather than a fallback. Unused names are reported one by one. Prefixing the statement with `.export` re-exports exactly those names - a curated facade, where a bare `.export .import "m"` would be a barrel.
@@ -508,7 +508,7 @@ The standard `spasm/` modules:
 - `spasm/version` - `VERSION` (string), `MAJOR`/`MINOR`/`PATCH` (integers); `.assert spasm::MAJOR >= 1` gates on the assembler.
 - `spasm/branch` - the relaxing long branches (`jne`/`jeq`/`jcc`/`jcs`/`jmi`/`jpl`/`jvc`/`jvs`), the known-flag jumps (`kne`... - a branch you assert is always taken, asserted under `-g`), and the compare aliases (`bge`/`blt`/`bgt`/`ble`/`bnz`/`bze` and their `j` forms).
 - `spasm/opcodes` - the opcode table as data: one dictionary per mnemonic keyed by addressing mode (`lda::immediate` is `$A9`; keys are `immediate`, `zeropage`, `absolute`, `zeropage_x_indexed`, `absolute_x_indexed`, `zeropage_y_indexed`, `absolute_y_indexed`, `indirect`, `x_indexed_indirect`, `indirect_y_indexed`, `relative`, `accumulator`, `implied` - the `is_..._operand` names where the shape decides, split by width where it doesn't), and the inverse `opcodes` list (`opcodes[$A9]` is `{ mnemonic: "lda", mode: "immediate" }`, `.null` for the undocumented ones). Handy for self-modifying code (`lda #lda::immediate` / `sta patch`) and for tables that describe code.
-- `spasm/is` - standard predicates for contracts and `.assert`, each a `.claim` so it reports and negates well; grown as needed: `byte_sized`/`word_sized` (an integer in `-128..255` / `-32768..65535`, the encoder's immediate latitude), `byte_immediate`/`word_immediate` (an `#n` whose value fits). `.import "spasm/is" is` then `size: is::byte_sized`.
+- `spasm/is` - standard predicates for contracts and `.assert`, each a `.claim` so it reports and negates well; grown as needed: `byte`/`word` (an integer in `-128..255` / `-32768..65535`, the encoder's immediate latitude) and their `unsigned_`/`signed_` halves, `immediate_byte`/`immediate_word` (an `#n` whose value fits), `null` (`.null`, for the optional argument of an `a || is::null(v)` contract), `defined_segment` (a `.define_segment`-ed name). `.import "spasm/is" is` then `size: is::byte`.
 - `spasm/overlap` - `overlap(op1, op2[, size1, size2])` answers whether two operands' data ranges overlap: 0 (they can't), 1 (they do), `.null` (it depends on an index register, a pointer, or an unknown size); `ea(op)` is an operand's run-time effective address for debug expressions; `assert_no_overlap op1, op2` errors on a certain overlap and emits a `.rtassert` on an undecidable one. For copy and move macros; one address space assumed.
 - `spasm/fits` - one operand-fit predicate per mnemonic, for [parameter contracts](#parameter-contracts): `.macro load .operand src: fits::lda` accepts exactly the operands `lda` has a mode for. The shape picks the mode, and the value must suit it: an immediate wants a byte-sized integer (so `#<label` fits and the classic `#label` typo does not), an indexed place with only a zero-page form must encode as zero page, a bare value must be an address (a literal is one through `.operand`; a symbolic integer is the forgotten `#`), and the place must allow the access - `fits::lda` wants it readable, `fits::sta` writable, `fits::inc` both, the indirect forms read the pointer; unknown allows, as for the encoder. Each mnemonic answers from its own modes - `fits::stx` takes `zp,y` but not `abs,y`, `fits::asl` takes `a`, `fits::jmp` takes `(abs)`, branches take an address but no immediate. A failing contract reports "must be an operand usable with 'lda'" and no more - the modes are this manual's business. Zeropage-vs-absolute width and a branch's reach stay the encoder's business. A namespace module: `.import "spasm/fits" fits`.
 - `spasm/operands` - the machinery behind it: `operand_fits(mnemonic, op)` takes a `spasm/opcodes` dictionary and an operand, for predicates over instruction sets the generated module doesn't cover.
@@ -933,12 +933,12 @@ A library can carry its own tests, next to the macros they exercise:
 .library
 .import "spasm/is" is
 
-.export .macro take_byte v: is::byte_sized
+.export .macro take_byte v: is::byte
 	lda #v
 .endmacro
 
 .test "take_byte rejects a word", static: 1
-	.expect "must be a byte-sized integer"
+	.expect "must be a byte"
 	take_byte 300
 .endtest
 

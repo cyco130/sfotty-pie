@@ -1,3 +1,4 @@
+import { Link } from "@bartokjs/preact";
 import type { ComponentChildren } from "preact";
 
 // Shared chrome for the simple link-list index pages (section landings). Real
@@ -28,17 +29,17 @@ export function NavLink({
 }) {
 	if (description === undefined) {
 		return (
-			<a href={href} class="text-neutral-200 underline hover:text-white">
+			<Link href={href} class="text-neutral-200 underline hover:text-white">
 				{children}
-			</a>
+			</Link>
 		);
 	}
 	return (
-		<a href={href} class="group block">
+		<Link href={href} class="group block">
 			<span class="text-neutral-200 underline group-hover:text-white">
 				{children}
 			</span>
 			<span class="mt-0.5 block text-sm text-neutral-500">{description}</span>
-		</a>
+		</Link>
 	);
 }

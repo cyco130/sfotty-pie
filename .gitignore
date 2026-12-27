@@ -133,6 +133,9 @@ dist
 # Packed packages
 *.tgz
 
+# Wrangler's local state (a8-web's `preview` runs `wrangler pages dev`)
+.wrangler
+
 # OS files
 .DS_Store
 .DS_Store?

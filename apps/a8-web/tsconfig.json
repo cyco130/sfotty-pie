@@ -22,7 +22,7 @@
 
 		"target": "es2022",
 		"lib": ["es2022", "dom", "dom.iterable"],
-		"types": ["vite/client"]
+		"types": ["vite/client", "@bartokjs/pages/env"]
 	},
 	"exclude": ["node_modules", "dist"]
 }

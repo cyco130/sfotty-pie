@@ -23,5 +23,5 @@
 			}
 		}
 	],
-	"ignorePatterns": ["pnpm-lock.yaml"]
+	"ignorePatterns": ["pnpm-lock.yaml", "**/*.gen.ts"]
 }

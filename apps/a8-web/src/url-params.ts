@@ -1,4 +1,4 @@
-import { useLocation } from "preact-iso";
+import { useLocation, useNavigate } from "@bartokjs/preact";
 
 /**
  * Two-way bind a set of query-string params to the URL, so view state (a
@@ -10,12 +10,13 @@ import { useLocation } from "preact-iso";
 export function useUrlParams<K extends string>(
 	keys: readonly K[],
 ): [Record<K, string>, (updates: Partial<Record<K, string | null>>) => void] {
-	const { query, path, route } = useLocation();
+	const { current } = useLocation();
+	const navigate = useNavigate();
 	const params = {} as Record<K, string>;
-	for (const key of keys) params[key] = query[key] ?? "";
+	for (const key of keys) params[key] = current.searchParams.get(key) ?? "";
 
 	const set = (updates: Partial<Record<K, string | null>>): void => {
-		const next = new URLSearchParams(query);
+		const next = new URLSearchParams(current.searchParams);
 		for (const key of Object.keys(updates) as K[]) {
 			const value = updates[key];
 			if (value === null || value === undefined || value === "") {
@@ -25,7 +26,12 @@ export function useUrlParams<K extends string>(
 			}
 		}
 		const qs = next.toString();
-		route(qs ? `${path}?${qs}` : path, true); // replace - view state, not history
+		// Replace - view state, not history - and leave scroll and focus alone:
+		// it's a change within the page (typing in a filter box must not blur it).
+		void navigate(qs ? `${current.pathname}?${qs}` : current.pathname, {
+			replace: true,
+			scroll: false,
+		});
 	};
 
 	return [params, set];

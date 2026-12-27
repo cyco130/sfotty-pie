@@ -1,13 +1,15 @@
+import { useLocation } from "@bartokjs/preact";
 import type { ComponentChildren } from "preact";
-import { useLocation } from "preact-iso";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { App } from "../../../app.tsx";
 import { AudioOutput } from "../../../audio.ts";
 import { installDevConsole } from "../../../dev-console.ts";
-import { useHead } from "../../../head.ts";
+import { pageHead } from "../../../head.ts";
 import { EmulatorHost, type SidebarPanel } from "../../../host.ts";
 import { messages } from "../../../messages.ts";
 import { EmuContext } from "./emu-context.ts";
+
+export const head = pageHead({ title: messages.pages.emu.title });
 
 // The audio sink is a page-level singleton - created once and reused across
 // emulator mounts (the machine reboots on re-entry, but the sink doesn't),
@@ -68,7 +70,6 @@ export default function A8EmuLayout({
 }: {
 	children?: ComponentChildren;
 }) {
-	useHead({ title: messages.pages.emu.title });
 	const [state, setState] = useState<BootState>({ kind: "loading" });
 
 	useEffect(() => {
@@ -125,7 +126,7 @@ function EmuShell({
 	host: EmulatorHost;
 	children?: ComponentChildren;
 }) {
-	const { path } = useLocation();
+	const path = useLocation().current.pathname;
 	const primerRef = useRef<HTMLInputElement>(null);
 	const panelOpen = panelFromPath(path) !== null;
 

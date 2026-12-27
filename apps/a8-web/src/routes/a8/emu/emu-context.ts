@@ -9,7 +9,7 @@ export interface EmuContextValue {
 }
 
 // Provided by the emulator layout; consumed by the panel routes (and their
-// content) so they don't prop-drill the host through preact-iso's router.
+// content) so they don't prop-drill the host through the router.
 export const EmuContext = createContext<EmuContextValue | null>(null);
 
 export function useEmu(): EmuContextValue {

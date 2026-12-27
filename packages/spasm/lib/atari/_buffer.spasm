@@ -1,111 +1,126 @@
+; Buffer helpers shared by the Atari I/O libraries (`atari/cio`, `atari/sio`).
+; Private: the underscore keeps it out of the documented surface.
+
+.import "spasm/fits" fits
+
 .library
 
-.export .macro readable_buffer_address .out address, buffer
-	.if .is_string(buffer)
-		.push .segment()
-		.segment "RODATA"
+; A buffer operand whose place is known at assembly time: a plain address or
+; one indexed from a static base. The indirect shapes name a pointer, not the
+; buffer, so they say nothing about it.
+has_static_base(.operand op) =
+	.is_addr(op) ||
+	(.is_x_indexed_operand(op) || .is_y_indexed_operand(op)) && .is_addr(.operand_value(op))
 
-		emitted:
-			.byte buffer, $9B
+base_of(.operand op) = .is_addr(op) ? op : .addr(.operand_value(op))
 
-		.segment .pop()
-	.elseif !.is_simple_operand(buffer) && !.is_indirect_operand(buffer)
-		.error "Buffer must be a string literal, an address label, or an indirect label", buffer
-	.endif
+;; Whether the buffer can be read, as far as the assembler knows: a place
+;; marked `readable: 0` cannot, anything else (a pointer, an unmarked or
+;; unknown place) can.
+.export is_readable(.operand buffer) = .claim(
+	"a readable buffer",
+	!has_static_base(buffer) || .attributes(base_of(buffer))::readable != 0
+)
 
-	address = \
-	  .is_string(buffer) ? .operand(#.integer(emitted)) : \
-	  .is_indirect_operand(buffer) ? .operand_value(buffer) : \
-	  buffer
+;; Whether the buffer can be written, as far as the assembler knows: a place
+;; marked `writable: 0` (ROM, a cartridge segment) cannot, anything else can.
+.export is_writable(.operand buffer) = .claim(
+	"a writable buffer",
+	!has_static_base(buffer) || .attributes(base_of(buffer))::writable != 0
+)
+
+;; The byte count to transfer through `buffer`, as an operand for a word move:
+;; `size` when the caller gave one, else the buffer's own size when it is a
+;; plain address that has one (a label's run, a `size:` attribute) as an
+;; immediate, else `.null` - unknown, the caller's to have set.
+.export buffer_size(.operand buffer, size) =
+	!.is_null(size) ? size :
+	.is_addr(buffer) && !.is_null(.attributes(buffer)::size) ? .immediate_operand(.attributes(buffer)::size) :
+	.null
+
+.export .scope reg
+	_a = .unique("a")
+	_x = .unique("x")
+	_y = .unique("y")
+.endscope
+
+.export is_a(op) = .is_a_operand(op) || op == reg::_a
+.export is_index_register(op) = .is_one_of(op, reg::_x, reg::_y) || .expect("an index register", explain: 1)
+
+.export is_axy(op) =
+		is_a(op) || is_index_register(op)
+
+;; Increment a word at `addr` by one.
+.export .macro incw .operand addr: fits::inc
+	inc addr
+	bne :+
+	inc addr +& 1
+:
 .endmacro
 
-; .export lda = {
-; 	immediate: $A9,
-; 	zeropage: $A5,
-; 	absolute: $AD,
-; 	zeropage_x_indexed: $B5,
-; 	absolute_x_indexed: $BD,
-; 	absolute_y_indexed: $B9,
-; 	x_indexed_indirect: $A1,
-; 	indirect_y_indexed: $B1,
-; }
-
-.export .macro lea out, in
-	.if .is_string(in)
-		.push .segment()
-		.segment "RODATA"
-
-		label:
-			.byte in
-
-		.segment .pop()
-
-		lda #<label
-		sta out
-		lda #>label
-		sta_hi out
-	.elseif .is_simple_operand(in)
-		lda #<in
-		sta out
-		lda #>in
-		sta_hi out
-	.elseif .is_x_indexed_operand(in)
-		txa
-		clc
-		adc #<.operand_value(in)
-		sta out
-		lda #>.operand_value(in)
-		.if .is_absolute(.operand_value(in))
-			adc #0
-		.endif
-		sta_hi out
-	.elseif .is_y_indexed_operand(in)
-		tya
-		clc
-		adc #<.operand_value(in)
-		sta out
-		lda #>.operand_value(in)
-		adc #0
-		sta_hi out
-	.elseif .is_indirect_operand(in)
-		lda .operand_value(in)
-		sta out
-		lda .operand_value(in) + 1
-		sta_hi out
-	.elseif .is_x_indexed_indirect_operand(in)
-		lda .operand_value(in),x
-		sta out
-		lda .operand_value(in) + 1,x
-		sta_hi out
-	.elseif .is_indirect_y_indexed_operand(in)
-		tya
-		clc
-		adc .operand_value(in)
-		sta out
-		lda .operand_value(in) + 1
-		adc #0
-		sta_hi out
+;; Decrement a word at `addr` by one.
+;; @clobbers:
+;; `decw` clobbers a register to check for underflow. It uses `a` by default but
+;; you can pass `clobber: reg::_x` or `clobber: reg::_y` to use a different one.
+.export .macro decw .operand addr: fits::dec, .kwonly clobber: is_axy = reg::_a
+	.if is_a(clobber)
+		lda addr
+	.elseif clobber == reg::_x
+		ldx addr
+	.elseif clobber == reg::_y
+		ldy addr
 	.else
-		.error "Illegal argument", in
+		.assert 0
 	.endif
+	bne :+
+	dec addr +& 1
+:	dec addr
 .endmacro
 
-.macro sta_hi dst
-	.if .is_simple_operand(dst)
-		sta dst + 1
-	.elseif .is_x_indexed_operand(dst)
-		sta .operand_value(dst) + 1,x
-	.elseif .is_y_indexed_operand(dst)
-		sta .operand_value(dst) + 1,y
-	.elseif .is_x_indexed_indirect_operand(dst)
-		inc .operand_value(dst),x
-		bne :+
-		inc .operand_value(dst) + 1,x
-	:	sta dst
-	.elseif .is_indirect_y_indexed_operand(dst)
-		iny
-		sta dst
-	.else
-		.error "Illegal argument", dst
-	.endif
-.endmacro
+.fixture
+	.zeropage
+	word: .res 2
+	.bss
+	sized: .res 40
+	unsized := $4000, size: .null
+	rom := $A000, size: 16, writable: 0
+	strobe := $D40A, readable: 0
+.endfixture
+
+.test "is_readable and is_writable judge static places only", static: 1
+	.assert is_readable(sized) && is_writable(sized)
+	.assert is_readable(rom) && !is_writable(rom)
+	.assert !is_readable(strobe) && is_writable(strobe)
+	.assert !is_writable(.operand(rom,x)) && !is_readable(.operand(strobe,y))
+	; A pointer says nothing about what it points at.
+	.assert is_writable(.operand((word))) && is_readable(.operand((word),y))
+.endtest
+
+.test "buffer_size prefers the given size, then the buffer's own", static: 1
+	.assert buffer_size(sized, .null) == .operand(#40)
+	.assert buffer_size(sized, .operand(#8)) == .operand(#8)
+	.assert buffer_size(sized, word) == word
+	.assert buffer_size(unsized, .null) == .null
+	.assert buffer_size(.operand((word)), .null) == .null
+	.assert buffer_size(.operand(sized,x), .null) == .null
+.endtest
+
+.test "incw and decw step a word through its page boundaries"
+	.macro check value
+		.rtassert .rt::word(word) == value
+	.endmacro
+
+	lda #$FF
+	sta word
+	lda #$12
+	sta word + 1
+	incw word
+	check $1300
+	decw word
+	check $12FF
+	decw word, clobber: reg::_x
+	check $12FE
+	ldx #0
+	decw word,x, clobber: reg::_y
+	check $12FD
+.endtest

@@ -1,13 +1,38 @@
-.import "spasm/move"
-.import "atari/_buffer"
-.import "atari/os"
-.library
+; Serial I/O subsystem
 
+.import "spasm/move"
+.import "spasm/fits" fits
+.import "spasm/is" is
+.import "atari/os"
+.import "atari/_buffer"
+
+.library sio
+
+; OS equate re-exports
+
+.export DCB
+.export DDEVIC
+.export DUNIT
+.export DCOMND
+.export DSTATS
+.export DBUFLO
+.export DBUFHI
+.export DTIMLO
+.export DUNUSE
+.export DBYTLO
+.export DBYTHI
+.export DAUX1
+.export DAUX2
+.export SIOV
+
+;; Device IDs. A drive's bus ID is `DDEVIC + DUNIT - 1`, so the first disk
+;; drive is `DISK` with unit 1.
 .export .scope Device
 	DISK = $31
 	CASSETTE = $5F
 .endscope
 
+;; Disk drive command codes
 .export .scope Command
 	PUT = $50    ; Write sector without verification
 	READ = $52   ; Read sector
@@ -15,35 +40,245 @@
 	WRITE = $57  ; Write sector with verification
 .endscope
 
+;; Data frame directions, for `DSTATS` on entry
 .export .scope Direction
 	NO_DATA = $00
 	DEVICE_TO_COMPUTER = $40
 	COMPUTER_TO_DEVICE = $80
 .endscope
 
-; .export DDEVIC := $0300 ; Device ID
-; .export DUNIT  := $0301 ; Unit number
-; .export DCOMND := $0302 ; Command
-; .export DSTATS := $0303 ; I/O direction on entry, status on exit
-; .export DBUFLO := $0304 ; Buffer low byte
-; .export DBUFHI := $0305 ; Buffer high byte
-; .export DTIMLO := $0306 ; Timeout in units of 64 frames
-; .export DUNUSE := $0307 ; Unused
-; .export DBYTLO := $0308 ; Byte count (low byte)
-; .export DBYTHI := $0309 ; Byte count (high byte)
-; .export DAUX1  := $030A ; Auxiliary register 1
-; .export DAUX2  := $030B ; Auxiliary register 2
+is_optional_byte(.operand v) = fits::lda(v) || is::null(v)
+is_optional_word(.operand v) = is_word_src(v) || is::null(v)
 
-.export .macro sio_out command, device, unit, aux, buffer, timeout = .operand(#7)
-	mva device, DDEVIC
-	mva unit, DUNIT
-	mva command, DCOMND
-	mva Direction::COMPUTER_TO_DEVICE, DSTATS
-	mva timeout, DTIMLO
-	mwa aux, DAUX1
+;; Send a command whose data frame goes to the device (a sector write, say)
+;; and wait for it to complete. On return `Y` holds the status, also left in
+;; `DSTATS`, and `N` is set on an error.
+;;
+;; Every argument fills one DCB field and takes whatever `lda` does. `.null`
+;; (or `_` where there is a default) leaves the field as you set it, for a
+;; value that takes computing.
+;;
+;; @example:
+;; ```
+;; sio::send_output_command #sio::Command::WRITE, #sio::Device::DISK, #1, sector, sector + 1, sector_buffer
+;; ```
+;;
+;; @clobbers: `A`, and whatever SIOV does
+.export .macro send_output_command (
+		;; Command code, see `Command`
+		.operand command: is_optional_byte,
+		;; Device ID, see `Device`
+		.operand device: is_optional_byte,
+		;; Unit number, 1-based
+		.operand unit: is_optional_byte,
+		;; First auxiliary byte - a disk drive's sector number, low byte
+		.operand aux1: is_optional_byte = .null,
+		;; Second auxiliary byte - a disk drive's sector number, high byte
+		.operand aux2: is_optional_byte = .null,
+		;; The data to send, as anything with an effective address
+		.operand buffer: is_lea_src(buffer) && is_readable(buffer) || is::null(buffer) = .null,
+		;; Byte count. By default the buffer's own size when it is a plain
+		;; address that has one; otherwise `DBYTLO`/`DBYTHI` are left alone
+		.operand size: is_optional_word = .null,
+		;; Timeout, in units of 64 frames
+		.operand timeout: is_optional_byte = .operand(#7),
+		.kwonly
+		;; Pass 0 to omit the JSR to SIOV (to call through your own vector, say)
+		jsr = 1,
+	)
+	fill_dcb command, device, unit, aux1, aux2, timeout, Direction::COMPUTER_TO_DEVICE
+	point_dcb buffer, size
 
-	readable_buffer_address addr, buffer
-	mwa addr, DBUFLO
-
-	jsr SIOV
+	.if jsr
+		jsr SIOV
+	.endif
 .endmacro
+
+;; Send a command whose data frame comes from the device (a sector read, say)
+;; and wait for it to complete. On return `Y` holds the status, also left in
+;; `DSTATS`, and `N` is set on an error.
+;;
+;; Every argument fills one DCB field and takes whatever `lda` does. `.null`
+;; (or `_` where there is a default) leaves the field as you set it, for a
+;; value that takes computing.
+;;
+;; @example:
+;; ```
+;; sio::send_input_command #sio::Command::READ, #sio::Device::DISK, #1, sector, sector + 1, sector_buffer
+;; ```
+;;
+;; @clobbers: `A`, and whatever SIOV does
+.export .macro send_input_command (
+		;; Command code, see `Command`
+		.operand command: is_optional_byte,
+		;; Device ID, see `Device`
+		.operand device: is_optional_byte,
+		;; Unit number, 1-based
+		.operand unit: is_optional_byte,
+		;; First auxiliary byte - a disk drive's sector number, low byte
+		.operand aux1: is_optional_byte = .null,
+		;; Second auxiliary byte - a disk drive's sector number, high byte
+		.operand aux2: is_optional_byte = .null,
+		;; Where the data goes, as anything with an effective address
+		.operand buffer: is_lea_src(buffer) && is_writable(buffer) || is::null(buffer) = .null,
+		;; Byte count. By default the buffer's own size when it is a plain
+		;; address that has one; otherwise `DBYTLO`/`DBYTHI` are left alone
+		.operand size: is_optional_word = .null,
+		;; Timeout, in units of 64 frames
+		.operand timeout: is_optional_byte = .operand(#7),
+		.kwonly
+		;; Pass 0 to omit the JSR to SIOV (to call through your own vector, say)
+		jsr = 1,
+	)
+	fill_dcb command, device, unit, aux1, aux2, timeout, Direction::DEVICE_TO_COMPUTER
+	point_dcb buffer, size
+
+	.if jsr
+		jsr SIOV
+	.endif
+.endmacro
+
+;; Send a command that has no data frame (a format-less control command) and
+;; wait for it to complete. On return `Y` holds the status, also left in
+;; `DSTATS`, and `N` is set on an error. The arguments are as for
+;; `send_input_command`.
+;;
+;; @clobbers: `A`, and whatever SIOV does
+.export .macro send_command_with_no_data (
+		;; Command code, see `Command`
+		.operand command: is_optional_byte,
+		;; Device ID, see `Device`
+		.operand device: is_optional_byte,
+		;; Unit number, 1-based
+		.operand unit: is_optional_byte,
+		;; First auxiliary byte
+		.operand aux1: is_optional_byte = .null,
+		;; Second auxiliary byte
+		.operand aux2: is_optional_byte = .null,
+		;; Timeout, in units of 64 frames
+		.operand timeout: is_optional_byte = .operand(#7),
+		.kwonly
+		;; Pass 0 to omit the JSR to SIOV (to call through your own vector, say)
+		jsr = 1,
+	)
+	fill_dcb command, device, unit, aux1, aux2, timeout, Direction::NO_DATA
+
+	.if jsr
+		jsr SIOV
+	.endif
+.endmacro
+
+; One DCB byte, unless the caller left it out.
+.macro fill .operand value, field
+	.if value != .null
+		mva value, field
+	.endif
+.endmacro
+
+; The fields every command has.
+.macro fill_dcb .operand command, .operand device, .operand unit, .operand aux1, .operand aux2, .operand timeout, direction
+	fill device, DDEVIC
+	fill unit, DUNIT
+	fill command, DCOMND
+	mva #direction, DSTATS
+	fill timeout, DTIMLO
+	fill aux1, DAUX1
+	fill aux2, DAUX2
+.endmacro
+
+; The data frame's address and length.
+.macro point_dcb .operand buffer, .operand size
+	.if buffer != .null
+		lea buffer, DBUFLO
+	.endif
+
+	count = buffer_size(buffer, size)
+	.if count != .null
+		mwa count, DBYTLO
+	.endif
+.endmacro
+
+.fixture
+	.zeropage
+	pointer: .res 2
+	.bss
+	sector_buffer: .res 128
+	sector_no: .res 2
+	status_frame := $4000, size: .null
+	rom := $A000, size: 128, writable: 0
+	strobe := $D40A, size: 128, readable: 0
+.endfixture
+
+.test "send_input_command fills the DCB for a sector read"
+	send_input_command #Command::READ, #Device::DISK, #2, #<361, #>361, sector_buffer, jsr: 0
+	.rtassert .rt::byte(DDEVIC) == Device::DISK
+	.rtassert .rt::byte(DUNIT) == 2
+	.rtassert .rt::byte(DCOMND) == Command::READ
+	.rtassert .rt::byte(DSTATS) == Direction::DEVICE_TO_COMPUTER
+	.rtassert .rt::byte(DTIMLO) == 7
+	.rtassert .rt::word(DAUX1) == 361
+	.rtassert .rt::word(DBUFLO) == .int(sector_buffer)
+	.rtassert .rt::word(DBYTLO) == 128
+.endtest
+
+.test "send_output_command takes its fields from memory and an explicit size"
+	lda #<700
+	sta sector_no
+	lda #>700
+	sta sector_no + 1
+	lda #<sector_buffer
+	sta pointer
+	lda #>sector_buffer
+	sta pointer + 1
+	send_output_command #Command::PUT, #Device::DISK, #1, sector_no, sector_no + 1, (pointer), #256, timeout: #15, jsr: 0
+	.rtassert .rt::byte(DCOMND) == Command::PUT
+	.rtassert .rt::byte(DSTATS) == Direction::COMPUTER_TO_DEVICE
+	.rtassert .rt::byte(DTIMLO) == 15
+	.rtassert .rt::word(DAUX1) == 700
+	.rtassert .rt::word(DBUFLO) == .int(sector_buffer)
+	.rtassert .rt::word(DBYTLO) == 256
+.endtest
+
+.test "an omitted field keeps what the caller stored"
+	lda #$AA
+	sta DUNIT
+	sta DAUX1
+	sta DAUX2
+	sta DTIMLO
+	sta DBYTLO
+	sta DBYTHI
+	; A buffer of unknown extent has no size to offer.
+	send_input_command #Command::STATUS, #Device::DISK, .null, buffer: status_frame, timeout: .null, jsr: 0
+	.rtassert .rt::byte(DUNIT) == $AA
+	.rtassert .rt::word(DAUX1) == $AAAA
+	.rtassert .rt::byte(DTIMLO) == $AA
+	.rtassert .rt::word(DBYTLO) == $AAAA
+	.rtassert .rt::word(DBUFLO) == $4000
+.endtest
+
+.test "send_command_with_no_data sets no data frame"
+	send_command_with_no_data #$21, #Device::DISK, #1, jsr: 0
+	.rtassert .rt::byte(DCOMND) == $21
+	.rtassert .rt::byte(DSTATS) == Direction::NO_DATA
+.endtest
+
+.test "the commands end in a JSR to SIOV unless told otherwise", static: 1
+	.assert (with_jsr - without_jsr) - (without_jsr - start) == 3
+	.code
+start:
+	send_command_with_no_data .null, .null, .null, timeout: .null, jsr: 0
+without_jsr:
+	send_command_with_no_data .null, .null, .null, timeout: .null
+with_jsr:
+.endtest
+
+.test "the buffer must suit the direction", static: 1
+	.expect "`buffer` must be a writable buffer"
+	send_input_command #Command::READ, #Device::DISK, #1, buffer: rom, jsr: 0
+	.expect "`buffer` must be a readable buffer"
+	send_output_command #Command::PUT, #Device::DISK, #1, buffer: strobe, jsr: 0
+	.expect "`buffer` must be an operand with an effective address"
+	send_input_command #Command::READ, #Device::DISK, #1, buffer: #5, jsr: 0
+	.expect "`command` must be an operand usable with 'lda'"
+	send_input_command Command::READ, #Device::DISK, #1, jsr: 0
+.endtest

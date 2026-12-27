@@ -225,34 +225,8 @@ test("spasm/move: mwa handles every documented shape pair", async () => {
 			"mwa $600,y, $80",
 			[0xb9, 0x00, 0x06, 0x85, 0x80, 0xb9, 0x01, 0x06, 0x85, 0x81],
 		],
-		// (ind,x) dst: low, bump the pointer, high.
-		[
-			"mwa #$1234, ($80,x)",
-			[
-				0xa9, 0x34, 0x81, 0x80, 0xa9, 0x12, 0xf6, 0x80, 0xd0, 0x02, 0xf6, 0x81,
-				0x81, 0x80,
-			],
-		],
-		// (ind),y src with an indexed dst: one iny serves both highs.
-		[
-			"mwa ($80),y, $700,y",
-			[0xb1, 0x80, 0x99, 0x00, 0x07, 0xc8, 0xb1, 0x80, 0x99, 0x00, 0x07],
-		],
-		[
-			"mwa $600, ($90),y",
-			[0xad, 0x00, 0x06, 0x91, 0x90, 0xad, 0x01, 0x06, 0xc8, 0x91, 0x90],
-		],
-		[
-			"mwa ($80),y, ($90),y",
-			[0xb1, 0x80, 0x91, 0x90, 0xc8, 0xb1, 0x80, 0x91, 0x90],
-		],
-		[
-			"mwa ($80,x), $700",
-			[
-				0xa1, 0x80, 0x8d, 0x00, 0x07, 0xf6, 0x80, 0xd0, 0x02, 0xf6, 0x81, 0xa1,
-				0x80, 0x8d, 0x01, 0x07,
-			],
-		],
+		// An immediate with equal halves loads once.
+		["mwa #$2828, $700", [0xa9, 0x28, 0x8d, 0x00, 0x07, 0x8d, 0x01, 0x07]],
 	];
 	for (const [line, expected] of cases) {
 		const { messages, bytes } = await build(`.import "spasm/move"\n${line}\n`);
@@ -261,10 +235,32 @@ test("spasm/move: mwa handles every documented shape pair", async () => {
 	}
 });
 
+test("spasm/move: the indirect shapes are rejected at the argument", async () => {
+	// Word moves take simple operands only: an indirect shape would need
+	// pointer bumps or an index increment to reach the high byte - clobbers
+	// a "move" must not have. `lea` covers reading a pointer's target.
+	const srcMessage =
+		"`mwa`: `src` must be a word-sized source operand that can be read without clobbering anything";
+	const dstMessage =
+		"`mwa`: `dst` must be a word-sized destination operand that can be written to without clobbering anything";
+	const cases: [string, string[]][] = [
+		["mwa ($80),y, $700", [srcMessage]],
+		["mwa ($80,x), $700", [srcMessage]],
+		["mwa ($80), $700", [srcMessage]],
+		["mwa #$1234, ($80,x)", [dstMessage]],
+		["mwa $600, ($90),y", [dstMessage]],
+		["mwa ($80),y, ($90),y", [srcMessage, dstMessage]],
+	];
+	for (const [line, expected] of cases) {
+		const { messages } = await build(`.import "spasm/move"\n${line}\n`);
+		expect(messages, line).toEqual(expected);
+	}
+});
+
 test("spasm/move: mwa rejects shapes it has no mode for, at the argument", async () => {
 	const { messages } = await build('.import "spasm/move"\nmwa #1, #2\n');
 	expect(messages).toEqual([
-		"`mwa` has no immediate addressing mode for `dst`",
+		"`mwa`: `dst` must be a word-sized destination operand that can be written to without clobbering anything",
 	]);
 });
 
@@ -282,84 +278,155 @@ test("spasm/move: mwx/mwy - the X and Y word moves", async () => {
 	]);
 	expect(
 		(await build('.import "spasm/move"\nmwy #1, ($80),y\n')).messages,
-	).toEqual(["`mwy` has no (indirect),Y addressing mode for `dst`"]);
-});
-
-test("spasm/move: an overlap error emits no code, like a shape error", async () => {
-	// The bad moves vanish; the good one assembles alone.
-	const r = await (async () => {
-		// Same as build(), but read the bytes despite errors.
-		const { assemble } = await import("./assemble.ts");
-		const { createFileHost } = await import("./file-host.ts");
-		const { writeFileSync } = await import("node:fs");
-		const entry = join(root, "gate.spasm");
-		writeFileSync(
-			entry,
-			'.import "spasm/move"\nmwa $600, $601\nmwx $80, $81\nmwa #1, #2\nmwa #1, $700\n',
-		);
-		return assemble(entry, createFileHost());
-	})();
-	expect(r.diagnostics.filter((d) => d.type === "error")).toHaveLength(3);
-	expect([...r.output]).toEqual([
-		0xa9, 0x01, 0x8d, 0x00, 0x07, 0xa9, 0x00, 0x8d, 0x01, 0x07,
+	).toEqual([
+		"`mwy`: `dst` must be a word-sized destination operand that can be written to without clobbering anything",
 	]);
 });
 
-test("spasm/move: statically visible overlaps are errors, at dst", async () => {
-	const clobber =
-		"`mwa`: dst overlaps src (dst = src + 1) - the low byte store clobbers the high byte before it is read";
-	const collide =
-		"`mwa`: the (indirect,x) pointers overlap - bumping one rewrites the other";
-	const cases: [string, string[]][] = [
-		["mwa $600, $601", [clobber]],
-		["mwa $601, $600", []], // src's low is consumed before dst's high lands
-		["mwa $600,x, $601,x", [clobber]],
-		["mwa $600,x, $601,y", []], // different index registers: unknowable
-		["mwa ($80,x), ($81,x)", [collide]],
-		["mwa ($81,x), ($80,x)", [collide]],
-		["mwa ($80,x), ($82,x)", []],
-		["mwa $600, $600", []], // a no-op, but a harmless one
-		["mwx $80, $81", [clobber.replace("mwa", "mwx")]],
+test("spasm/move: a high byte that loses its mode is rejected at the argument", async () => {
+	// stx has zero page,Y but no absolute,Y: an unmarked base at $FF puts the
+	// high byte at $0100, out of stx's reach. The contract catches it at the
+	// call instead of the encoder erroring mid-expansion. sty mirrors with X.
+	expect(
+		(await build('.import "spasm/move"\nmwx $80, 255,y\n')).messages,
+	).toEqual([
+		"`mwx`: `dst` must be an operand usable at its high byte (`+& 1`) too",
+	]);
+	expect(
+		(await build('.import "spasm/move"\nmwy $80, 255,x\n')).messages,
+	).toEqual([
+		"`mwy`: `dst` must be an operand usable at its high byte (`+& 1`) too",
+	]);
+	// The same base is fine where the mnemonic keeps a mode at $0100.
+	const ok = await build('.import "spasm/move"\nmwx $80, 255\nmwy $80, 255\n');
+	expect(ok.messages).toEqual([]);
+});
+
+const STRADDLE_WARNING =
+	"the low byte is zero page indexed (the 6502 wraps the index within page zero) but the high byte at $0100 is absolute indexed - the halves address different words unless the index is 0; `.absolute()` on the base keeps both halves unwrapped, `.zeropage()` wraps both";
+
+test("spasm/move: an unmarked $FF base under wrapping zero-page indexing warns", async () => {
+	const warnings = (r: Awaited<ReturnType<typeof build>>) =>
+		r.diagnostics.filter((d) => d.type === "warning").map((d) => d.message);
+	// zero page,X wraps within page zero on the CPU; the absolute,X high byte
+	// at $0100 does not - the halves only agree when the index is zero.
+	const r = await build('.import "spasm/move"\nmwa 255,x, $2000\n');
+	expect(r.messages).toEqual([]);
+	expect(warnings(r)).toEqual([STRADDLE_WARNING]);
+	expect(r.bytes).toEqual([
+		0xb5, 0xff, 0x8d, 0x00, 0x20, 0xbd, 0x00, 0x01, 0x8d, 0x01, 0x20,
+	]);
+	// mwx/mwy index zero page through the other register.
+	expect(
+		warnings(await build('.import "spasm/move"\nmwx 255,y, $2000\n')),
+	).toEqual([STRADDLE_WARNING]);
+	expect(
+		warnings(await build('.import "spasm/move"\nmwy 255,x, $2000\n')),
+	).toEqual([STRADDLE_WARNING]);
+	// Coherent forms stay quiet: lda/sta have no zero page,Y so a $FF,y word
+	// encodes both halves absolute, and a marked zero-page base wraps both
+	// halves within the page (a deliberate ring).
+	const quiet = await build(
+		'.import "spasm/move"\nmwa 255,y, $2000\nmwa #1, 255,y\nmwa .zeropage(255),x, $2000\nmwx .zeropage(255),y, $2000\n',
+	);
+	expect(quiet.messages).toEqual([]);
+	expect(warnings(quiet)).toEqual([]);
+});
+
+test("spasm/move: lea materializes each shape's effective address", async () => {
+	const cases: [string, number[]][] = [
+		// A static address is two immediate stores...
+		["lea $1234, $90", [0xa9, 0x34, 0x85, 0x90, 0xa9, 0x12, 0x85, 0x91]],
+		// ...and equal halves load once.
+		["lea $2828, $90", [0xa9, 0x28, 0x85, 0x90, 0x85, 0x91]],
+		// A zero page base wraps within page zero through X (as zp,x
+		// instructions do): no carry, high byte a constant 0.
+		[
+			"lea $80,x, $90",
+			[0x8a, 0x18, 0x69, 0x80, 0x85, 0x90, 0xa9, 0x00, 0x85, 0x91],
+		],
+		// An absolute base carries.
+		[
+			"lea $600,x, $90",
+			[0x8a, 0x18, 0x69, 0x00, 0x85, 0x90, 0xa9, 0x06, 0x69, 0x00, 0x85, 0x91],
+		],
+		// The mark forces the carry for a page-zero value.
+		[
+			"lea .absolute($80),x, $90",
+			[0x8a, 0x18, 0x69, 0x80, 0x85, 0x90, 0xa9, 0x00, 0x69, 0x00, 0x85, 0x91],
+		],
+		// Y always carries (lda/sta index zero page through X only).
+		[
+			"lea $80,y, $90",
+			[0x98, 0x18, 0x69, 0x80, 0x85, 0x90, 0xa9, 0x00, 0x69, 0x00, 0x85, 0x91],
+		],
+		// A zero page pointer dereferences p and p + 1...
+		["lea ($80), $90", [0xa5, 0x80, 0x85, 0x90, 0xa5, 0x81, 0x85, 0x91]],
+		// ...an absolute pointer (the jmp-style shape) reads linearly...
+		[
+			"lea ($600), $90",
+			[0xad, 0x00, 0x06, 0x85, 0x90, 0xad, 0x01, 0x06, 0x85, 0x91],
+		],
+		// ...and (p,x) wraps the high pointer byte the way the CPU does.
+		["lea ($ff,x), $90", [0xb5, 0xff, 0x85, 0x90, 0xb5, 0x00, 0x85, 0x91]],
+		[
+			"lea ($80),y, $90",
+			[0x98, 0x18, 0x65, 0x80, 0x85, 0x90, 0xa5, 0x81, 0x69, 0x00, 0x85, 0x91],
+		],
+		[
+			"lea $1234, $700",
+			[0xa9, 0x34, 0x8d, 0x00, 0x07, 0xa9, 0x12, 0x8d, 0x01, 0x07],
+		],
 	];
 	for (const [line, expected] of cases) {
-		const result = await build(`.import "spasm/move"\n${line}\n`);
-		expect(result.messages, line).toEqual(expected);
+		const { messages, bytes } = await build(`.import "spasm/move"\n${line}\n`);
+		expect(messages, line).toEqual([]);
+		expect(bytes, line).toEqual(expected);
 	}
 });
 
-test("spasm/move: undecidable overlaps become run-time asserts (under -g)", async () => {
-	const { messages, debug } = await build(
-		'.import "spasm/move"\nmwa $600,x, $601,y\nmwa ($80),y, $700\nmwa ($80,x), ($90),y\nmwa $600, $700\nmwx $600,y, $80\n',
+test("spasm/move: lea rejects operands without an effective address", async () => {
+	for (const line of ["lea #5, $90", "lea a, $90", 'lea "hi", $90']) {
+		expect(
+			(await build(`.import "spasm/move"\n${line}\n`)).messages,
+			line,
+		).toEqual([
+			"`lea`: `src` must be an operand with an effective address - a memory or indirect shape",
+		]);
+	}
+	expect((await build('.import "spasm/move"\nlea $80, #5\n')).messages).toEqual(
+		[
+			"`lea`: `dst` must be a word-sized destination operand that can be written to without clobbering anything",
+		],
 	);
-	expect(messages).toEqual([]);
-	// One data-overlap assert per undecidable pair (none for the plain pair,
-	// which is decided statically), plus the pointer-bump assert for the
-	// (ind,x) -> (ind),y pair.
-	expect(debug.records.map((r) => r.kind)).toEqual([
-		"assert",
-		"assert",
-		"assert",
-		"assert",
-		"assert",
-	]);
-	expect(debug.records[0]!.expr).toEqual([
-		"!=",
-		["&", ["+", 0x601, ["y"]], 0xffff],
-		["+", ["&", ["+", 0x600, ["x"]], 0xffff], 1],
-	]);
-	expect(debug.records[1]!.expr).toEqual([
-		"!=",
-		0x700,
-		["+", ["&", ["+", ["uint", 0x80, 2], ["y"]], 0xffff], 1],
-	]);
-	expect(debug.records[3]!.items[0]).toBe(
-		"mwa: the src pointer bump overlaps the dst pointer at run time",
-	);
+});
+
+const PTR_SEAM_WARNING =
+	"the pointer sits at unmarked $FF: dereferencing reads its high byte from $00 (the CPU wraps indirection within page zero) but word stores like `mwa` put it at $0100 - `.zeropage()` on the pointer makes the page-zero ring explicit";
+
+test("spasm/move: lea warns on the unmarked-$FF pointer seam", async () => {
+	const warnings = (r: Awaited<ReturnType<typeof build>>) =>
+		r.diagnostics.filter((d) => d.type === "warning").map((d) => d.message);
+	// mwa would store this pointer's high byte at $0100; the CPU dereferences
+	// it from $00.
 	expect(
-		(await build('.import "spasm/move"\nmwa ($80,x), ($80,x)\n')).messages,
-	).toEqual([
-		"`mwa`: the (indirect,x) pointers overlap - bumping one rewrites the other",
-	]);
+		warnings(await build('.import "spasm/move"\nlea ($ff), $90\n')),
+	).toEqual([PTR_SEAM_WARNING]);
+	expect(
+		warnings(await build('.import "spasm/move"\nlea ($ff),y, $90\n')),
+	).toEqual([PTR_SEAM_WARNING]);
+	// The marked ring wraps on both sides, and an absolute pointer never
+	// wraps; (p,x) moves the pointer by X at run time, so $FF is not special.
+	const quiet = await build(
+		'.import "spasm/move"\nlea (.zeropage($ff)), $90\nlea ($600), $90\nlea ($ff,x), $90\n',
+	);
+	expect(quiet.messages).toEqual([]);
+	expect(warnings(quiet)).toEqual([]);
+	// The destination is an ordinary word store, sharing mwa's straddle
+	// warning.
+	expect(
+		warnings(await build('.import "spasm/move"\nlea $1234, 255,x\n')),
+	).toEqual([STRADDLE_WARNING]);
 });
 
 // The default output: an entry that lays nothing out gets the target's

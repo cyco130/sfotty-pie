@@ -10,7 +10,7 @@
   "type": "module",
   "main": "./dist/extension.cjs",
   "engines": {
-    "vscode": "^1.104.0"
+    "vscode": "^1.151.1"
   },
   "categories": [
     "Programming Languages",
@@ -75,9 +75,9 @@
   "devDependencies": {
     "@cyco130/oxlint-config": "^0.1.0",
     "@types/node": "^22.20.8",
-    "@types/vscode": "~1.104.0",
+    "@types/vscode": "~1.150.0",
     "esbuild": "^0.28.2",
-    "oxlint": "^1.99.0",
+    "oxlint": "^1.100.0",
     "typescript": "^7.1.2"
   }
 }
